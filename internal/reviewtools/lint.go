@@ -138,7 +138,7 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 			return nil, fmt.Errorf("linter exited with status %d", exited.ExitCode())
 		}
 	}
-	findings, err := decodeFindings(output.Bytes(), tree, root, profile)
+	findings, err := decodeFindings(output.data.Bytes(), tree, root, profile)
 	if err != nil {
 		return nil, err
 	}

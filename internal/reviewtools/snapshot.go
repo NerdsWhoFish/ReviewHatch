@@ -364,8 +364,8 @@ func sourcePath(name string) bool {
 	if !relativePath(name) || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return false
 	}
-	for _, segment := range strings.Split(name, "/") {
-		switch strings.ToLower(segment) {
+	for _, segment := range strings.Split(strings.ToLower(name), "/") {
+		switch segment {
 		case ".git", ".hg", ".svn", "node_modules", ".venv", ".terraform", ".cache", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc":
 			return false
 		}

@@ -17,6 +17,8 @@ import (
 
 const toolOutputLimit = 2 << 20
 
+var toolSlots = make(chan struct{}, 4)
+
 func boundedContext(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
 	if seconds == 0 {
 		seconds = 20
@@ -83,6 +85,12 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		cleanup()
 		return nil, nil, err
 	}
+	select {
+	case toolSlots <- struct{}{}:
+	case <-ctx.Done():
+		cleanup()
+		return nil, nil, errors.New("cancelled while waiting for an isolated tool slot")
+	}
 	cmd.Env = []string{
 		"HOME=" + scratch,
 		"TMPDIR=" + scratch,
@@ -105,7 +113,10 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		return err
 	}
 	cmd.WaitDelay = time.Second
-	return cmd, cleanup, nil
+	return cmd, func() {
+		cleanup()
+		<-toolSlots
+	}, nil
 }
 
 func broadRuntime(directory, home string) bool {
@@ -167,16 +178,16 @@ func linuxCommand(ctx context.Context, readable []string, scratch, cwd, executab
 }
 
 type cappedOutput struct {
-	bytes.Buffer
+	data     bytes.Buffer
 	overflow bool
 }
 
 func (b *cappedOutput) Write(data []byte) (int, error) {
 	length := len(data)
-	if free := toolOutputLimit - b.Len(); length > free {
+	if free := toolOutputLimit - b.data.Len(); length > free {
 		b.overflow = true
 		data = data[:free]
 	}
-	_, _ = b.Buffer.Write(data)
+	_, _ = b.data.Write(data)
 	return length, nil
 }

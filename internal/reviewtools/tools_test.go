@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func writeFixture(t *testing.T, root, name, content string) {
@@ -97,6 +99,9 @@ func TestLintUsesFrozenProjectAndConfiguredFindings(t *testing.T) {
 	writeFixture(t, root, "nested/app.go", "old")
 	writeFixture(t, root, "nested/.fixture-lint", "native config")
 	writeFixture(t, root, "nested/.env", "secret")
+	runtimeRoot := t.TempDir()
+	writeFixture(t, runtimeRoot, "shared.txt", "approved runtime data")
+	runtimeFile := filepath.Join(runtimeRoot, "shared.txt")
 	outside := filepath.Join(t.TempDir(), "outside")
 	writeFixture(t, filepath.Dir(outside), filepath.Base(outside), "secret")
 	t.Setenv("REVIEWHATCH_FIXTURE_SECRET", "secret")
@@ -110,16 +115,19 @@ set -eu
 test "$2" = ./app.go
 test "$(cat "$2")" = proposed
 test "$(cat .fixture-lint)" = 'native config'
+test "$(cat "$3")" = 'approved runtime data'
 test -z "${REVIEWHATCH_FIXTURE_SECRET:-}"
 test ! -e .env
 if cat "$1" >/dev/null 2>&1; then exit 3; fi
 if /bin/sh -c 'echo bad >"$1"' fixture "$2" 2>/dev/null; then exit 4; fi
+if /bin/sh -c 'echo bad >"$1"' fixture "$3" 2>/dev/null; then exit 4; fi
 echo verified >"$TMPDIR/scratch"
 printf '%s\n' '{"reports":[{"file":"app.go","start":{"line":2,"col":4},"code":"demo","level":"warning","detail":"first"},{"file":"app.go","level":"error","detail":"second"}]}'
 exit 7`
 	profile := LintProfile{
-		Name: "fixture", Command: []string{"/bin/sh", "-c", script, "fixture", outside, "{files}"}, Files: []string{"**/*.go"},
-		ConfigFiles: []string{".fixture-lint"}, Scope: "files", Format: "json", FindingsPath: "reports", FindingExitCodes: []int{7},
+		Name: "fixture", Command: []string{"/bin/sh", "-c", script, "fixture", outside, "{files}", runtimeFile}, Files: []string{"**/*.go"},
+		RuntimePaths: []string{runtimeRoot},
+		ConfigFiles:  []string{".fixture-lint"}, Scope: "files", Format: "json", FindingsPath: "reports", FindingExitCodes: []int{7},
 		Fields: map[string]string{"path": "file", "line": "start.line", "column": "start.col", "rule": "code", "severity": "level", "message": "detail"},
 	}
 	findings, err := Lint(t.Context(), snapshot, []LintProfile{profile})
@@ -132,6 +140,59 @@ exit 7`
 	profile.Command = []string{"/bin/sh", "-c", `printf '%s\n' '{"reports":[]}'; exit 7`}
 	if _, err := Lint(t.Context(), snapshot, []LintProfile{profile}); err == nil {
 		t.Fatal("findings status without diagnostics should fail the check")
+	}
+}
+
+func TestLintResourceBounds(t *testing.T) {
+	needToolSandbox(t)
+	root := t.TempDir()
+	snapshot, err := Capture(Revision{Root: root, Files: []File{{Path: "main.go", After: new("proposed")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = snapshot.Close() })
+	for _, test := range []struct{ script, want string }{
+		{`i=0; while test "$i" -lt 4096; do printf '%1024s' x; i=$((i + 1)); done`, "output exceeded the limit"},
+		{`/bin/sleep 10`, "cancelled or timed out"},
+	} {
+		start := time.Now()
+		profile := LintProfile{Name: "fixture", Command: []string{"/bin/sh", "-c", test.script}, Files: []string{"**/*.go"}, TimeoutSeconds: 1}
+		if _, err := Lint(t.Context(), snapshot, []LintProfile{profile}); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("wanted %q, got %v", test.want, err)
+		}
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("isolated process exceeded its deadline")
+		}
+	}
+}
+
+func TestNativeLintConfigPrecedence(t *testing.T) {
+	if os.Getenv("REVIEWHATCH_TEST_NATIVE") == "" {
+		t.Skip("set REVIEWHATCH_TEST_NATIVE to exercise installed Ruff")
+	}
+	needToolSandbox(t)
+	ruff, err := exec.LookPath("ruff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeFixture(t, root, "ruff.toml", "[lint]\nselect = [\"F821\"]\n")
+	writeFixture(t, root, "nested/ruff.toml", "[lint]\nselect = [\"F401\"]\n")
+	const source = "import math\nprint(undefined)\n"
+	snapshot, err := Capture(Revision{Root: root, Files: []File{{Path: "main.py", After: new(source)}, {Path: "nested/main.py", After: new(source)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = snapshot.Close() })
+	profile := LintProfile{
+		Name: "ruff", Command: []string{ruff, "check", "--no-cache", "--output-format", "json"}, Files: []string{"**/*.py"},
+		ConfigFiles: []string{"ruff.toml", "pyproject.toml"}, Scope: "files",
+		Fields: map[string]string{"path": "filename", "line": "location.row", "column": "location.column", "rule": "code"},
+	}
+	findings, err := Lint(t.Context(), snapshot, []LintProfile{profile})
+	if err != nil || len(findings) != 2 || findings[0].Path != "main.py" || findings[0].Rule != "F821" ||
+		findings[1].Path != "nested/main.py" || findings[1].Rule != "F401" || !findings[0].Blocking || !findings[1].Blocking {
+		t.Fatalf("unexpected Ruff findings %#v: %v", findings, err)
 	}
 }
 
