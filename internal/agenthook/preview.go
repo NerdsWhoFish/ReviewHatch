@@ -1,0 +1,199 @@
+package agenthook
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unicode/utf8"
+)
+
+const (
+	maxRevisionBytes = 8 << 20
+	maxFiles         = 256
+)
+
+type File struct {
+	Path   string
+	Before *string
+	After  *string
+}
+
+type previewWorkspace struct {
+	root       *os.Root
+	workingDir string
+	nativeCWD  string
+}
+
+func (event Event) Prepare(approvedRoot string) ([]File, error) {
+	if event.Name != PreToolUse || !event.IsEdit() {
+		return nil, errors.New("native hook does not describe a supported pre-tool edit")
+	}
+	if !filepath.IsAbs(approvedRoot) {
+		return nil, errors.New("preview requires an absolute approved root")
+	}
+	canonicalRoot, err := filepath.EvalSymlinks(approvedRoot)
+	if err != nil {
+		return nil, errors.New("could not resolve the approved root")
+	}
+	canonicalCWD, err := filepath.EvalSymlinks(event.CWD)
+	if err != nil || !containsPath(canonicalRoot, canonicalCWD) {
+		return nil, errors.New("native working directory is outside the approved root")
+	}
+	root, err := os.OpenRoot(canonicalRoot)
+	if err != nil {
+		return nil, errors.New("could not open the approved root")
+	}
+	defer func() { _ = root.Close() }()
+	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD}
+	if event.Host == Codex {
+		var input struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(event.ToolInput, &input) != nil || input.Command == "" {
+			return nil, errors.New("Codex edit requires an apply_patch command")
+		}
+		return workspace.previewPatch(input.Command)
+	}
+	return workspace.previewClaude(event.ToolName, event.ToolInput)
+}
+
+func containsPath(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func (w previewWorkspace) path(raw string) (string, error) {
+	if raw == "" || strings.ContainsAny(raw, "\\\x00\r\n") {
+		return "", errors.New("edit path is invalid")
+	}
+	for segment := range strings.SplitSeq(raw, "/") {
+		if segment == ".." || strings.EqualFold(segment, ".git") {
+			return "", errors.New("edit path contains a restricted component")
+		}
+	}
+	path := raw
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(w.workingDir, path)
+	} else if !containsPath(w.root.Name(), path) && containsPath(w.nativeCWD, path) {
+		// Some hosts report a logical cwd, such as macOS's /var alias.
+		rel, _ := filepath.Rel(w.nativeCWD, path)
+		path = filepath.Join(w.workingDir, rel)
+	}
+	rel, err := filepath.Rel(w.root.Name(), path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return "", errors.New("edit path is outside the approved root")
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+func (w previewWorkspace) read(path string, limit int) (*string, error) {
+	parts := strings.Split(path, "/")
+	for index := 1; index < len(parts); index++ {
+		parent, err := w.root.Lstat(strings.Join(parts[:index], "/"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil || !parent.IsDir() {
+			return nil, errors.New("edit path crosses a symbolic link or non-directory")
+		}
+	}
+	info, err := w.root.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
+		return nil, errors.New("edit target must be a regular text file within the preview size limit")
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
+		return nil, errors.New("edit target has multiple hard links")
+	}
+	// Nonblocking open prevents a concurrent FIFO replacement from stalling.
+	file, err := w.root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errors.New("could not open edit target within the approved root")
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, errors.New("edit target changed during preview")
+	}
+	content, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil || len(content) > limit || !utf8.Valid(content) || strings.ContainsRune(string(content), 0) {
+		return nil, errors.New("could not read a text baseline within the preview size limit")
+	}
+	before := string(content)
+	return &before, nil
+}
+
+type claudeReplacement struct {
+	Old *string `json:"old_string"`
+	New *string `json:"new_string"`
+	All bool    `json:"replace_all"`
+}
+
+func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]File, error) {
+	var input struct {
+		Path    string              `json:"file_path"`
+		Content *string             `json:"content"`
+		Edits   []claudeReplacement `json:"edits"`
+		claudeReplacement
+	}
+	if json.Unmarshal(raw, &input) != nil {
+		return nil, errors.New("invalid Claude file tool input")
+	}
+	path, err := w.path(input.Path)
+	if err != nil {
+		return nil, err
+	}
+	before, err := w.read(path, maxRevisionBytes)
+	if err != nil {
+		return nil, err
+	}
+	remaining := maxRevisionBytes
+	if before != nil {
+		remaining -= len(*before)
+	}
+	if tool == "Write" {
+		if input.Content == nil || len(*input.Content) > remaining || strings.ContainsRune(*input.Content, 0) {
+			return nil, errors.New("Claude Write needs text content within the preview size limit")
+		}
+		return []File{{Path: path, Before: before, After: input.Content}}, nil
+	}
+	if before == nil {
+		return nil, errors.New("Claude Edit requires an existing text file")
+	}
+	edits := input.Edits
+	if tool == "Edit" {
+		edits = []claudeReplacement{input.claudeReplacement}
+	}
+	if len(edits) == 0 || len(edits) > maxFiles {
+		return nil, errors.New("Claude Edit needs replacement text")
+	}
+	after := *before
+	for _, replacement := range edits {
+		after, err = replacement.apply(after, remaining)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return []File{{Path: path, Before: before, After: &after}}, nil
+}
+
+func (r claudeReplacement) apply(before string, limit int) (string, error) {
+	if r.Old == nil || *r.Old == "" || r.New == nil || strings.ContainsRune(*r.New, 0) {
+		return "", errors.New("Claude Edit requires a nonempty exact match and replacement text")
+	}
+	matches := strings.Count(before, *r.Old)
+	if matches == 0 || (!r.All && matches != 1) {
+		return "", errors.New("Claude Edit text does not match the file unambiguously")
+	}
+	if int64(len(before))+int64(matches)*int64(len(*r.New)-len(*r.Old)) > int64(limit) {
+		return "", errors.New("Claude Edit exceeds the preview size limit")
+	}
+	return strings.ReplaceAll(before, *r.Old, *r.New), nil
+}

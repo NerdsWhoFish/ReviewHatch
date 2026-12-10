@@ -1,0 +1,188 @@
+package agenthook
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func TestClaudePreview(t *testing.T) {
+	root := t.TempDir()
+	writeBaseline(t, root, "file.txt", "a\r\na\r\n")
+	for _, tc := range []struct {
+		tool  string
+		args  map[string]any
+		want  File
+		valid bool
+	}{
+		{tool: "Write", args: map[string]any{"file_path": filepath.Join(root, "new.txt"), "content": ""}, want: File{Path: "new.txt", After: new("")}, valid: true},
+		{tool: "Write", args: map[string]any{"file_path": "file.txt", "content": "replacement"}, want: File{Path: "file.txt", Before: new("a\r\na\r\n"), After: new("replacement")}, valid: true},
+		{tool: "Edit", args: map[string]any{"file_path": "file.txt", "old_string": "a", "new_string": "b", "replace_all": true}, want: File{Path: "file.txt", Before: new("a\r\na\r\n"), After: new("b\r\nb\r\n")}, valid: true},
+		{tool: "Edit", args: map[string]any{"file_path": "file.txt", "old_string": "a", "new_string": "b"}},
+		{tool: "Edit", args: map[string]any{"file_path": "missing", "old_string": "a", "new_string": "b"}},
+		{tool: "Write", args: map[string]any{"file_path": "new.txt"}},
+	} {
+		files, err := previewEvent(t, Claude, tc.tool, root, tc.args).Prepare(root)
+		if tc.valid {
+			if err != nil || !reflect.DeepEqual(files, []File{tc.want}) {
+				t.Errorf("%s produced %+v, %v", tc.tool, files, err)
+			}
+		} else if err == nil || files != nil {
+			t.Errorf("%s accepted an unsupported edit: %+v, %v", tc.tool, files, err)
+		}
+	}
+	assertFile(t, root, "file.txt", new("a\r\na\r\n"))
+	assertFile(t, root, "new.txt", nil)
+}
+
+const samplePatch = `*** Begin Patch
+*** Update File: keep.txt
+@@ section
+-one
++two
+ unchanged
+@@
+-end
++done
+*** End of File
+*** Add File: nested/new.txt
++first
++
+*** Delete File: delete.txt
+*** Update File: old-name.txt
+*** Move to: new-name.txt
+@@
+-old
++new
+*** End Patch`
+
+func TestCodexMultifilePreview(t *testing.T) {
+	root := t.TempDir()
+	setupPatchFixtures(t, root)
+	files, err := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": samplePatch}).Prepare(root)
+	want := []File{
+		{Path: "keep.txt", Before: new("section\r\none\nunchanged\rend"), After: new("section\r\ntwo\r\nunchanged\rdone\r\n")},
+		{Path: "nested/new.txt", After: new("first\n\n")},
+		{Path: "delete.txt", Before: new("remove\n")},
+		{Path: "old-name.txt", Before: new("old\n")},
+		{Path: "new-name.txt", After: new("new\n")},
+	}
+	if err != nil || !reflect.DeepEqual(files, want) {
+		t.Fatalf("patch preview produced %+v, %v", files, err)
+	}
+	for _, entry := range files {
+		assertFile(t, root, entry.Path, entry.Before)
+	}
+}
+
+func TestCodexPatchMatchesNativeHelper(t *testing.T) {
+	binary := os.Getenv("REVIEWHATCH_TEST_CODEX")
+	if !filepath.IsAbs(binary) {
+		t.Skip("set REVIEWHATCH_TEST_CODEX to the native Codex binary's absolute path")
+	}
+	for _, patch := range []string{samplePatch, `*** Begin Patch
+*** Update File: keep.txt
+@@ section
+-one
++two
+@@
++new tail
+*** Add File: empty.txt
+*** End Patch`, `*** Begin Patch
+*** Update File: keep.txt
+@@
+-  end
++replacement
+*** End of File
+*** End Patch`} {
+		root := t.TempDir()
+		setupPatchFixtures(t, root)
+		files, err := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": patch}).Prepare(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(binary, "--codex-run-as-apply-patch", patch)
+		cmd.Dir = root
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("native fixture patch failed: %s (%v)", output, err)
+		}
+		for _, file := range files {
+			assertFile(t, root, file.Path, file.After)
+		}
+	}
+}
+
+func TestPreviewRejectsEscapesAndAmbiguousOperations(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeBaseline(t, outside, "outside.txt", "private")
+	writeBaseline(t, root, "valid-source", "content\n")
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(outside, "outside.txt"), filepath.Join(root, "hardlink.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"../outside.txt", "link/outside.txt", "hardlink.txt", ".git/config", filepath.Join(outside, "outside.txt")} {
+		event := previewEvent(t, Claude, "Write", root, map[string]any{"file_path": path, "content": "replacement"})
+		if files, err := event.Prepare(root); err == nil || files != nil {
+			t.Errorf("unexpected preview for protected path %q: %+v, %v", path, files, err)
+		}
+	}
+	for _, body := range []string{
+		"*** Begin Patch\n*** Add File: ok\n+safe\n *** Add File: ../oops\n+x\n*** End Patch",
+		"*** Begin Patch\n*** Add File: parent\n+x\n*** Add File: parent/new\n+y\n*** End Patch",
+		"*** Begin Patch\n*** Add File: duplicate\n+x\n*** Add File: Duplicate\n+y\n*** End Patch",
+		"*** Begin Patch\n*** Add File: valid\n+x\n*** End Patch\n*** Add File: hidden\n+y\n*** End Patch",
+		"*** Begin Patch\n*** Delete File: link/outside.txt\n*** End Patch",
+		"*** Begin Patch\n*** Environment ID: remote\n*** Add File: valid\n+x\n*** End Patch",
+		"*** Begin Patch\n*** Update File: valid-source\n*** Move to: no-edits\n*** End Patch",
+	} {
+		event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": body})
+		if files, err := event.Prepare(root); err == nil || files != nil {
+			t.Errorf("unsupported patch produced preview: %+v, %v", files, err)
+		}
+	}
+	assertFile(t, outside, "outside.txt", new("private"))
+}
+
+func previewEvent(t *testing.T, host Host, tool, root string, args map[string]any) Event {
+	t.Helper()
+	input, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Event{Host: host, Name: PreToolUse, ToolName: tool, CWD: root, ToolInput: input}
+}
+
+func setupPatchFixtures(t *testing.T, root string) {
+	t.Helper()
+	writeBaseline(t, root, "keep.txt", "section\r\none\nunchanged\rend")
+	writeBaseline(t, root, "delete.txt", "remove\n")
+	writeBaseline(t, root, "old-name.txt", "old\n")
+}
+
+func writeBaseline(t *testing.T, root, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertFile(t *testing.T, root, name string, want *string) {
+	t.Helper()
+	actual, err := os.ReadFile(filepath.Join(root, name))
+	if want == nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s should be absent, got %q, %v", name, actual, err)
+		}
+		return
+	}
+	if err != nil || string(actual) != *want {
+		t.Fatalf("%s got %q, %v; want %q", name, actual, err, *want)
+	}
+}
