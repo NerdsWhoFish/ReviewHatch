@@ -1,7 +1,8 @@
 # ReviewHatch
 
-ReviewHatch is a local app for reviewing coding-agent changes.
-The foundation provides a Go server, a React page, and a health check.
+ReviewHatch puts coding-agent edits, Markdown submissions, and review history in one Inbox. Review diffs line by line, run required lint checks before writes, and send feedback to the agent session that proposed the change.
+
+By default, an integrated edit waits for lint and human approval. You can switch a session to non-blocking in the Inbox. The edit still waits for lint to pass, and you can send it feedback afterward.
 
 ## Setup
 
@@ -10,15 +11,22 @@ Install [mise](https://mise.jdx.dev/getting-started.html), then run these comman
 ```sh
 mise install
 mise run setup
+mise run build
+./bin/reviewhatch setup
 ```
 
-The repository pins Go and Node.js in `mise.toml`.
-The setup task installs the dependencies declared by the Go module and the frontend lockfile.
+Project dependencies are pinned in `mise.toml` and the package manifests. The CLI setup creates `~/.config/reviewhatch/reviewhatch.yaml` and editable Markdown templates in `~/.config/reviewhatch/prompts/`. Repeating setup preserves existing files.
+
+Add the absolute checkout paths you want to review to `trusted_projects`, start `./bin/reviewhatch`, and open <http://127.0.0.1:41871>. Add each worktree you use for agent sessions. Use `reviewhatch --config /path/to/reviewhatch.yaml` to select a different configuration directory, and `reviewhatch config check` to validate the YAML.
+
+- [Install agent hooks and use the local integration API](docs/agents.md)
+- [Configure prompts, lint, and language servers](docs/configuration.md)
+- [Access the Inbox remotely through HTTPS](docs/remote-access.md)
 
 ## Development
 
 Run `mise run dev-server` and `mise run dev-web` in separate terminals.
-Open <http://127.0.0.1:5173> to check whether the Go API is reachable.
+Open <http://127.0.0.1:5173> to use the Inbox.
 Vite forwards `/api/` to the Go server on port 41871.
 If that port is occupied, set the same `REVIEWHATCH_PORT` in both terminals.
 
@@ -43,3 +51,5 @@ Set `REVIEWHATCH_OTLP_ENDPOINT` to the base URL of your OTLP/HTTP collector to e
 For example, a local collector can listen at `http://127.0.0.1:4318`.
 Leave it unset to run without exporting telemetry.
 Request attributes use route templates and omit bodies, query strings, headers, and baggage values.
+
+Browser telemetry is off by default. To enable it, set `telemetry.browser_endpoint` to the approved `/collect/<id>` relay endpoint and `telemetry.browser_origin` to the enrolled origin. The server relays a bounded set of lifecycle events, measurements, and error classifications. The browser uses a same-origin route.

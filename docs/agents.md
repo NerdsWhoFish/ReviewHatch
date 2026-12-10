@@ -1,0 +1,81 @@
+# Connect coding agents
+
+Build `reviewhatch`, run `reviewhatch setup`, add the project root to `trusted_projects`, and start the Inbox before launching an agent. Use the same `--config` option in the server and hooks if you use a custom configuration file. Set the binary path to the absolute path on the agent host.
+
+## Codex
+
+Merge the shown entries into the trusted project's `.codex/hooks.json`. Review and trust the new definitions with `/hooks`. Run the native release with `onFailure` support. Start the local Codex app-server daemon with `codex app-server daemon start` for session queueing and resume. Use the same daemon for the Codex client when you want ReviewHatch to wake idle sessions. Set `agent.codex_socket` if that daemon uses a custom Unix socket.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
+    "PreToolUse": [{
+      "matcher": "^apply_patch$",
+      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 600, "onFailure": "block"}]
+    }],
+    "PostToolUse": [{"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}]
+  }
+}
+```
+
+ReviewHatch previews native `apply_patch` input. Denials and lint findings can reach a waiting tool call. Later feedback can be picked up at hook boundaries or sent through the app server to the matching native thread. Delivered means the agent hook acknowledged receipt or the app server accepted the rendered feedback.
+
+## Claude Code
+
+Merge these entries into the trusted project's `.claude/settings.json`. Use Claude Code 2.1.295 or newer for `onFailure`. The asynchronous hooks wait in the original running session. When feedback becomes available, they return the rendered prompt using Claude's `asyncRewake` mechanism. The next `Stop` re-arms the listener. Claude CLI authentication is required to verify live turns.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [
+      {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"},
+      {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook --rewake claude", "asyncRewake": true, "timeout": 86400}
+    ]}],
+    "PreToolUse": [{
+      "matcher": "^(Edit|Write|MultiEdit)$",
+      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 600, "onFailure": "block"}]
+    }],
+    "PostToolUse": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
+    "PostToolUseFailure": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
+    "Stop": [{"hooks": [
+      {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"},
+      {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook --rewake claude", "asyncRewake": true, "timeout": 86400}
+    ]}]
+  }
+}
+```
+
+The structured file tools are supported. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
+
+## Annotations and Markdown
+
+Run the CLI from the same trusted project as the originating agent. From a Codex tool call, the CLI can use `CODEX_THREAD_ID`. For other native callers, pass `--host claude --session <native-session-id>` after the subcommand name. The JSON is read from stdin.
+
+```sh
+reviewhatch agent submit <<'JSON'
+{"requestId":"plan-1","kind":"markdown","title":"Proposed plan","markdown":"# Plan\nCheck the boundary first.","comments":[{"path":"document.md","side":"new","line":2,"body":"This is the part I would like reviewed."}]}
+JSON
+```
+
+To comment on a diff, run `reviewhatch agent annotate <review-id>` with `{"revision":"<revision>","comments":[{"path":"src/file.go","side":"new","line":4,"body":"This is intentional."}]}`. Omit the path, side, and line for a general comment. Annotations are attributed to the originating agent and return immediately.
+
+## Local integration contract
+
+Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/agent.sock`. Generate a private 32–128 character session credential and pass `Authorization: Bearer …`. For CLI use, pass that credential using `REVIEWHATCH_AGENT_TOKEN`. Retain it across reconnects and give each native session its own credential. Native hooks derive credentials from the host's private integration key. Browser access does not grant an agent credential.
+
+| POST route under `/agent/v1` | JSON data |
+| --- | --- |
+| `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, and `capabilities` |
+| `/reviews` | Unique `requestId`, `title`, `kind` (`edit` or `markdown`), `files` or `markdown`, and optional `comments` |
+| `/reviews/{id}/applied` | `revision` and Boolean `applied` |
+| `/reviews/{id}/annotations` | `revision` and `comments` |
+| `/feedback/claim` | Optional `id`, or `waitSeconds` (up to 30) for the next available delivery |
+| `/feedback/{id}/ack` | `state` (`delivered`, `uncertain`, or `failed`) |
+
+Each file has a project-relative `path` and `before` and `after` contents. Use null for the absent side of a new or removed file. An edit submission waits for the verdict. Apply only if the original caller receives `released: true` for the returned `revision`, then report the result. Cancel a waiting request by closing its connection. Repeating a request ID observes its disposition without releasing the operation again. Changing its payload returns HTTP 409.
+
+Claim feedback in the originating session. A claim returns `id` and the rendered `text`. Acknowledge only after handing off the text to that session. Keep the acknowledgement ID for retries. A lost confirmation is shown as uncertain and requires reconciliation. An adapter without a wake capability can claim at its supported lifecycle callbacks.

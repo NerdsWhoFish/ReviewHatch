@@ -1,0 +1,57 @@
+# Configure ReviewHatch
+
+Run `reviewhatch setup` for a starter configuration. Settings are read when the server starts. Prompts are read when an event is delivered, so Markdown edits take effect without restarting the server.
+
+## Prompts
+
+Files in `~/.config/reviewhatch/prompts/` use Go text templates.
+
+| File | Event | Event variables |
+| --- | --- | --- |
+| `request-changes.md` | Reviewer asks for changes before release | `.Comments`, `.Message` |
+| `review-feedback.md` | Reviewer leaves feedback on a released edit or Markdown | `.Comments`, `.Message` |
+| `approve-with-notes.md` | Reviewer approves an edit with comments | `.Comments`, `.Message` |
+| `linter-issue.md` | A required check reports blocking findings | `.Findings`, `.Message` |
+| `operational-message.md` | A review cannot proceed, such as a stale baseline or unavailable tool | `.Message` |
+| `wake.md` | Codex app server gets feedback it can queue and resume for | `.DeliveryID`, `.Feedback` |
+
+Except for the wake template, templates also have `.SessionID`, `.ReviewID`, `.Revision`, and `.DeliveryID`. Comment fields are `Path`, `Side`, `Line`, `EndLine`, and `Text`. Finding fields are `Linter`, `File`, `Line`, `Column`, `Rule`, `Severity`, and `Message`. Use `{{range .Findings}}` to emit one entry per finding.
+
+Feedback stays pending if its template is missing or invalid. Restore or fix the file to make that feedback available to the original session. Run `reviewhatch setup` to recreate missing defaults.
+
+Keep `{{.Feedback}}` in `wake.md`. It contains the rendered event template for the original review.
+
+## Linters and language servers
+
+Each binary path is absolute. Configure one profile per tool and give it the narrow runtime paths it needs. ReviewHatch runs tools against frozen revisions with a restricted network and filesystem. It blocks edits when a matching required lint profile cannot run. The macOS runner uses Sandbox, and the Linux runner requires Bubblewrap.
+
+These profiles use Ruff to gate Python edits and gopls to navigate Go files. Use the binary and toolchain paths from the host that runs ReviewHatch.
+
+```yaml
+trusted_projects:
+  - /absolute/path/to/my-worktree
+
+linters:
+  - name: ruff
+    command: [/absolute/path/to/ruff, check, --no-cache, --output-format, json]
+    files: ['**/*.py']
+    scope: files
+    rootMarkers: [pyproject.toml, ruff.toml, .ruff.toml]
+    format: json
+    fields: {line: location.row, column: location.column, path: filename, rule: code, message: message}
+    findingExitCodes: [1]
+    timeoutSeconds: 20
+
+language_servers:
+  - name: gopls
+    command: [/absolute/path/to/gopls]
+    files: ['**/*.go']
+    languageId: go
+    rootMarkers: [go.work, go.mod]
+    runtimePaths: [/absolute/path/to/go/toolchain]
+    timeoutSeconds: 30
+```
+
+For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, and `sarif`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths. The default blocking severities are `error` and `fatal`. Adjust them with `blockingSeverities`.
+
+For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
