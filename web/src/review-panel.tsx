@@ -336,9 +336,10 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
   )
 }
 
-export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplete }: {
+export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete }: {
   review: Review
   sessionLabel: string | undefined
+  sessionAgent?: string
   backTo: string
   onRefresh: () => void
   onComplete: (action: Decision) => void
@@ -647,7 +648,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
   }
 
   const noteActions: ReviewNotes = {
-    drafts: draft.comments, editor, canComment, add: commentOn, edit: editComment, remove: removeComment, form, drag,
+    drafts: draft.comments, editor, canComment, sessionAgent, add: commentOn, edit: editComment, remove: removeComment, form, drag,
   }
   const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
   return (
@@ -704,7 +705,8 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
             <h3>Review notes</h3>
             {canComment && <button type="button" className="quiet-button" onClick={() => commentOn(null)}>Add note</button>}
           </div>
-          {annotations.filter(note => !note.line).map(note => <AnnotationCard key={note.id} note={note} />)}
+          {annotations.filter(note => !note.line)
+            .map(note => <AnnotationCard key={note.id} note={note} sessionAgent={sessionAgent} />)}
           {draft.comments.filter(note => commentLocation(note) === null && note.id !== editor?.id)
             .map(note => <DraftNote key={note.id} draft={note} notes={noteActions} />)}
           {inlineDrafts.length > 0 && <ul className="draft-list">

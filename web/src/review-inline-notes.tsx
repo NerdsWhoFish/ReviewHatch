@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { Annotation, Comment, Location } from './review-api'
+import { ProviderMark } from './provider-mark'
 
 export interface Draft extends Comment {
   id: string
@@ -19,6 +20,7 @@ export interface NoteActions {
   drafts: readonly Draft[]
   editor: Editor | null
   canComment: boolean
+  sessionAgent?: string
   add: (location: Location, extend?: boolean) => void
   edit: (draft: Draft) => void
   remove: (id: string) => void
@@ -48,8 +50,9 @@ export function rowInCommentRange(editor: Pick<Editor, 'target' | 'endLine'> | n
     && anchor.line >= start.line && anchor.line <= end))
 }
 
-export function AnnotationCard({ note, draft, children }: {
+export function AnnotationCard({ note, sessionAgent, draft, children }: {
   note: Comment & Pick<Annotation, 'author'>
+  sessionAgent?: string
   draft?: boolean
   children?: ReactNode
 }) {
@@ -59,6 +62,7 @@ export function AnnotationCard({ note, draft, children }: {
   return (
     <div className="annotation" data-author={note.author}>
       <span className="annotation-author">
+        {note.author === 'agent' && <ProviderMark agent={sessionAgent} />}
         {note.author === 'agent' ? 'Agent note' : 'Reviewer note'}{draft && ' · Draft'}{note.line ? ` · ${side} ${lines}` : ''}
       </span>
       <p>{note.body}</p>
@@ -91,7 +95,7 @@ export function InlineNotes({ notes, annotations, before, after }: {
   if (!posted.length && !drafts.length && !editing) return null
   return (
     <div className="inline-notes">
-      {posted.map(note => <AnnotationCard key={note.id} note={note} />)}
+      {posted.map(note => <AnnotationCard key={note.id} note={note} sessionAgent={notes.sessionAgent} />)}
       {drafts.filter(note => !editing || note.id !== notes.editor?.id)
         .map(note => <DraftNote key={note.id} draft={note} notes={notes} />)}
       {editing && notes.form(notes.editor?.target?.side === 'old' ? after : before)}

@@ -193,7 +193,7 @@ h1, h2, h3, p { margin: 0; }
   background: var(--warning-surface);
   font: .7rem/1.25 var(--mono);
 }
-.rail-icon { position: relative; display: block; flex: 0 0 .85rem; width: .85rem; height: .72rem; }
+.rail-icon, .agent-mark { position: relative; display: block; flex: 0 0 .85rem; width: .85rem; height: .72rem; }
 .provider-mark { height: .85rem; object-fit: contain; filter: invert(1); }
 :root[data-theme='alucard'] .provider-mark { filter: none; }
 .inbox-icon { border: 1px solid currentColor; border-radius: .18rem; }
@@ -336,6 +336,7 @@ button.line-number:hover, .inspect-line:hover { color: var(--ink); background: v
 .annotation { max-width: 45rem; margin: .5rem; padding: .52rem .7rem; background: var(--raised); border: 1px solid var(--line); border-radius: .34rem; overflow-wrap: anywhere; font-size: .85rem; }
 .annotation[data-author='agent'] { border-left: 3px solid var(--accent); }
 .annotation-author, .anchor-label { font-size: .76rem; color: var(--muted); }
+.annotation[data-author='agent'] .annotation-author { display: flex; align-items: center; gap: .35rem; }
 .annotation p, .draft-list p, .notice, .navigation-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft-list, .navigation-results { list-style: none; padding: 0; margin: .5rem 0 0; }
 .draft-list li, .navigation-results li { min-width: 0; border-top: 1px solid var(--line); padding: .5rem 0; }

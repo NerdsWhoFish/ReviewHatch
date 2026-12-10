@@ -145,6 +145,7 @@ function App() {
   const navigation = { sessions, labels, activeSession, waiting, totalWaiting, onCloseSession: setClosingSession, onRefresh: reload }
   const selected = review?.data?.id === reviewID ? review?.data : undefined
   const current = selected?.status === 'linting' ? undefined : selected
+  const reviewSession = allSessions.find(session => session.id === current?.sessionId)
   const backTo = inboxLink(sessionID)
 
   function completeReview(session: string, action: Decision) {
@@ -189,7 +190,7 @@ function App() {
             sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo}
             onRefresh={reload} onComplete={() => returnToSession(current.sessionId, 'Question resolved in Codex.')} />}
           {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
-            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo}
+            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} sessionAgent={reviewSession?.agent} backTo={backTo}
             onRefresh={reload} onComplete={action => completeReview(current.sessionId, action)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>

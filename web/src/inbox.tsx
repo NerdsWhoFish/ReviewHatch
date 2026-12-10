@@ -4,7 +4,7 @@ import type { Item, Session, SessionTask } from './review-api'
 import { errorMessage, post, statusTitle } from './review-api'
 import { inboxGroups } from './inbox-data'
 import { SessionMenu } from './session-menu'
-import codexMark from './provider-marks/codex.svg'
+import { ProviderMark } from './provider-mark'
 
 const reviewTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const nameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
@@ -49,12 +49,6 @@ export function sessionLabels(sessions: Session[]): ReadonlyMap<string, SessionL
 export function formatSessionLabel(label: SessionLabel | undefined): string | undefined {
   if (!label) return undefined
   return label.suffix ? label.name + ' · ' + label.suffix : label.name
-}
-
-function ProviderMark({ agent }: { agent: string }) {
-  if (agent === 'codex') return <img className="rail-icon provider-mark" src={codexMark} alt="Codex" />
-  const provider = agent === 'claude' ? 'Claude Code' : agent
-  return <span className="rail-icon session-icon" role="img" aria-label={provider} title={provider} />
 }
 
 interface InboxNavigation {
