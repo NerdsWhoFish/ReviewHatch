@@ -86,6 +86,13 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	if rename.Code != http.StatusOK {
 		t.Fatalf("rename status %d", rename.Code)
 	}
+	closeRequest := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/"+session.ID+"/close", strings.NewReader("{}"))
+	closeRequest.Header.Set("Origin", "http://localhost")
+	closed := httptest.NewRecorder()
+	diag.Handler(s.Browser(http.NotFoundHandler(), nil)).ServeHTTP(closed, closeRequest)
+	if closed.Code != http.StatusOK {
+		t.Fatalf("close status %d", closed.Code)
+	}
 	request := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews?private-fixture", strings.NewReader(
 		`{"requestId":"r","title":"private-fixture","kind":"edit","files":[{"path":"private-fixture.txt","after":"private-fixture"}]}`))
 	request.Header.Set("Authorization", "Bearer "+token)
@@ -112,7 +119,11 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	found := make(map[string]bool)
+	var reopened, lintRejected bool
 	for _, body := range batches {
+		if bytes.Contains(body, []byte(session.ID)) {
+			t.Error("session record ID reached OTLP")
+		}
 		result := &tracepb.ExportTraceServiceRequest{}
 		if err := proto.Unmarshal(body, result); err != nil {
 			t.Fatal(err)
@@ -121,6 +132,12 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 			for _, scope := range resource.ScopeSpans {
 				for _, span := range scope.Spans {
 					found[span.Name] = true
+					for _, field := range span.Attributes {
+						reopened = reopened || span.Name == "review.intake" &&
+							field.Key == "reviewhatch.session_reopened" && field.Value.GetBoolValue()
+						lintRejected = lintRejected || span.Name == "review.lint" &&
+							field.Key == "reviewhatch.outcome" && field.Value.GetStringValue() == "rejected"
+					}
 					if span.Name == "review.intake" || span.Name == "review.lint" {
 						if !bytes.Equal(span.TraceId, bytes.Repeat([]byte{0x11}, 16)) {
 							t.Errorf("review span %s lost the incoming trace context", span.Name)
@@ -133,9 +150,13 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	for _, name := range []string{
 		"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake",
 		"POST /agent/v1/session/name", "review.session.name", "review.session.lookup_title", "review.session.report_title",
+		"POST /api/sessions/{id}/close", "review.session.close",
 	} {
 		if !found[name] {
 			t.Errorf("missing span %s", name)
 		}
+	}
+	if !reopened || !lintRejected {
+		t.Errorf("missing behavioral attributes: reopened=%t lintRejected=%t", reopened, lintRejected)
 	}
 }

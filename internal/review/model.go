@@ -24,6 +24,7 @@ type Session struct {
 	NativeTitle  string   `json:"nativeTitle,omitempty"`
 	ExplicitName string   `json:"explicitName,omitempty"`
 	Mode         string   `json:"mode"`
+	Hidden       bool     `json:"hidden,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
 	Root         string   `json:"root,omitempty"`
 	NativeID     string   `json:"nativeId,omitempty"`
@@ -89,6 +90,7 @@ type Summary struct {
 	Title          string    `json:"title"`
 	Kind           string    `json:"kind"`
 	Status         string    `json:"status"`
+	Check          string    `json:"check,omitempty"`
 	Mode           string    `json:"mode"`
 	DeliveryStatus string    `json:"deliveryStatus,omitempty"`
 	UpdatedAt      time.Time `json:"updatedAt"`
@@ -146,6 +148,7 @@ type Feedback struct {
 }
 
 type Inbox struct {
-	Sessions []Session `json:"sessions"`
-	Reviews  []Summary `json:"reviews"`
+	Sessions            []Session `json:"sessions"`
+	Reviews             []Summary `json:"reviews"`
+	RecentActivityLimit int       `json:"recentActivityLimit"`
 }

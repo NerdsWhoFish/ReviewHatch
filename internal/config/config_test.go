@@ -36,6 +36,8 @@ agent:
   default_mode: non-blocking
 remote:
   origin: https://review.lan:8443/
+inbox:
+  recent_activity_limit: 0
 linters:
   - name: example
     command: [/usr/bin/true]
@@ -52,6 +54,7 @@ language_servers:
 	}
 	if cfg.Listen.Port != "34567" || cfg.Telemetry.Endpoint != "http://127.0.0.1:4318" ||
 		cfg.Agent.DefaultMode != "non-blocking" || cfg.Remote.Origin != "https://review.lan:8443" ||
+		cfg.Inbox.RecentActivityLimit == nil || *cfg.Inbox.RecentActivityLimit != 0 ||
 		cfg.Remote.Socket != filepath.Join(dir, "data", "browser.sock") ||
 		len(cfg.Linters) != 1 || cfg.Linters[0].Name != "example" ||
 		len(cfg.LanguageServers) != 1 || cfg.LanguageServers[0].LanguageID != "go" {
@@ -70,6 +73,8 @@ func TestLoadRejectsInvalidConfigWithoutEchoingValues(t *testing.T) {
 		"duplicate": {"listen:\n  port: 42\n  port: 88\n", "line 3"},
 		"value":     {"listen:\n  port: [private-secret]\n", "line 2"},
 		"port":      {"listen:\n  port: private-secret\n", "listen.port"},
+		"limit-low": {"inbox:\n  recent_activity_limit: -1\n", "inbox.recent_activity_limit"},
+		"limit-big": {"inbox:\n  recent_activity_limit: 1001\n", "inbox.recent_activity_limit"},
 		"origin":    {"remote:\n  origin: https://private-secret@host/\n", "remote.origin"},
 		"profile":   {"linters:\n  - name: lint\n    command: [private-secret]\n    files: ['*.go']\n", "linters"},
 		"document":  {"listen: {}\n---\nlisten: {}\n", "one YAML document"},

@@ -27,16 +27,17 @@ var (
 )
 
 type Operations struct {
-	DefaultMode      string
-	AuthorizeRoot    func(string) (string, error)
-	LookupCodexTitle func(context.Context, Session) (string, error)
-	Check            func(context.Context, Session, Review) ([]Finding, error)
-	Baseline         func(Session, Review) error
-	Render           func(Session, Review, Delivery) (string, error)
-	Navigate         func(context.Context, Session, Review, Navigation) (any, error)
-	ReadSource       func(context.Context, Session, Review, string, string) (string, error)
-	Logger           *slog.Logger
-	Tracer           trace.Tracer
+	DefaultMode         string
+	RecentActivityLimit *int
+	AuthorizeRoot       func(string) (string, error)
+	LookupCodexTitle    func(context.Context, Session) (string, error)
+	Check               func(context.Context, Session, Review) ([]Finding, error)
+	Baseline            func(Session, Review) error
+	Render              func(Session, Review, Delivery) (string, error)
+	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
+	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
+	Logger              *slog.Logger
+	Tracer              trace.Tracer
 }
 
 type Navigation struct {
@@ -60,6 +61,7 @@ type Service struct {
 	mu           sync.Mutex
 	waiters      map[string]bool
 	events       chan struct{}
+	recentLimit  int
 	titleQueue   chan Session
 	titlePending map[string]bool
 }
@@ -78,7 +80,11 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	if ops.DefaultMode == "" {
 		ops.DefaultMode = Blocking
 	}
-	s := &Service{db: db, ops: ops, waiters: map[string]bool{}, events: make(chan struct{})}
+	recentLimit := 10
+	if ops.RecentActivityLimit != nil {
+		recentLimit = max(0, *ops.RecentActivityLimit)
+	}
+	s := &Service{db: db, ops: ops, waiters: map[string]bool{}, events: make(chan struct{}), recentLimit: recentLimit}
 	if ops.LookupCodexTitle != nil {
 		s.titleQueue = make(chan Session, 32)
 		s.titlePending = make(map[string]bool)
@@ -206,7 +212,7 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 	})
 	if data.NativeTitle != nil {
 		_, span := s.ops.Tracer.Start(ctx, "review.session.report_title")
-		recordNameOutcome(span, visibleChange, err)
+		recordChangeOutcome(span, visibleChange, err)
 		span.End()
 	}
 	if err != nil {
@@ -255,24 +261,6 @@ func (s *Service) SetMode(sessionID, mode string) error {
 	return err
 }
 
-func (s *Service) Inbox() (Inbox, error) {
-	view := Inbox{Sessions: []Session{}, Reviews: []Summary{}}
-	err := s.db.View(func(tx *bolt.Tx) error {
-		if err := each(tx, sessions, func(session Session) error {
-			view.Sessions = append(view.Sessions, session.public())
-			return nil
-		}); err != nil {
-			return err
-		}
-		return each(tx, reviews, func(item storedReview) error {
-			view.Reviews = append(view.Reviews, item.Summary)
-			return nil
-		})
-	})
-	slices.SortFunc(view.Reviews, func(a, b Summary) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
-	return view, err
-}
-
 func (s *Service) Review(id string) (Review, error) {
 	var item storedReview
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -280,6 +268,7 @@ func (s *Service) Review(id string) (Review, error) {
 		item, err = get[storedReview](tx, reviews, id)
 		return err
 	})
+	item.Summary = inboxSummary(item.Review)
 	return item.Review, err
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	bolt "go.etcd.io/bbolt"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -80,6 +81,7 @@ func validProposal(p Proposal) bool {
 func (s *Service) begin(ctx context.Context, session Session, p Proposal) (storedReview, bool, error) {
 	var item storedReview
 	isNew := false
+	reopened := false
 	revision := proposalDigest(p)
 	key := session.ID + ":" + p.RequestID
 	s.mu.Lock()
@@ -112,6 +114,13 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
+		if current.Hidden {
+			current.Hidden = false
+			if err := put(tx, sessions, current.ID, current); err != nil {
+				return err
+			}
+			reopened = true
+		}
 		isNew = true
 		return put(tx, requests, key, item.ID)
 	})
@@ -120,6 +129,9 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	}
 	s.mu.Unlock()
 	if err == nil && isNew {
+		if reopened {
+			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
+		}
 		s.changed()
 	}
 	return item, isNew, err
@@ -149,9 +161,11 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 		switch {
 		case failure != nil:
 			span.SetStatus(codes.Error, "required check failed")
+			span.SetAttributes(attribute.String("reviewhatch.outcome", "check_failed"))
 			current.Status, current.Reason = CheckFailed, "A required check could not finish. Check the configured tools and workspace."
 			event = "operational"
 		case slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking }):
+			span.SetAttributes(attribute.String("reviewhatch.outcome", "rejected"))
 			current.Status, current.Reason = Denied, "An enabled linter rejected the proposed edit."
 			event = "lint_issue"
 		case current.Mode == NonBlocking:

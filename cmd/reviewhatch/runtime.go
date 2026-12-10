@@ -128,8 +128,9 @@ func reviewOperations(cfg config.Config) review.Operations {
 		return filepath.Join(cfg.DataDir, "snapshots", item.ID)
 	}
 	return review.Operations{
-		DefaultMode:   cfg.Agent.DefaultMode,
-		AuthorizeRoot: cfg.AuthorizedRoot,
+		DefaultMode:         cfg.Agent.DefaultMode,
+		RecentActivityLimit: cfg.Inbox.RecentActivityLimit,
+		AuthorizeRoot:       cfg.AuthorizedRoot,
 		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
 			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
 				return nil, err

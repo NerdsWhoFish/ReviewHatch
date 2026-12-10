@@ -1,0 +1,231 @@
+package review
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestClosedSessionPreservesWorkUntilNewSubmission(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	ops := Operations{
+		AuthorizeRoot: filepath.Abs,
+		Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
+			return delivery.Event, nil
+		},
+	}
+	s, err := OpenService(dir, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := t.Context()
+	session := newTestAgent(t, s, "a")
+	markdown := Proposal{RequestID: "older", Kind: "markdown", Title: "Earlier note", Markdown: "Note"}
+	older, err := s.Submit(ctx, session, markdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := testProposal()
+	pending := submitAsync(ctx, s, session, edit)
+	item := awaitReview(t, s, session.ID, Pending)
+
+	events := s.Changed()
+	if err := s.CloseSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-events:
+	default:
+		t.Fatal("closing the session did not invalidate the Inbox")
+	}
+	inbox, err := s.Inbox()
+	if err != nil || len(inbox.Sessions) != 1 || !inbox.Sessions[0].Hidden ||
+		len(inbox.Reviews) != 1 || inbox.Reviews[0].ID != item.ID {
+		t.Fatalf("closing the session lost the pending edit or retained the history: %+v, %v", inbox, err)
+	}
+	if _, err := s.Decide(ctx, item.ID, Decision{Revision: item.Revision, Action: "request_changes"}); err != nil {
+		t.Fatal(err)
+	}
+	decision := <-pending
+	if decision.err != nil || decision.verdict.Status != Denied {
+		t.Fatalf("close changed the waiting verdict: %+v", decision)
+	}
+	feedback, err := s.ClaimFeedback(ctx, session, decision.verdict.FeedbackID)
+	if err != nil || feedback.Text != "request_changes" {
+		t.Fatalf("cannot claim the closed session's feedback: %+v, %v", feedback, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenService(dir, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	title := "Renamed while closed"
+	token := strings.Repeat("a", 32)
+	registered, err := s.Register(token, Registration{
+		Agent: session.Agent, Name: session.Name, NativeID: session.NativeID, Root: session.Root, NativeTitle: &title,
+	})
+	if err != nil || registered.ID != session.ID || !registered.Hidden || registered.Name != title {
+		t.Fatalf("registration did not preserve the closed session: %+v, %v", registered, err)
+	}
+	if replayed, err := s.Submit(ctx, session, markdown); err != nil || replayed.ID != older.ID {
+		t.Fatalf("closed session lost its replay state: %+v, %v", replayed, err)
+	}
+	inbox, err = s.Inbox()
+	if err != nil || !inbox.Sessions[0].Hidden || len(inbox.Reviews) != 0 {
+		t.Fatalf("a replay reopened the session: %+v, %v", inbox, err)
+	}
+	if _, err := s.Review(older.ID); err != nil {
+		t.Fatalf("closing the session removed a direct review link: %v", err)
+	}
+	if err := s.SetMode(session.ID, NonBlocking); err != nil {
+		t.Fatal(err)
+	}
+	edit.RequestID = "new-edit"
+	edit.Files = []File{{Path: "another.go", After: edit.Files[0].After}}
+	newer, err := s.Submit(ctx, session, edit)
+	if err != nil || !newer.Released {
+		t.Fatalf("new edit was not released: %+v, %v", newer, err)
+	}
+	inbox, err = s.Inbox()
+	if err != nil || inbox.Sessions[0].Hidden || inbox.Sessions[0].Name != title ||
+		!slices.ContainsFunc(inbox.Reviews, func(item Summary) bool { return item.ID == older.ID }) {
+		t.Fatalf("new edit did not restore the same session and history: %+v, %v", inbox, err)
+	}
+}
+
+func TestInboxRecentActivityLimit(t *testing.T) {
+	for _, limit := range []int{0, 2, 10} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+				AuthorizeRoot: filepath.Abs, RecentActivityLimit: &limit,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			ctx := t.Context()
+			a := newTestAgent(t, s, "a")
+			b := newTestAgent(t, s, "b")
+			var newest string
+			for i := 0; i < 11; i++ {
+				proposal := Proposal{RequestID: strconv.Itoa(i), Title: "Notes", Kind: "markdown", Markdown: "Notes"}
+				for _, session := range []Session{a, b} {
+					created, err := s.Submit(ctx, session, proposal)
+					if err != nil {
+						t.Fatal(err)
+					}
+					newest = created.ID
+				}
+			}
+			pending := submitAsync(ctx, s, a, testProposal())
+			item := awaitReview(t, s, a.ID, Pending)
+			inbox, err := s.Inbox()
+			if err != nil || inbox.RecentActivityLimit != limit || len(inbox.Reviews) != 2*limit+1 ||
+				inbox.Reviews[0].ID != item.ID || (limit > 0 && inbox.Reviews[1].ID != newest) {
+				t.Fatalf("wrong activity limit, ordering, or pending visibility: %+v, %v", inbox, err)
+			}
+			if _, err := s.Decide(ctx, item.ID, Decision{Revision: item.Revision, Action: "approve"}); err != nil {
+				t.Fatal(err)
+			}
+			if result := <-pending; result.err != nil || !result.verdict.Released {
+				t.Fatalf("activity limit affected review decisions: %+v", result)
+			}
+		})
+	}
+}
+
+func TestInboxAutomaticCheckResults(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot: filepath.Abs,
+		Check: func(_ context.Context, _ Session, item Review) ([]Finding, error) {
+			switch item.Title {
+			case "Lint rejected":
+				return []Finding{{Linter: "lint", Path: "one.go", Message: "Blocking finding", Blocking: true}}, nil
+			case "Lint unavailable":
+				return nil, ErrInvalid
+			default:
+				return []Finding{{Linter: "lint", Path: "one.go", Message: "Advisory finding"}}, nil
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := t.Context()
+	session := newTestAgent(t, s, "a")
+	wanted := map[string]string{"Lint rejected": "rejected", "Lint unavailable": "failed", "Human denied": ""}
+	for _, title := range []string{"Lint rejected", "Lint unavailable", "Human denied"} {
+		edit := testProposal()
+		edit.RequestID, edit.Title = title, title
+		result := submitAsync(ctx, s, session, edit)
+		if title == "Human denied" {
+			current := awaitReview(t, s, session.ID, Pending)
+			if _, err := s.Decide(ctx, current.ID, Decision{Revision: current.Revision, Action: "request_changes"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		submitted := <-result
+		if submitted.err != nil || submitted.verdict.Released {
+			t.Fatalf("unexpected failed-review verdict: %+v", submitted)
+		}
+		full, err := s.Review(submitted.verdict.ID)
+		if err != nil || full.Check != wanted[title] {
+			t.Fatalf("review %q has check %q, error %v", title, full.Check, err)
+		}
+	}
+	inbox, err := s.Inbox()
+	if err != nil || inbox.RecentActivityLimit != 10 || len(inbox.Reviews) != 3 {
+		t.Fatalf("missing check results or default limit: %+v, %v", inbox, err)
+	}
+	for _, item := range inbox.Reviews {
+		if item.Check != wanted[item.Title] {
+			t.Errorf("Inbox %q has check %q, want %q", item.Title, item.Check, wanted[item.Title])
+		}
+	}
+}
+
+func TestSessionCloseRequiresAuthorizedBrowserOrigin(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	session := newTestAgent(t, s, "a")
+	origin, _ := url.Parse("https://review.example.test")
+	browser := s.Browser(http.NotFoundHandler(), origin)
+	for _, tc := range []struct {
+		id, identity, origin, body string
+		status                     int
+	}{
+		{session.ID, "", origin.String(), "{}", http.StatusUnauthorized},
+		{session.ID, "reviewer", "", "{}", http.StatusForbidden},
+		{session.ID, "reviewer", "https://other.example.test", "{}", http.StatusForbidden},
+		{session.ID, "reviewer", origin.String(), `{"hidden":false}`, http.StatusBadRequest},
+		{"missing", "reviewer", origin.String(), "{}", http.StatusNotFound},
+		{session.ID, "reviewer", origin.String(), "{}", http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPost, origin.String()+"/api/sessions/"+tc.id+"/close", strings.NewReader(tc.body))
+		req.Header.Set("X-ReviewHatch-User", tc.identity)
+		req.Header.Set("Origin", tc.origin)
+		resp := httptest.NewRecorder()
+		browser.ServeHTTP(resp, req)
+		if resp.Code != tc.status {
+			t.Errorf("session close returned %d, want %d", resp.Code, tc.status)
+		}
+	}
+	inbox, err := s.Inbox()
+	if err != nil || len(inbox.Sessions) != 1 || !inbox.Sessions[0].Hidden {
+		t.Fatalf("authorized close did not hide the session: %+v, %v", inbox, err)
+	}
+}

@@ -56,11 +56,11 @@ func (s *Service) SetSessionName(ctx context.Context, session Session, update Se
 		}
 	}
 	current, changed, err := s.updateSessionName(ctx, session, name, false)
-	recordNameOutcome(span, changed, err)
+	recordChangeOutcome(span, changed, err)
 	return current.public(), err
 }
 
-func recordNameOutcome(span trace.Span, changed bool, err error) {
+func recordChangeOutcome(span trace.Span, changed bool, err error) {
 	switch {
 	case err != nil:
 		span.SetStatus(codes.Error, "")
@@ -155,5 +155,5 @@ func (s *Service) refreshNativeTitle(ctx context.Context, session Session) {
 		}
 	}
 	_, changed, err := s.updateSessionName(ctx, session, title, true)
-	recordNameOutcome(span, changed, err)
+	recordChangeOutcome(span, changed, err)
 }

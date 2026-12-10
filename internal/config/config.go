@@ -46,11 +46,16 @@ type Remote struct {
 	Socket string `yaml:"socket"`
 }
 
+type Inbox struct {
+	RecentActivityLimit *int `yaml:"recent_activity_limit"`
+}
+
 type Config struct {
 	Listen          Listen                    `yaml:"listen"`
 	Telemetry       Telemetry                 `yaml:"telemetry"`
 	Agent           Agent                     `yaml:"agent"`
 	Remote          Remote                    `yaml:"remote"`
+	Inbox           Inbox                     `yaml:"inbox"`
 	TrustedProjects []string                  `yaml:"trusted_projects"`
 	Linters         []reviewtools.LintProfile `yaml:"linters"`
 	LanguageServers []reviewtools.LSPProfile  `yaml:"language_servers"`
@@ -206,6 +211,9 @@ func (cfg *Config) validate() error {
 	}
 	if !absolutePath(cfg.Agent.Socket) {
 		return errors.New("agent.socket: expected an absolute socket path")
+	}
+	if limit := cfg.Inbox.RecentActivityLimit; limit != nil && (*limit < 0 || *limit > 1000) {
+		return errors.New("inbox.recent_activity_limit: expected an integer from 0 to 1000")
 	}
 	if err := cfg.validateRemote(); err != nil {
 		return err

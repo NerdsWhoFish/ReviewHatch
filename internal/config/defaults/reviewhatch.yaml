@@ -14,6 +14,9 @@ agent:
   # socket: /absolute/path/to/agent.sock
   # codex_socket: /absolute/path/to/codex-app-server.sock
 
+inbox:
+  recent_activity_limit: 10
+
 # List exact, existing project roots for agent registration and tool execution.
 trusted_projects: []
 

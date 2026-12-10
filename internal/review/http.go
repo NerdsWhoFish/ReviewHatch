@@ -45,6 +45,7 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 		result, err := s.Navigation(r.Context(), r.PathValue("id"), input)
 		reply(w, result, err)
 	})
+	mux.HandleFunc("POST /api/sessions/{id}/close", s.closeSessionRequest)
 	mux.HandleFunc("GET /api/reviews/{id}/source", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		path := query.Get("path")
@@ -109,7 +110,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			if !write(": keepalive\n\n") {
+			if !write("event: heartbeat\ndata: {}\n\n") {
 				return
 			}
 		case <-changed:

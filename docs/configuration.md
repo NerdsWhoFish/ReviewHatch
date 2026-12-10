@@ -2,6 +2,17 @@
 
 Run `reviewhatch setup` for a starter configuration. Settings are read when the server starts. Prompts are read when an event is delivered, so Markdown edits take effect without restarting the server.
 
+## Inbox
+
+```yaml
+inbox:
+  recent_activity_limit: 10
+```
+
+Recent activity shows the newest 10 completed or asynchronous items by default. The limit applies to the overall Inbox and to each session's Inbox. Use a value from 0 to 1000. Zero hides recent activity. Pending human reviews and checks in progress remain visible, and older review links still open.
+
+Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
+
 ## Prompts
 
 Files in `~/.config/reviewhatch/prompts/` use Go text templates.
