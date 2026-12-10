@@ -1,0 +1,30 @@
+[tools]
+go = "1.27.5"
+node = "26.15.0"
+
+[env]
+GOTOOLCHAIN = "local"
+
+[tasks.setup]
+description = "Install project dependencies from their committed manifests"
+run = ["go mod download", "npm ci --prefix web"]
+
+[tasks.dev-server]
+description = "Run the Go API on loopback"
+run = "go run ./cmd/reviewhatch"
+
+[tasks.dev-web]
+description = "Run the React development server on loopback"
+run = "npm run dev --prefix web"
+
+[tasks.build]
+description = "Build the standalone ReviewHatch executable"
+run = [
+  "npm run build --prefix web",
+  "mkdir -p bin",
+  "go build -trimpath -tags reviewhatch_bundle -o bin/reviewhatch ./cmd/reviewhatch",
+]
+
+[tasks.test]
+description = "Run Go tests, vet, and frontend type checking"
+run = ["go test ./...", "go vet ./...", "npm test --prefix web"]

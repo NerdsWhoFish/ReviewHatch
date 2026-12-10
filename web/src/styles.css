@@ -1,0 +1,119 @@
+:root {
+  color: #2d2723;
+  background: #f5f1e8;
+  font-family: system-ui, sans-serif;
+  font-synthesis: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.workspace {
+  width: min(calc(100% - clamp(2rem, 12vw, 12rem)), 58rem);
+  margin-inline: auto;
+  padding-block: clamp(3.5rem, 16vh, 11rem);
+}
+
+h1 {
+  margin: 0 0 clamp(1.7rem, 5vw, 3.4rem);
+  font: 500 clamp(2.5rem, 9vw, 6.2rem) / 0.98 Georgia, serif;
+  letter-spacing: -0.065em;
+}
+
+.connection {
+  --status-color: #655328;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1.35rem 2rem;
+  border-block: 1px solid #b9a88e;
+  padding: clamp(1.15rem, 3vw, 2rem) 0;
+}
+
+.connection[data-health='reachable'] {
+  --status-color: #315437;
+}
+
+.connection[data-health='unreachable'] {
+  --status-color: #8a3826;
+}
+
+h2 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+.health {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--status-color);
+  font-size: clamp(1.15rem, 2.6vw, 1.65rem);
+  font-weight: 650;
+  margin: 0;
+}
+
+.signal {
+  width: 0.65em;
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 0.18em color-mix(in srgb, currentColor 17%, transparent);
+}
+
+.connection[data-health='pending'] .signal {
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  to { opacity: 0.45; }
+}
+
+.detail {
+  margin: 0.55rem 0 0;
+}
+
+code {
+  display: inline-block;
+  color: #5f5144;
+  margin-top: 0.75rem;
+  font-size: 0.8rem;
+}
+
+button {
+  padding: 0.65rem 1.05rem;
+  min-height: 44px;
+  color: #fffaf0;
+  background: #302820;
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover:not([aria-disabled='true']) {
+  background: #4a392b;
+}
+
+button:focus-visible {
+  outline: 2px solid #8a3826;
+  outline-offset: 3px;
+}
+
+button[aria-disabled='true'] {
+  color: #544838;
+  background: #e8dfce;
+  cursor: wait;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connection[data-health='pending'] .signal { animation: none; }
+}
