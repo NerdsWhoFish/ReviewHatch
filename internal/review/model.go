@@ -103,13 +103,14 @@ type Summary struct {
 
 type Review struct {
 	Summary
-	Files       []File           `json:"files"`
-	Markdown    string           `json:"markdown,omitempty"`
-	Annotations []Annotation     `json:"annotations"`
-	Findings    []Finding        `json:"findings"`
-	Questions   []QuestionPrompt `json:"questions,omitempty"`
-	Scope       string           `json:"scope,omitempty"`
-	Reason      string           `json:"reason,omitempty"`
+	Files           []File           `json:"files"`
+	Markdown        string           `json:"markdown,omitempty"`
+	Annotations     []Annotation     `json:"annotations"`
+	Findings        []Finding        `json:"findings"`
+	Questions       []QuestionPrompt `json:"questions,omitempty"`
+	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
+	Scope           string           `json:"scope,omitempty"`
+	Reason          string           `json:"reason,omitempty"`
 }
 
 type Proposal struct {

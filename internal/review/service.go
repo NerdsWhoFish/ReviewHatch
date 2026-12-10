@@ -35,7 +35,7 @@ type Operations struct {
 	AuthorizeRoot           func(string) (string, error)
 	AuthorizeScopedEdit     func(Session, string, []File) bool
 	LookupCodexTitle        func(context.Context, Session) (string, error)
-	WatchQuestion           func(context.Context, Session, NativeQuestionCall, PublishQuestion) (bool, error)
+	WatchQuestion           func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
 	AuthenticateNativeCodex func(Session) bool
 	Check                   func(context.Context, Session, Review) ([]Finding, error)
 	Baseline                func(Session, Review) error

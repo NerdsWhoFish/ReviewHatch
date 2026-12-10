@@ -16,6 +16,12 @@
   width: 100%;
 }
 
+button.comment-gutter {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 [data-comment-range] > .comment-gutter {
   color: var(--selection-ink);
   background: var(--selected);
@@ -27,34 +33,57 @@
   padding: .45rem .6rem .45rem calc(var(--comment-gutter) + 1rem);
 }
 
-.inline-notes .annotation,
-.inline-notes .inline-comment-editor {
+.inline-notes .annotation {
   margin: 0;
   padding: .65rem .7rem;
   background: var(--raised);
   border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
   border-radius: .34rem;
 }
 
-.inline-notes .annotation {
-  border-inline-start: 3px solid var(--accent);
-}
-
 .inline-notes .inline-comment-editor {
+  margin: 0;
   min-width: 0;
   max-width: 45rem;
-  border-inline-start: 3px solid var(--accent);
+  padding: .75rem;
+  gap: .65rem;
+  background: var(--paper);
+  border: 1px solid var(--control-line);
+  border-radius: .45rem;
+  box-shadow: inset .18rem 0 var(--accent);
 }
 
-.inline-comment-editor [aria-pressed="true"] {
-  background: var(--selected);
+.comment-composer-heading,
+.comment-composer-footer,
+.comment-composer-tools,
+.comment-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .6rem;
+}
+
+.comment-composer-heading { justify-content: space-between; font-weight: 660; font-size: .88rem; }
+.comment-composer-anchor {
+  max-width: 100%;
+  padding: .23rem .4rem;
   color: var(--selection-ink);
+  background: var(--selected);
+  border-radius: .25rem;
+  font: .73rem/1.25 var(--mono);
+  overflow-wrap: anywhere;
 }
 
-.range-option [role="status"],
-.comment-range-hint {
-  flex-basis: 100%;
+.note-form textarea { min-width: 0; background: var(--raised); }
+.comment-composer-footer { justify-content: space-between; font-size: .8rem; }
+.comment-composer-actions { margin-inline-start: auto; }
+.comment-composer-actions .text-button { color: var(--muted); text-decoration: none; padding-inline: .5rem; }
+.comment-composer-tools .quiet-button { border-color: var(--line); background: transparent; }
+.comment-composer-tools [aria-pressed='true'] { background: var(--selected); color: var(--selection-ink); }
+.comment-composer-status {
   color: var(--muted);
+  font-size: .76rem;
 }
 
 @media (max-width: 38rem) {

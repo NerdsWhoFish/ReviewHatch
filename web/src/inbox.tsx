@@ -87,7 +87,7 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWa
             return <li key={session.id}>
               <SessionMenu session={session} label={name} onRefresh={onRefresh} onClose={onCloseSession}>
                 <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
-                  href={inboxLink(session.id)} title={name}>
+                  href={inboxLink(session.id)} title={name} aria-keyshortcuts="Shift+F10">
                   <ProviderMark agent={session.agent} />
                   <span className="rail-name">{label?.name}</span>
                   {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}

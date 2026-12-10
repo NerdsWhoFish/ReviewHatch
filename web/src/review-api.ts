@@ -84,6 +84,7 @@ export interface Finding {
   rule?: string
   severity?: string
   message: string
+  blocking?: boolean
 }
 
 export interface Review extends Item {
@@ -91,6 +92,7 @@ export interface Review extends Item {
   navigationPaths?: string[]
   markdown?: string
   questions?: AgentQuestion[]
+  questionReplies?: QuestionReply[]
   annotations: Annotation[]
   findings: Finding[]
   reason?: string
@@ -102,6 +104,13 @@ export interface AgentQuestion {
   question: string
   options?: { label: string; description: string }[]
   isOther?: boolean
+}
+
+export interface QuestionReply {
+  id: string
+  header: string
+  question: string
+  answer: string
 }
 
 export interface ReviewSource {

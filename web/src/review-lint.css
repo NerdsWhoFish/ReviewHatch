@@ -1,0 +1,63 @@
+.lint-findings {
+  display: grid;
+  gap: .25rem;
+  list-style: none;
+  margin: 0;
+  padding: .45rem .6rem;
+}
+
+.lint-findings[data-inline] {
+  padding-inline-start: calc(var(--comment-gutter) + 1.4rem);
+}
+
+.markdown-lines .lint-findings[data-inline] {
+  padding-inline-start: calc(var(--comment-gutter) + .3rem);
+}
+
+.lint-findings li {
+  --lint-ink: var(--muted);
+  --lint-surface: var(--raised);
+  min-width: 0;
+  padding: .38rem .55rem;
+  border-inline-start: 2px solid var(--lint-ink);
+  border-radius: .25rem;
+  background: var(--lint-surface);
+  overflow-wrap: anywhere;
+}
+
+.lint-findings li[data-tone='error'] {
+  --lint-ink: var(--danger);
+  --lint-surface: var(--danger-surface);
+}
+
+.lint-findings li[data-tone='warning'] {
+  --lint-ink: var(--warm);
+  --lint-surface: var(--warning-surface);
+}
+
+.lint-finding-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: .55rem;
+  color: var(--muted);
+  font-size: .75rem;
+}
+
+.lint-finding-meta strong {
+  color: var(--lint-ink);
+}
+
+.lint-findings p {
+  margin: .12rem 0 0;
+  font-size: .84rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 38rem) {
+  .lint-findings[data-inline],
+  .markdown-lines .lint-findings[data-inline] {
+    padding-inline-start: .6rem;
+  }
+}

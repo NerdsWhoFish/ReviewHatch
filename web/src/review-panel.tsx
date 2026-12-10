@@ -9,8 +9,12 @@ import type { SymbolAnchor } from './code-symbols'
 import { ReviewFileTree } from './review-file-tree'
 import { buildReviewFileTree, reviewFilesInTreeOrder } from './review-file-order'
 import { chooseCommentRange, validCommentRange } from './review-comment-range'
-import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, rowInCommentRange } from './review-inline-notes'
+import { groupFindings } from './review-findings'
+import type { FileFindings } from './review-findings'
+import { LintFindings } from './review-lint'
+import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, rowInCommentRange, sameCommentStart } from './review-inline-notes'
 import type { Draft, Editor, NoteActions } from './review-inline-notes'
+import { useCommentDrag } from './use-comment-drag'
 import { SyntaxText, useSyntax } from './syntax'
 import type { SyntaxLines, SyntaxToken } from './syntax-language'
 import './review-commenting.css'
@@ -21,6 +25,7 @@ interface DraftState {
 }
 
 type InspectCode = (location: Location, symbol: SymbolAnchor) => void
+type ReviewNotes = NoteActions & { drag: ReturnType<typeof useCommentDrag> }
 
 const emptyDraft: DraftState = { comments: [], editor: null }
 const markdownPath = 'document.md'
@@ -65,11 +70,25 @@ function documentLines(text: string): string[] {
   return text.replace(/\r?\n$/, '').split(/\r?\n/)
 }
 
-function LineRow({ line, path, comments, notes, onInspect, selected, tokens }: {
+function LineNumber({ target, label, notes }: { target: Location; label: string; notes: ReviewNotes }) {
+  if (!notes.canComment) return <span className="line-number comment-gutter">{target.line}</span>
+  const { start, move, end, cancel, ignoreClick } = notes.drag
+  return (
+    <button className="line-number comment-gutter" type="button" aria-label={label}
+      onPointerDown={event => start(event, target)} onPointerMove={move} onPointerUp={end}
+      onPointerCancel={cancel} onLostPointerCapture={cancel}
+      onClick={event => { if (!ignoreClick(event.detail)) notes.add(target, event.shiftKey) }}>
+      {target.line}
+    </button>
+  )
+}
+
+function LineRow({ line, path, comments, findings, notes, onInspect, selected, tokens }: {
   line: Line
   path: string
   comments: Annotation[]
-  notes: NoteActions
+  findings?: readonly Finding[]
+  notes: ReviewNotes
   onInspect?: InspectCode
   selected: Location | null
   tokens?: readonly SyntaxToken[]
@@ -82,20 +101,17 @@ function LineRow({ line, path, comments, notes, onInspect, selected, tokens }: {
   const after = line.new === undefined ? undefined : { path, side: 'new' as const, line: line.new, column: 1 }
 
   return (
-    <div tabIndex={highlighted ? -1 : undefined} data-line-old={line.old} data-line-new={line.new}>
+    <div data-comment-row="" tabIndex={highlighted ? -1 : undefined} data-line-old={line.old} data-line-new={line.new}>
       <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}
-        data-comment-range={rowInCommentRange(notes.editor, before, after) || undefined}>
-        {notes.canComment
-          ? <button className="line-number comment-gutter" type="button"
-            aria-label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`}
-            onClick={event => notes.add(target, event.shiftKey)}>{number}</button>
-          : <span className="line-number comment-gutter">{number}</span>}
+        data-comment-range={rowInCommentRange(notes.drag.preview ?? notes.editor, before, after) || undefined}>
+        <LineNumber target={target} label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`} notes={notes} />
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
         <code>
           <CodeSymbols text={line.text || ' '} tokens={tokens}
             onInspect={onInspect && ((column, symbol) => onInspect({ ...target, column }, symbol))} />
         </code>
       </div>
+      <LintFindings findings={findings} inline />
       {(line.noNewline || line.crlf && line.kind !== 'context') && (
         <div className="line-detail">{line.noNewline ? 'No newline at end of file' : 'CRLF line ending'}</div>
       )}
@@ -104,11 +120,12 @@ function LineRow({ line, path, comments, notes, onInspect, selected, tokens }: {
   )
 }
 
-function LineHunk({ hunk, path, comments, notes, onInspect, selected, destination, syntax }: {
+function LineHunk({ hunk, path, comments, findings, notes, onInspect, selected, destination, syntax }: {
   hunk: Hunk
   path: string
   comments: Annotation[]
-  notes: NoteActions
+  findings?: ReadonlyMap<number, readonly Finding[]>
+  notes: ReviewNotes
   onInspect?: InspectCode
   selected: Location | null
   destination: Location | null
@@ -122,11 +139,12 @@ function LineHunk({ hunk, path, comments, notes, onInspect, selected, destinatio
   const start = page * linesPerPage
   const end = Math.min(start + linesPerPage, hunk.lines.length)
   return (
-    <div>
+    <div data-comment-group="">
       {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page - 1 })}>Show preceding lines</button>}
       {hunk.lines.slice(start, end).map((line, index) => (
         <LineRow key={hunk.key + start + index} line={line} path={path} comments={comments} selected={selected}
           notes={notes} onInspect={onInspect}
+          findings={line.new === undefined ? undefined : findings?.get(line.new)}
           tokens={line.new === undefined ? syntax.old?.[(line.old ?? 1) - 1] : syntax.new?.[line.new - 1]} />
       ))}
       {page < lastPage && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page + 1 })}>Show following lines</button>}
@@ -137,18 +155,20 @@ function LineHunk({ hunk, path, comments, notes, onInspect, selected, destinatio
 interface FileReviewProps {
   file: FileDiff
   comments: Annotation[]
-  notes: NoteActions
+  findings?: FileFindings
+  notes: ReviewNotes
   onInspect?: InspectCode
   selected: Location | null
   destination: Location | null
 }
 
-function FileReview({ file, comments, notes, onInspect, selected, destination }: FileReviewProps) {
+function FileReview({ file, comments, findings, notes, onInspect, selected, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
   const oldSyntax = useSyntax(file.path, file.before)
   const newSyntax = useSyntax(file.path, file.after)
   const anchors = new Set(comments.filter(comment => comment.line !== undefined).map(comment => `${comment.side}:${comment.line}`))
+  for (const line of findings?.byLine.keys() ?? []) anchors.add(`new:${line}`)
   for (const note of notes.drafts) {
     if (note.path === file.path && note.side && note.line) anchors.add(`${note.side}:${note.line}`)
   }
@@ -161,7 +181,8 @@ function FileReview({ file, comments, notes, onInspect, selected, destination }:
   useEffect(() => {
     if (destination?.path !== file.path) return
     const line = visible.current?.querySelector<HTMLElement>(`[data-line-${destination.side}="${destination.line}"]`)
-    line?.focus({ preventScroll: true })
+    const focus = line?.querySelector<HTMLTextAreaElement>('#review-note') ?? line
+    focus?.focus({ preventScroll: true })
     line?.scrollIntoView({ block: 'center' })
   }, [file.path, destination])
 
@@ -174,7 +195,8 @@ function FileReview({ file, comments, notes, onInspect, selected, destination }:
             Show {hunk.lines.length} unchanged {hunk.lines.length === 1 ? 'line' : 'lines'}
           </button>
           : <LineHunk key={hunk.key} hunk={hunk} path={file.path} comments={comments} selected={selected}
-            notes={notes} onInspect={onInspect} destination={destination} syntax={{ old: oldSyntax, new: newSyntax }} />
+            findings={findings?.byLine} notes={notes} onInspect={onInspect} destination={destination}
+            syntax={{ old: oldSyntax, new: newSyntax }} />
       ))}
     </div>
   )
@@ -206,15 +228,17 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
   return (
     <section ref={section} className="diff-frame review-file-section" aria-labelledby={heading} data-review-path={props.file.path}>
       <h3 className="file-label" id={heading} tabIndex={-1}><code>{props.file.path}</code></h3>
+      <LintFindings findings={props.findings?.unlocated} />
       {ready && <FileReview {...props} />}
     </section>
   )
 }
 
-function MarkdownReview({ text, annotations, notes, destination }: {
+function MarkdownReview({ text, annotations, findings, notes, destination }: {
   text: string
   annotations: Annotation[]
-  notes: NoteActions
+  findings?: FileFindings
+  notes: ReviewNotes
   destination: Location | null
 }) {
   const [view, setView] = useState({ page: 0, destination: null as Location | null })
@@ -234,20 +258,19 @@ function MarkdownReview({ text, annotations, notes, destination }: {
   return (
     <div className="diff-frame">
       <div className="file-label">Markdown attachment</div>
-      <div className="markdown-lines" ref={visible}>
+      <LintFindings findings={findings?.unlocated} />
+      <div className="markdown-lines" data-comment-group="" ref={visible}>
         {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ page: page - 1, destination })}>Show preceding lines</button>}
         {lines.slice(start, start + linesPerPage).map((body, index) => {
           const line = start + index + 1
           const target: Location = { path: markdownPath, side: 'new', line, column: 1 }
           return (
-            <div key={line} data-line-new={line} tabIndex={-1}>
-              <div className="markdown-line" data-comment-range={rowInCommentRange(notes.editor, target) || undefined}>
-                {notes.canComment
-                  ? <button className="line-number comment-gutter" type="button" aria-label={`Comment on document line ${line}`}
-                    onClick={event => notes.add(target, event.shiftKey)}>{line}</button>
-                  : <span className="line-number">{line}</span>}
+            <div key={line} data-comment-row="" data-line-new={line} tabIndex={-1}>
+              <div className="markdown-line" data-comment-range={rowInCommentRange(notes.drag.preview ?? notes.editor, target) || undefined}>
+                <LineNumber target={target} label={`Comment on document line ${line}`} notes={notes} />
                 <code><SyntaxText text={body || ' '} tokens={syntax?.[line - 1]} /></code>
               </div>
+              <LintFindings findings={findings?.byLine.get(line)} inline />
               <InlineNotes notes={notes} annotations={annotations} after={target} />
             </div>
           )
@@ -313,24 +336,6 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
   )
 }
 
-function Findings({ findings, onJump }: { findings: Finding[]; onJump: (location: Location) => void }) {
-  if (findings.length === 0) return null
-  return (
-    <section className="findings" aria-labelledby="findings-title">
-      <h3 id="findings-title">Lint findings</h3>
-      <ul>{findings.map(({ linter, path, line, column, rule, severity, message }, index) => (
-        <li key={`${linter}:${path}:${line}:${column}:${index}`}>
-          <p>{message}</p>
-          <small>{[linter, rule, severity].filter(Boolean).join(' · ')}</small>
-          {path && line && line > 0 && <button type="button" className="text-button" onClick={() => onJump({
-            path, side: 'new', line, column: Math.max(1, column ?? 1),
-          })}>{path}:{line}</button>}
-        </li>
-      ))}</ul>
-    </section>
-  )
-}
-
 export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplete }: {
   review: Review
   sessionLabel: string | undefined
@@ -347,6 +352,9 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     file.path, { old: lineCount(file.before), new: lineCount(file.after) },
   ])), [files])
   const markdownLength = useMemo(() => documentLines(review.markdown ?? '').length, [review.markdown])
+  const findings = useMemo(() => groupFindings(review.findings ?? [],
+    review.kind === 'markdown' ? new Map([[markdownPath, { new: markdownLength }]]) : fileLengths,
+  ), [fileLengths, markdownLength, review.findings, review.kind])
   const gutterDigits = String(Math.max(markdownLength, ...Array.from(fileLengths.values(), size => Math.max(size.old, size.new)))).length
   const annotations = review.annotations ?? []
   const [path, setPath] = useState<string | undefined>(() => draft.editor?.target?.path ?? files[0]?.path)
@@ -370,6 +378,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
   const pending = review.kind === 'edit' && review.status === 'pending'
   const canSendFeedback = ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
   const canComment = pending || canSendFeedback
+  const drag = useCommentDrag(lastLine, finishCommentDrag)
 
   useEffect(() => {
     try {
@@ -498,6 +507,20 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     edit({ target, body: '', pivot: target?.line })
   }
 
+  function finishCommentDrag(range: NonNullable<ReturnType<typeof chooseCommentRange>>, start: Location) {
+    if (!range.endLine) {
+      commentOn(start)
+      return
+    }
+    const active = editor?.target
+    if (active && sameCommentStart(start, { ...active, line: editor.pivot ?? active.line })) {
+      updateEditor({ ...range, pivot: start.line, pickingEnd: false })
+      revealComment(range.target)
+      return
+    }
+    edit({ ...range, body: '', pivot: start.line })
+  }
+
   function revealComment(target: Location) {
     setSnapshot(null)
     if (review.kind === 'edit') {
@@ -552,7 +575,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     if (!editor?.body.trim()) return
     const target = editor.target
     if (target && !validCommentRange(target.line, editor.endLine, lastLine(target))) {
-      setNoteError('Enter an end line within this side of the file, at or after the start line.')
+      setNoteError('Choose an end line on the same side of this file.')
       return
     }
     const next: Draft = {
@@ -589,7 +612,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     if (!canComment || !editor) return null
     return (
       <CommentEditor editor={editor} field={editorField} notice={noteError} alternate={alternate}
-        lastLine={editor.target ? lastLine(editor.target) : 0} onChange={updateEditor}
+        onChange={updateEditor}
         onAlternate={target => {
           updateEditor({ target, pivot: target.line, pickingEnd: false })
           revealComment(target)
@@ -623,8 +646,8 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     }
   }
 
-  const noteActions: NoteActions = {
-    drafts: draft.comments, editor, canComment, add: commentOn, edit: editComment, remove: removeComment, form,
+  const noteActions: ReviewNotes = {
+    drafts: draft.comments, editor, canComment, add: commentOn, edit: editComment, remove: removeComment, form, drag,
   }
   const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
   return (
@@ -655,17 +678,18 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
             </select>
           </div>)}
         <div className="review-source" ref={source}>
-          <Findings findings={review.findings ?? []} onJump={jump} />
+          <LintFindings findings={findings.unlocated} />
           {snapshot
             ? <SnapshotSource key={JSON.stringify([snapshot.path, snapshot.side])} review={review} location={snapshot}
               onInspect={inspect} onClose={() => setSnapshot(null)} />
             : review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
-              notes={noteActions} destination={destination} />
+              findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination} />
             : file && (desktop ? files : [file]).map(candidate => (
               <ReviewFileSection key={candidate.path} file={candidate}
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
+                findings={findings.byFile.get(candidate.path)}
                 notes={noteActions} onInspect={navigationPaths.has(candidate.path) ? inspect : undefined}
                 selected={selection} destination={destination} />
             ))}

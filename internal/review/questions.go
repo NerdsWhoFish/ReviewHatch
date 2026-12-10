@@ -38,7 +38,19 @@ type QuestionOption struct {
 	Description string `json:"description"`
 }
 
+type QuestionReply struct {
+	ID       string `json:"id"`
+	Header   string `json:"header"`
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
 type PublishQuestion func([]QuestionPrompt) <-chan map[string]string
+
+type QuestionResolution struct {
+	Resolved  bool
+	Forwarded map[string]string
+}
 
 type questionAnswer struct {
 	Revision string            `json:"revision"`
@@ -55,6 +67,8 @@ type questionRecord struct {
 	answers   chan map[string]string
 	done      chan struct{}
 	submitted bool
+	forwarded bool
+	expiry    *time.Timer
 }
 
 type liveQuestions struct {
@@ -79,23 +93,43 @@ func (q *liveQuestions) close() {
 	q.cancel()
 	q.mu.Unlock()
 	q.workers.Wait()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for id := range q.records {
+		q.remove(id)
+	}
 }
 
-func (q *liveQuestions) prune(now time.Time, addRecord bool) {
+func (q *liveQuestions) remove(id string) bool {
+	record := q.records[id]
+	if record == nil {
+		return false
+	}
+	if record.expiry != nil {
+		record.expiry.Stop()
+	}
+	delete(q.records, id)
+	return true
+}
+
+func (q *liveQuestions) prune(now time.Time, addRecord bool) bool {
 	var oldest *questionRecord
+	removed := false
 	for id, record := range q.records {
 		if record.review.Status == Pending {
 			continue
 		}
 		if now.Sub(record.review.UpdatedAt) >= questionHistoryTTL {
-			delete(q.records, id)
+			q.remove(id)
+			removed = true
 		} else if oldest == nil || record.review.UpdatedAt.Before(oldest.review.UpdatedAt) {
 			oldest = record
 		}
 	}
 	if addRecord && len(q.records) >= maxQuestionRecords && oldest != nil {
-		delete(q.records, oldest.review.ID)
+		return q.remove(oldest.review.ID)
 	}
+	return removed
 }
 
 func (s *Service) questionObserverRequest(w http.ResponseWriter, r *http.Request, session Session) {
@@ -136,7 +170,7 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.question.observe")
 	defer span.End()
 	var record *questionRecord
-	resolved, err := s.ops.WatchQuestion(ctx, session, key.NativeQuestionCall, func(prompts []QuestionPrompt) <-chan map[string]string {
+	resolution, err := s.ops.WatchQuestion(ctx, session, key.NativeQuestionCall, func(prompts []QuestionPrompt) <-chan map[string]string {
 		if record != nil || !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
 			return nil
 		}
@@ -164,10 +198,19 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 		outcome = "cancelled"
 		record.review.Status = Cancelled
 		record.review.Reason = "The native question is no longer available."
-		if resolved && err == nil {
+		if resolution.Resolved && err == nil {
 			outcome = "resolved"
 			record.review.Status = Resolved
 			record.review.Reason = "The native question was resolved."
+			record.forwarded = record.submitted && validQuestionAnswers(record.review.Questions, resolution.Forwarded)
+			if record.forwarded && s.recentLimit > 0 {
+				for _, prompt := range record.review.Questions {
+					record.review.QuestionReplies = append(record.review.QuestionReplies, QuestionReply{
+						ID: prompt.ID, Header: prompt.Header, Question: prompt.Question, Answer: resolution.Forwarded[prompt.ID],
+					})
+				}
+			}
+			span.SetAttributes(attribute.Bool("reviewhatch.question.forwarded", record.forwarded))
 		}
 		record.review.UpdatedAt = time.Now().UTC()
 		record.review.Questions = nil
@@ -176,6 +219,15 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 		default:
 		}
 		close(record.done)
+		id := record.review.ID
+		record.expiry = time.AfterFunc(questionHistoryTTL, func() {
+			q.mu.Lock()
+			removed := q.remove(id)
+			q.mu.Unlock()
+			if removed {
+				s.changed()
+			}
+		})
 	}
 	q.mu.Unlock()
 	span.SetAttributes(attribute.String("reviewhatch.outcome", outcome))
@@ -208,11 +260,14 @@ func (s *Service) questionSummaries() []Summary {
 		return nil
 	}
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.prune(time.Now(), false)
+	pruned := q.prune(time.Now(), false)
 	summaries := make([]Summary, 0, len(q.records))
 	for _, record := range q.records {
 		summaries = append(summaries, record.review.Summary)
+	}
+	q.mu.Unlock()
+	if pruned {
+		s.changed()
 	}
 	return summaries
 }
@@ -223,12 +278,17 @@ func (s *Service) question(id string) (Review, bool) {
 		return Review{}, false
 	}
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.prune(time.Now(), false)
-	if record := q.records[id]; record != nil {
-		return record.review, true
+	pruned := q.prune(time.Now(), false)
+	record, found := q.records[id]
+	var item Review
+	if found {
+		item = record.review
 	}
-	return Review{}, false
+	q.mu.Unlock()
+	if pruned {
+		s.changed()
+	}
+	return item, found
 }
 
 func (s *Service) answerQuestionRequest(w http.ResponseWriter, r *http.Request) {
@@ -265,8 +325,9 @@ func (s *Service) answerQuestion(ctx context.Context, id string, input questionA
 	case <-record.done:
 		q.mu.Lock()
 		item := record.review
+		forwarded := record.forwarded
 		q.mu.Unlock()
-		if item.Status == Resolved {
+		if item.Status == Resolved && forwarded {
 			span.SetAttributes(attribute.String("reviewhatch.outcome", "resolved"))
 			return item, nil
 		}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentQuestion, Review } from './review-api'
+import type { AgentQuestion, QuestionReply, Review } from './review-api'
 import { errorMessage, post, reviewURL, statusTitle } from './review-api'
 import './question-review.css'
 
@@ -39,6 +39,25 @@ function QuestionField({ question, answer, onChange }: {
   )
 }
 
+function QuestionReplies({ replies }: { replies: QuestionReply[] }) {
+  return (
+    <section className="question-replies" aria-labelledby="question-replies-title">
+      <h3 id="question-replies-title">Answers submitted through ReviewHatch</h3>
+      <dl>
+        {replies.map(reply => (
+          <div key={reply.id}>
+            <dt>
+              <strong>{reply.header || reply.question}</strong>
+              {reply.header && reply.header !== reply.question && <span>{reply.question}</span>}
+            </dt>
+            <dd>{reply.answer}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComplete }: {
   review: Review
   sessionLabel?: string
@@ -51,6 +70,7 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
   const [error, setError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const questions = review.questions ?? []
+  const replies = review.questionReplies ?? []
   const ready = questions.length > 0 && questions.every(question => Boolean(answers.get(question.id)?.value.trim()))
   const pending = review.status === 'pending'
 
@@ -97,7 +117,9 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
             <button className="button" type="submit" disabled={!ready || busy}>{busy ? 'Sending…' : 'Send answers'}</button>
           </div>
         </form>
-      ) : <p className="review-reason">{review.reason || 'This question is no longer waiting for an answer in Codex.'}</p>}
+      ) : replies.length > 0 ? <QuestionReplies replies={replies} /> : (
+        <p className="review-reason">{review.reason || 'This question is no longer waiting for an answer in Codex.'}</p>
+      )}
     </article>
   )
 }

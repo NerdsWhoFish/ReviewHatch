@@ -67,7 +67,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	ops.LookupCodexTitle = func(ctx context.Context, session review.Session) (string, error) {
 		return codexTitle(ctx, cfg.Agent.CodexSocket, session)
 	}
-	ops.WatchQuestion = func(ctx context.Context, session review.Session, call review.NativeQuestionCall, publish review.PublishQuestion) (bool, error) {
+	ops.WatchQuestion = func(ctx context.Context, session review.Session, call review.NativeQuestionCall, publish review.PublishQuestion) (review.QuestionResolution, error) {
 		return watchCodexQuestion(ctx, cfg, session, call, publish)
 	}
 	ops.AuthenticateNativeCodex = func(session review.Session) bool {

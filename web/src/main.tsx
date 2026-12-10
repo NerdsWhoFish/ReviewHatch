@@ -16,7 +16,7 @@ function readRoute() {
   return { reviewID: params.get('review'), sessionID: params.get('session') }
 }
 
-function useResource<T>(url: string | null, version: number) {
+function useResource<T>(url: string | null, version: number, discardOnFailure?: (item: T) => boolean) {
   const [snapshot, setSnapshot] = useState<{ url: string; data?: T; error?: string }>()
   useEffect(() => {
     if (url === null) return
@@ -24,16 +24,21 @@ function useResource<T>(url: string | null, version: number) {
     void request<T>(url, { signal: abort.signal }).then(data => {
       if (!abort.signal.aborted) setSnapshot({ url, data })
     }, (cause: unknown) => {
-      if (!abort.signal.aborted) setSnapshot(previous => ({
-        url,
-        data: previous?.url === url ? previous.data : undefined,
-        error: errorMessage(cause),
-      }))
+      if (!abort.signal.aborted) setSnapshot(previous => {
+        const cached = previous?.url === url ? previous.data : undefined
+        return {
+          url,
+          data: cached !== undefined && discardOnFailure?.(cached) ? undefined : cached,
+          error: errorMessage(cause),
+        }
+      })
     })
     return () => abort.abort()
-  }, [url, version])
+  }, [url, version, discardOnFailure])
   return snapshot?.url === url ? snapshot : undefined
 }
+
+const isQuestion = (item: Review) => item.kind === 'question'
 
 function StatusNotice({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
@@ -56,7 +61,7 @@ function App() {
   const previousRoute = useRef(route)
   const reload = () => setVersion(previous => previous + 1)
   const inbox = useResource<InboxData>('/api/inbox', version)
-  const review = useResource<Review>(reviewID ? reviewURL(reviewID) : null, version)
+  const review = useResource<Review>(reviewID ? reviewURL(reviewID) : null, version, isQuestion)
   const theme = inbox?.data?.theme
   useReviewSound(Boolean(inbox?.data) && (inbox?.data?.reviewSound ?? true), inbox?.data?.reviews)
 

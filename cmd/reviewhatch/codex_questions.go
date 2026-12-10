@@ -24,31 +24,31 @@ type questionRPCMessage struct {
 }
 
 func watchCodexQuestion(ctx context.Context, cfg config.Config, session review.Session,
-	call review.NativeQuestionCall, publish review.PublishQuestion) (bool, error) {
+	call review.NativeQuestionCall, publish review.PublishQuestion) (review.QuestionResolution, error) {
 	if !authenticatedCodexHook(cfg, session) {
-		return false, review.ErrForbidden
+		return review.QuestionResolution{}, review.ErrForbidden
 	}
 	attach, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	client, err := connectCodex(attach, cfg.Agent.CodexSocket)
 	if err != nil {
-		return false, err
+		return review.QuestionResolution{}, err
 	}
 	defer func() { _ = client.conn.CloseNow() }()
 	thread, err := client.readThread(session)
 	if err != nil || thread.Status.Type != "active" {
-		return false, err
+		return review.QuestionResolution{}, err
 	}
 	if err := client.call("thread/resume", map[string]any{"threadId": session.NativeID, "excludeTurns": true}, nil); err != nil {
-		return false, err
+		return review.QuestionResolution{}, err
 	}
 	id, prompts, err := readNativeCodexQuestion(attach, client.conn, session.NativeID, call)
 	if err != nil || len(prompts) == 0 {
-		return false, err
+		return review.QuestionResolution{}, err
 	}
 	answers := publish(prompts)
 	if answers == nil {
-		return false, nil
+		return review.QuestionResolution{}, nil
 	}
 	return relayCodexQuestion(ctx, client.conn, session.NativeID, call.TurnID, id, answers)
 }
@@ -117,21 +117,22 @@ type codexQuestionResolution struct {
 }
 
 func relayCodexQuestion(ctx context.Context, conn *websocket.Conn, thread, turn string,
-	id json.RawMessage, answers <-chan map[string]string) (bool, error) {
+	id json.RawMessage, answers <-chan map[string]string) (review.QuestionResolution, error) {
 	done := make(chan codexQuestionResolution, 1)
 	go func() {
 		resolved, err := waitCodexQuestionResolution(ctx, conn, thread, turn, id)
 		done <- codexQuestionResolution{resolved, err}
 	}()
+	var sent map[string]string
 	select {
 	case result := <-done:
-		return result.resolved, result.err
+		return review.QuestionResolution{Resolved: result.resolved}, result.err
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return review.QuestionResolution{}, ctx.Err()
 	case values := <-answers:
 		select {
 		case result := <-done:
-			return result.resolved, result.err
+			return review.QuestionResolution{Resolved: result.resolved}, result.err
 		default:
 		}
 		type answerEntry struct {
@@ -142,14 +143,15 @@ func relayCodexQuestion(ctx context.Context, conn *websocket.Conn, thread, turn 
 			payload[question] = answerEntry{Answers: []string{text}}
 		}
 		if err := wsjson.Write(ctx, conn, map[string]any{"id": id, "result": map[string]any{"answers": payload}}); err != nil {
-			return false, err
+			return review.QuestionResolution{}, err
 		}
+		sent = values
 	}
 	select {
 	case result := <-done:
-		return result.resolved, result.err
+		return review.QuestionResolution{Resolved: result.resolved, Forwarded: sent}, result.err
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return review.QuestionResolution{}, ctx.Err()
 	}
 }
 

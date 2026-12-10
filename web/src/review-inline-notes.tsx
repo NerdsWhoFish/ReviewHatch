@@ -41,7 +41,7 @@ export function sameCommentStart(a: Location | undefined | null, b: Location | u
   return Boolean(a && b && a.path === b.path && a.side === b.side && a.line === b.line)
 }
 
-export function rowInCommentRange(editor: Editor | null, ...anchors: (Location | undefined)[]) {
+export function rowInCommentRange(editor: Pick<Editor, 'target' | 'endLine'> | null, ...anchors: (Location | undefined)[]) {
   const start = editor?.target
   const end = editor?.endLine
   return Boolean(start && end && anchors.some(anchor => anchor?.path === start.path && anchor.side === start.side
@@ -99,10 +99,9 @@ export function InlineNotes({ notes, annotations, before, after }: {
   )
 }
 
-export function CommentEditor({ editor, field, lastLine, alternate, notice, onChange, onAlternate, onSubmit, onCancel }: {
+export function CommentEditor({ editor, field, alternate, notice, onChange, onAlternate, onSubmit, onCancel }: {
   editor: Editor
   field: RefObject<HTMLTextAreaElement | null>
-  lastLine: number
   alternate?: Location
   notice: string
   onChange: (patch: Partial<Editor>) => void
@@ -111,37 +110,34 @@ export function CommentEditor({ editor, field, lastLine, alternate, notice, onCh
   onCancel: () => void
 }) {
   const target = editor.target
+  const hasRange = target !== null && editor.endLine !== undefined && editor.endLine > target.line
   useEffect(() => { field.current?.focus() }, [field])
 
   return (
     <form className={'note-form' + (target ? ' inline-comment-editor' : '')} onSubmit={onSubmit}>
-      <strong>{target ? anchorText({ ...target, endLine: editor.endLine, body: '' }) : 'General note'}</strong>
-      {target && <div className="range-option">
-        <label>End line
-          <input type="number" min={target.line} max={lastLine} step={1} value={editor.endLine ?? ''}
-            placeholder={String(target.line)} onChange={event => onChange({
-              endLine: event.target.value === '' ? undefined : event.target.valueAsNumber,
-              pivot: target.line,
-              pickingEnd: false,
-            })} />
-        </label>
-        <button type="button" className="quiet-button" aria-pressed={Boolean(editor.pickingEnd)}
-          aria-describedby={editor.pickingEnd ? undefined : 'comment-range-hint'}
-          onClick={() => onChange({ pickingEnd: !editor.pickingEnd })}>Select end line</button>
-        {alternate && editor.endLine === undefined && <button type="button" className="text-button" onClick={() => onAlternate(alternate)}>
-          Use {alternate.side === 'old' ? 'before' : 'after'} line {alternate.line}
-        </button>}
-        {editor.pickingEnd
-          ? <small role="status">Choose another line number on this side.</small>
-          : <small className="comment-range-hint" id="comment-range-hint">Shift-click another line number to select a range.</small>}
-      </div>}
+      <div className="comment-composer-heading">
+        <label htmlFor="review-note">{target ? 'Comment' : 'General note'}</label>
+        {target && <span className="comment-composer-anchor" id="comment-composer-anchor">
+          {target.side === 'old' ? 'Before' : 'After'} · {hasRange ? 'Lines ' + target.line + '–' + editor.endLine : 'Line ' + target.line}
+        </span>}
+      </div>
       {notice && <p className="notice" role="alert">{notice}</p>}
-      <label htmlFor="review-note">Comment</label>
       <textarea id="review-note" ref={field} rows={3} required value={editor.body}
+        aria-describedby={target ? 'comment-composer-anchor' : undefined}
         onChange={event => onChange({ body: event.target.value })} />
-      <div className="draft-controls">
-        <button type="submit" className="button">{editor.id ? 'Save comment' : 'Add comment'}</button>
-        <button type="button" className="quiet-button" onClick={onCancel}>Cancel</button>
+      {editor.pickingEnd && <small className="comment-composer-status" role="status">Choose another line number on this side.</small>}
+      <div className="comment-composer-footer">
+        {target && <div className="comment-composer-tools">
+          <button type="button" className="quiet-button" aria-pressed={Boolean(editor.pickingEnd)}
+            onClick={() => onChange({ pickingEnd: !editor.pickingEnd })}>{hasRange ? 'Change end line' : 'Select end line'}</button>
+          {alternate && !hasRange && <button type="button" className="text-button" onClick={() => onAlternate(alternate)}>
+            Use {alternate.side === 'old' ? 'before' : 'after'} line {alternate.line}
+          </button>}
+        </div>}
+        <div className="comment-composer-actions">
+          <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
+          <button type="submit" className="button">{editor.id ? 'Save comment' : 'Add comment'}</button>
+        </div>
       </div>
     </form>
   )

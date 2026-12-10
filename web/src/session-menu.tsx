@@ -14,7 +14,6 @@ export function SessionMenu({ session, label, onRefresh, onClose, children }: {
 }) {
   const id = useId()
   const popup = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
   const invoker = useRef<HTMLElement>(null)
   const placement = useRef<{ x: number; y: number } | null>(null)
   const [open, setOpen] = useState(false)
@@ -128,7 +127,7 @@ export function SessionMenu({ session, label, onRefresh, onClose, children }: {
     <div className={children ? 'rail-session-row' : 'mobile-session-menu'}
       onContextMenu={event => {
         if (!(event.target instanceof Element) || popup.current?.contains(event.target)) return
-        const from = event.target.closest('a,button') ?? trigger.current
+        const from = event.target.closest('a,button') ?? event.currentTarget.querySelector('a,button')
         if (!(from instanceof HTMLElement)) return
         event.preventDefault()
         show(from, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null)
@@ -140,7 +139,7 @@ export function SessionMenu({ session, label, onRefresh, onClose, children }: {
         show(event.target)
       }}>
       {children}
-      <button type="button" className="session-menu-trigger" ref={trigger}
+      <button type="button" className="session-menu-trigger"
         aria-label={'Actions for ' + label} aria-haspopup="menu" aria-expanded={open} aria-controls={id}
         title="Session actions" onClick={event => open ? dismiss(true) : show(event.currentTarget)}
         onKeyDown={event => {
