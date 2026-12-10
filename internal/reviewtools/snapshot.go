@@ -1,0 +1,377 @@
+package reviewtools
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	maxSourceFile  = 8 << 20
+	maxSourceBytes = 256 << 20
+	maxSourceFiles = 32000
+)
+
+type File struct {
+	Path   string  `json:"path"`
+	Before *string `json:"before"`
+	After  *string `json:"after"`
+}
+
+type Revision struct {
+	Root  string `json:"root"`
+	Files []File `json:"files"`
+}
+
+// Snapshot references immutable before and after trees on the agent host.
+type Snapshot struct {
+	directory string
+	temporary bool
+}
+
+// Capture freezes an approved project for lint and navigation.
+func Capture(revision Revision) (*Snapshot, error) {
+	base, err := os.MkdirTemp("", "reviewhatch-source-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temporary review workspace: %w", err)
+	}
+	directory := filepath.Join(base, "source")
+	snapshot, err := CaptureAt(directory, revision)
+	if err != nil {
+		_ = os.RemoveAll(base)
+		return nil, err
+	}
+	snapshot.temporary = true
+	return snapshot, nil
+}
+
+// CaptureAt publishes an immutable snapshot atomically at a new private path.
+// Only the broker may select the destination and authorize the source root.
+func CaptureAt(directory string, revision Revision) (*Snapshot, error) {
+	root, err := openProject(revision.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	files, err := proposedFiles(revision.Files)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBaseline(root, files); err != nil {
+		return nil, err
+	}
+
+	parent, err := filepath.EvalSymlinks(filepath.Dir(directory))
+	if err != nil || !filepath.IsAbs(parent) || beneath(root.Name(), parent) {
+		return nil, errors.New("snapshot storage must exist outside the project")
+	}
+	final := filepath.Join(parent, filepath.Base(directory))
+	if _, err := os.Lstat(final); !errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.New("snapshot destination already exists or cannot be inspected")
+	}
+	stage, err := os.MkdirTemp(parent, ".snapshot-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	if err := populate(stage, root, files); err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(files))
+	for name := range files {
+		paths = append(paths, name)
+	}
+	slices.Sort(paths)
+	manifest, err := json.Marshal(paths)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "changes.json"), manifest, 0600); err != nil {
+		return nil, err
+	}
+	if err := checkBaseline(root, files); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(stage, final); err != nil {
+		return nil, fmt.Errorf("publish snapshot: %w", err)
+	}
+	return OpenSnapshot(final)
+}
+
+func OpenSnapshot(directory string) (*Snapshot, error) {
+	resolved, err := filepath.EvalSymlinks(directory)
+	if err != nil || !filepath.IsAbs(resolved) {
+		return nil, errors.New("snapshot directory is unavailable")
+	}
+	for _, side := range []string{"before", "after"} {
+		if info, err := os.Lstat(filepath.Join(resolved, side)); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("snapshot %s tree is unavailable", side)
+		}
+	}
+	return &Snapshot{directory: resolved}, nil
+}
+
+func (s *Snapshot) Close() error {
+	if s.temporary {
+		return os.RemoveAll(filepath.Dir(s.directory))
+	}
+	return nil
+}
+
+func (s *Snapshot) ReadFile(side, name string) ([]byte, error) {
+	if !sourcePath(name) {
+		return nil, errors.New("invalid snapshot file path")
+	}
+	tree, err := s.tree(side)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(tree)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return readRegular(root, name)
+}
+
+func (s *Snapshot) tree(side string) (string, error) {
+	switch side {
+	case "before", "old":
+		return filepath.Join(s.directory, "before"), nil
+	case "after", "new":
+		return filepath.Join(s.directory, "after"), nil
+	default:
+		return "", errors.New("review side must be before or after")
+	}
+}
+
+func (s *Snapshot) changedPaths() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(s.directory, "changes.json"))
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	if err := json.Unmarshal(data, &paths); err != nil {
+		return nil, err
+	}
+	for _, name := range paths {
+		if !sourcePath(name) {
+			return nil, errors.New("snapshot manifest contains an invalid path")
+		}
+	}
+	return paths, nil
+}
+
+// CheckBaseline tests the preimage of each proposed file without touching it.
+func CheckBaseline(revision Revision) error {
+	root, err := openProject(revision.Root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	files, err := proposedFiles(revision.Files)
+	if err != nil {
+		return err
+	}
+	return checkBaseline(root, files)
+}
+
+func openProject(directory string) (*os.Root, error) {
+	if !absolutePath(directory) {
+		return nil, errors.New("project must have an absolute root")
+	}
+	resolved, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return nil, fmt.Errorf("open project root: %w", err)
+	}
+	home, _ := os.UserHomeDir()
+	if resolved == string(filepath.Separator) || (home != "" && beneath(resolved, home)) {
+		return nil, errors.New("project root is too broad")
+	}
+	return os.OpenRoot(resolved)
+}
+
+func beneath(directory, name string) bool {
+	relative, err := filepath.Rel(directory, name)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+func proposedFiles(input []File) (map[string]File, error) {
+	if len(input) == 0 || len(input) > 256 {
+		return nil, errors.New("a proposal must change between 1 and 256 files")
+	}
+	files := make(map[string]File, len(input))
+	for _, change := range input {
+		if !sourcePath(change.Path) || (change.Before == nil && change.After == nil) {
+			return nil, errors.New("invalid proposed file")
+		}
+		if _, exists := files[change.Path]; exists {
+			return nil, fmt.Errorf("repeated proposed path %q", change.Path)
+		}
+		for _, source := range []*string{change.Before, change.After} {
+			if source != nil && (len(*source) > maxSourceFile || !utf8.ValidString(*source) || strings.ContainsRune(*source, 0)) {
+				return nil, fmt.Errorf("proposed path %q must contain bounded UTF-8 text", change.Path)
+			}
+		}
+		files[change.Path] = change
+	}
+	return files, nil
+}
+
+func checkBaseline(root *os.Root, files map[string]File) error {
+	for name, change := range files {
+		if err := noSymlinks(root, name); err != nil {
+			return fmt.Errorf("inspect proposed path %q: %w", name, err)
+		}
+		data, err := readRegular(root, name)
+		switch {
+		case change.Before == nil && errors.Is(err, fs.ErrNotExist):
+		case change.Before != nil && err == nil && bytes.Equal(data, []byte(*change.Before)):
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("read proposed path %q: %w", name, err)
+		default:
+			return fmt.Errorf("workspace changed at %q", name)
+		}
+	}
+	return nil
+}
+
+func noSymlinks(root *os.Root, name string) error {
+	for current := name; current != "."; current = path.Dir(current) {
+		info, err := root.Lstat(current)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return errors.New("symbolic links are not review files")
+		}
+	}
+	return nil
+}
+
+func readRegular(root *os.Root, name string) ([]byte, error) {
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSourceFile {
+		return nil, fmt.Errorf("expected a regular file of at most %d bytes", maxSourceFile)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSourceFile+1))
+	if err == nil && len(data) > maxSourceFile {
+		return nil, fmt.Errorf("file exceeds %d bytes", maxSourceFile)
+	}
+	return data, err
+}
+
+func populate(stage string, root *os.Root, changes map[string]File) error {
+	before := filepath.Join(stage, "before")
+	after := filepath.Join(stage, "after")
+	for _, directory := range []string{before, after} {
+		if err := os.Mkdir(directory, 0700); err != nil {
+			return err
+		}
+	}
+	var count, size int
+	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || name == "." {
+			return err
+		}
+		if !sourcePath(name) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() || entry.IsDir() {
+			return nil
+		}
+		if _, changed := changes[name]; changed {
+			return nil
+		}
+		count++
+		if count > maxSourceFiles {
+			return errors.New("project exceeds snapshot file limit")
+		}
+		data, err := readRegular(root, name)
+		if err != nil {
+			return fmt.Errorf("snapshot project file %q: %w", name, err)
+		}
+		size += len(data)
+		if size > maxSourceBytes {
+			return errors.New("project exceeds snapshot size limit")
+		}
+		if err := writeSource(before, name, data); err != nil {
+			return err
+		}
+		dest := filepath.Join(after, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		return os.Link(filepath.Join(before, filepath.FromSlash(name)), dest)
+	})
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
+		for _, item := range []struct {
+			directory string
+			text      *string
+		}{{before, change.Before}, {after, change.After}} {
+			if item.text == nil {
+				continue
+			}
+			size += len(*item.text)
+			if size > maxSourceBytes {
+				return errors.New("project exceeds snapshot size limit")
+			}
+			if err := writeSource(item.directory, change.Path, []byte(*item.text)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeSource(directory, name string, data []byte) error {
+	dest := filepath.Join(directory, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(dest, data, 0600)
+}
+
+func sourcePath(name string) bool {
+	if !relativePath(name) || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return false
+	}
+	for _, segment := range strings.Split(name, "/") {
+		switch strings.ToLower(segment) {
+		case ".git", ".hg", ".svn", "node_modules", ".venv", ".terraform", ".cache", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc":
+			return false
+		}
+		if strings.HasPrefix(segment, ".env.") || segment == ".env" {
+			return false
+		}
+	}
+	return true
+}

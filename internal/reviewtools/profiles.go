@@ -43,24 +43,24 @@ func ValidateProfiles(lints []LintProfile, servers []LSPProfile) error {
 		return fmt.Errorf("maximum 64 linter and 64 language-server profiles")
 	}
 	names := make(map[string]bool)
-	for _, p := range lints {
+	for index, p := range lints {
 		if err := profileHeader(names, p.Name, p.Disabled, p.Command, p.Files, p.RuntimePaths, p.RootMarkers, p.TimeoutSeconds); err != nil {
-			return fmt.Errorf("linters profile %q: %w", p.Name, err)
+			return fmt.Errorf("linters[%d]: %w", index, err)
 		}
 		if p.Disabled {
 			continue
 		}
 		if err := lintOptions(p); err != nil {
-			return fmt.Errorf("linters profile %q: %w", p.Name, err)
+			return fmt.Errorf("linters[%d]: %w", index, err)
 		}
 	}
 	clear(names)
-	for _, p := range servers {
+	for index, p := range servers {
 		if err := profileHeader(names, p.Name, p.Disabled, p.Command, p.Files, p.RuntimePaths, p.RootMarkers, p.TimeoutSeconds); err != nil {
-			return fmt.Errorf("languageServers profile %q: %w", p.Name, err)
+			return fmt.Errorf("languageServers[%d]: %w", index, err)
 		}
 		if !p.Disabled && !validLabel(p.LanguageID) {
-			return fmt.Errorf("languageServers profile %q: invalid languageId", p.Name)
+			return fmt.Errorf("languageServers[%d]: invalid languageId", index)
 		}
 	}
 	return nil
