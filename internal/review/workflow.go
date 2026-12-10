@@ -1,0 +1,430 @@
+package review
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"slices"
+	"strings"
+
+	bolt "go.etcd.io/bbolt"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+)
+
+func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal) (Verdict, error) {
+	if !validProposal(proposal) {
+		return Verdict{}, ErrInvalid
+	}
+	ctx, span := s.ops.Tracer.Start(ctx, "review.intake")
+	defer span.End()
+	item, isNew, err := s.begin(session, proposal)
+	if err != nil {
+		return Verdict{}, err
+	}
+	if !isNew || item.Kind == "markdown" {
+		// Replays observe the disposition without permission to write again.
+		return Verdict{ID: item.ID, Revision: item.Revision, Status: item.Status}, nil
+	}
+	defer s.endWait(item.ID)
+
+	if err := s.check(ctx, session, item); err != nil {
+		return Verdict{}, err
+	}
+	for {
+		changed := s.Changed()
+		current, err := s.Review(item.ID)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if current.Status != Linting && current.Status != Pending {
+			if ctx.Err() != nil {
+				return Verdict{}, ctx.Err()
+			}
+			return s.handoff(ctx, session, current)
+		}
+		select {
+		case <-ctx.Done():
+			return Verdict{}, ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+func validProposal(p Proposal) bool {
+	if !validLabel(p.RequestID, 180) || !validLabel(p.Title, 240) || len(p.Files) > 256 {
+		return false
+	}
+	if p.Kind == "markdown" {
+		return p.Markdown != "" && len(p.Files) == 0 && len(p.Markdown) <= 2<<20
+	}
+	if p.Kind != "edit" || len(p.Files) == 0 || p.Markdown != "" {
+		return false
+	}
+	seen := map[string]bool{}
+	var size int
+	for _, file := range p.Files {
+		if !validatePath(file.Path) || seen[file.Path] || (file.Before == nil && file.After == nil) {
+			return false
+		}
+		seen[file.Path] = true
+		for _, content := range []*string{file.Before, file.After} {
+			if content != nil {
+				size += len(*content)
+			}
+		}
+	}
+	return size <= 8<<20
+}
+
+func (s *Service) begin(session Session, p Proposal) (storedReview, bool, error) {
+	var item storedReview
+	isNew := false
+	revision := proposalDigest(p)
+	key := session.ID + ":" + p.RequestID
+	s.mu.Lock()
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		id, err := get[string](tx, requests, key)
+		if err == nil {
+			item, err = get[storedReview](tx, reviews, id)
+			if err == nil && item.Revision != revision {
+				return ErrConflict
+			}
+			return err
+		}
+		if !errors.Is(err, errMissing) {
+			return err
+		}
+		current, err := get[Session](tx, sessions, session.ID)
+		if err != nil {
+			return err
+		}
+		item = storedReview{Review: Review{
+			Summary: Summary{ID: rand.Text(), SessionID: current.ID, Revision: revision, Title: p.Title, Kind: p.Kind, Status: Linting, Mode: current.Mode},
+			Files:   p.Files, Markdown: p.Markdown, Annotations: []Annotation{}, Findings: []Finding{},
+		}}
+		if p.Kind == "markdown" {
+			item.Status = Open
+		}
+		if err := addAnnotations(&item.Review, "agent", p.Comments); err != nil {
+			return err
+		}
+		if err := saveReview(tx, item); err != nil {
+			return err
+		}
+		isNew = true
+		return put(tx, requests, key, item.ID)
+	})
+	if err == nil && isNew && item.Kind == "edit" {
+		s.waiters[item.ID] = true
+	}
+	s.mu.Unlock()
+	if err == nil && isNew {
+		s.changed()
+	}
+	return item, isNew, err
+}
+
+func (s *Service) check(ctx context.Context, session Session, item storedReview) error {
+	ctx, span := s.ops.Tracer.Start(ctx, "review.lint")
+	defer span.End()
+	var findings []Finding
+	var failure error
+	if s.ops.Check != nil {
+		findings, failure = s.ops.Check(ctx, session, item.Review)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		current, err := get[storedReview](tx, reviews, item.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status != Linting {
+			return nil
+		}
+		current.Findings = findings
+		event := ""
+		switch {
+		case failure != nil:
+			span.SetStatus(codes.Error, "required check failed")
+			current.Status, current.Reason = CheckFailed, "A required check could not finish. Check the configured tools and workspace."
+			event = "operational"
+		case slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking }):
+			current.Status, current.Reason = Denied, "An enabled linter rejected the proposed edit."
+			event = "lint_issue"
+		case current.Mode == NonBlocking:
+			current.Status = Released
+		default:
+			current.Status = Pending
+		}
+		if event != "" {
+			if err := queueFeedback(tx, &current.Review, event, nil); err != nil {
+				return err
+			}
+		}
+		return saveReview(tx, current)
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func (s *Service) Decide(id string, verdict Decision) (Review, error) {
+	s.mu.Lock()
+	var item storedReview
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		var err error
+		item, err = get[storedReview](tx, reviews, id)
+		if err != nil {
+			return err
+		}
+		if item.Revision != verdict.Revision {
+			return ErrConflict
+		}
+		if err := addAnnotations(&item.Review, "human", verdict.Comments); err != nil {
+			return err
+		}
+		event := ""
+		switch verdict.Action {
+		case "approve", "request_changes":
+			if item.Status != Pending || !s.waiters[id] {
+				return ErrConflict
+			}
+			if verdict.Action == "request_changes" {
+				item.Status, item.Reason, event = Denied, "The reviewer requested changes.", "request_changes"
+			} else {
+				item.Status = Released
+				if len(verdict.Comments) > 0 {
+					event = "approve_with_notes"
+				}
+			}
+		case "feedback":
+			if item.Status != Released && item.Status != Applied && item.Status != ApplyFailed && item.Status != Open {
+				return ErrConflict
+			}
+			if len(verdict.Comments) == 0 {
+				return ErrInvalid
+			}
+			event = "feedback"
+		default:
+			return ErrInvalid
+		}
+		if event != "" {
+			if err := queueFeedback(tx, &item.Review, event, verdict.Comments); err != nil {
+				return err
+			}
+		}
+		return saveReview(tx, item)
+	})
+	s.mu.Unlock()
+	if err == nil {
+		s.changed()
+	}
+	return item.Review, err
+}
+
+func (s *Service) handoff(ctx context.Context, session Session, current Review) (Verdict, error) {
+	var stale bool
+	if current.Status == Released && s.ops.Baseline != nil {
+		stale = s.ops.Baseline(session, current) != nil
+	}
+	result := Verdict{ID: current.ID, Revision: current.Revision}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		item, err := get[storedReview](tx, reviews, current.ID)
+		if err != nil {
+			return err
+		}
+		if item.Status == Released && !item.HandedOff {
+			if stale {
+				item.Status, item.Reason = Stale, "The live workspace changed while this edit was in review."
+				if err := queueFeedback(tx, &item.Review, "operational", nil); err != nil {
+					return err
+				}
+			} else {
+				item.HandedOff, result.Released = true, true
+			}
+			if err := saveReview(tx, item); err != nil {
+				return err
+			}
+		}
+		result.Status = item.Status
+		return each(tx, deliveries, func(delivery Delivery) error {
+			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
+				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational") {
+				result.FeedbackID = delivery.ID
+			}
+			return nil
+		})
+	})
+	if err == nil {
+		s.changed()
+	}
+	return result, err
+}
+
+func (s *Service) endWait(id string) {
+	s.mu.Lock()
+	delete(s.waiters, id)
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		item, err := get[storedReview](tx, reviews, id)
+		if err != nil {
+			return err
+		}
+		if item.Status != Pending && item.Status != Linting && (item.Status != Released || item.HandedOff) {
+			return nil
+		}
+		item.Status, item.Reason = Cancelled, "The agent stopped waiting for this edit."
+		return saveReview(tx, item)
+	})
+	s.mu.Unlock()
+	if err != nil {
+		s.ops.Logger.Warn("Could not reconcile a closed review waiter")
+	}
+	s.changed()
+}
+
+func (s *Service) ReportApply(session Session, id, revision string, applied bool) error {
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		item, err := get[storedReview](tx, reviews, id)
+		if err != nil {
+			return err
+		}
+		if item.SessionID != session.ID {
+			return ErrForbidden
+		}
+		status := ApplyFailed
+		if applied {
+			status = Applied
+		}
+		if item.Revision != revision || !item.HandedOff || (item.Status != Released && item.Status != status) {
+			return ErrConflict
+		}
+		item.Status = status
+		return saveReview(tx, item)
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func (s *Service) Annotate(session Session, id, revision string, comments []Comment) error {
+	if len(comments) == 0 {
+		return ErrInvalid
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		item, err := get[storedReview](tx, reviews, id)
+		if err != nil {
+			return err
+		}
+		if item.SessionID != session.ID {
+			return ErrForbidden
+		}
+		if item.Revision != revision {
+			return ErrConflict
+		}
+		if err := addAnnotations(&item.Review, "agent", comments); err != nil {
+			return err
+		}
+		return saveReview(tx, item)
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func addAnnotations(item *Review, author string, comments []Comment) error {
+	if len(comments) > 200 || len(item.Annotations)+len(comments) > 2000 {
+		return ErrInvalid
+	}
+	for _, comment := range comments {
+		comment.Body = strings.TrimSpace(comment.Body)
+		if comment.Body == "" || len(comment.Body) > 16000 || !validAnchor(*item, comment) {
+			return ErrInvalid
+		}
+		item.Annotations = append(item.Annotations, Annotation{ID: rand.Text(), Author: author, Comment: comment})
+	}
+	return nil
+}
+
+func validAnchor(item Review, comment Comment) bool {
+	if comment.Path == "" {
+		return comment.Side == "" && comment.Line == 0 && comment.EndLine == 0
+	}
+	var content *string
+	if item.Kind == "markdown" && comment.Path == "document.md" && comment.Side == "new" {
+		content = &item.Markdown
+	} else {
+		for _, file := range item.Files {
+			if file.Path != comment.Path {
+				continue
+			}
+			switch comment.Side {
+			case "old":
+				content = file.Before
+			case "new":
+				content = file.After
+			}
+		}
+	}
+	if content == nil || comment.Line < 1 || (comment.EndLine != 0 && comment.EndLine < comment.Line) {
+		return false
+	}
+	length := strings.Count(strings.TrimSuffix(*content, "\n"), "\n") + 1
+	return comment.Line <= length && comment.EndLine <= length
+}
+
+func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (any, error) {
+	if s.ops.Navigate == nil || !validatePath(input.Path) || (input.Side != "old" && input.Side != "new") {
+		return nil, ErrInvalid
+	}
+	item, err := s.Review(id)
+	if err != nil {
+		return nil, err
+	}
+	if item.Revision != input.Revision || item.Kind != "edit" {
+		return nil, ErrConflict
+	}
+	var session Session
+	err = s.db.View(func(tx *bolt.Tx) error {
+		var err error
+		session, err = get[Session](tx, sessions, item.SessionID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	ctx, span := s.ops.Tracer.Start(ctx, "review.navigate", trace.WithSpanKind(trace.SpanKindInternal))
+	defer span.End()
+	return s.ops.Navigate(ctx, session, item, input)
+}
+
+func (s *Service) Source(ctx context.Context, id, revision, side, path string) (string, error) {
+	if s.ops.ReadSource == nil || !validatePath(path) || (side != "old" && side != "new") {
+		return "", ErrInvalid
+	}
+	item, err := s.Review(id)
+	if err != nil {
+		return "", err
+	}
+	if item.Revision != revision || item.Kind != "edit" {
+		return "", ErrConflict
+	}
+	var session Session
+	err = s.db.View(func(tx *bolt.Tx) error {
+		var err error
+		session, err = get[Session](tx, sessions, item.SessionID)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return s.ops.ReadSource(ctx, session, item, side, path)
+}

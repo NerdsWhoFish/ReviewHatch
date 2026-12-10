@@ -1,0 +1,140 @@
+package review
+
+import "time"
+
+const (
+	Blocking    = "blocking"
+	NonBlocking = "non-blocking"
+	Linting     = "linting"
+	Pending     = "pending"
+	Released    = "released"
+	Applied     = "applied"
+	Denied      = "denied"
+	Stale       = "stale"
+	Cancelled   = "cancelled"
+	CheckFailed = "check_failed"
+	ApplyFailed = "apply_failed"
+	Open        = "open"
+)
+
+type Session struct {
+	ID           string   `json:"id"`
+	Agent        string   `json:"agent"`
+	Name         string   `json:"name"`
+	Mode         string   `json:"mode"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	Root         string   `json:"root,omitempty"`
+	NativeID     string   `json:"nativeId,omitempty"`
+	Credential   string   `json:"credential,omitempty"`
+}
+
+func (s Session) public() Session {
+	s.Credential, s.Root, s.NativeID = "", "", ""
+	return s
+}
+
+type Registration struct {
+	Agent        string   `json:"agent"`
+	Name         string   `json:"name"`
+	Root         string   `json:"root"`
+	NativeID     string   `json:"nativeId"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+type File struct {
+	Path   string  `json:"path"`
+	Before *string `json:"before"`
+	After  *string `json:"after"`
+}
+
+type Comment struct {
+	Path    string `json:"path,omitempty"`
+	Side    string `json:"side,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	EndLine int    `json:"endLine,omitempty"`
+	Body    string `json:"body"`
+}
+
+type Annotation struct {
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	Comment
+}
+
+type Finding struct {
+	Linter   string `json:"linter"`
+	Path     string `json:"path,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	Column   int    `json:"column,omitempty"`
+	Rule     string `json:"rule,omitempty"`
+	Severity string `json:"severity,omitempty"`
+	Message  string `json:"message"`
+	Blocking bool   `json:"blocking"`
+}
+
+type Summary struct {
+	ID             string    `json:"id"`
+	SessionID      string    `json:"sessionId"`
+	Revision       string    `json:"revision"`
+	Title          string    `json:"title"`
+	Kind           string    `json:"kind"`
+	Status         string    `json:"status"`
+	Mode           string    `json:"mode"`
+	DeliveryStatus string    `json:"deliveryStatus,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type Review struct {
+	Summary
+	Files       []File       `json:"files"`
+	Markdown    string       `json:"markdown,omitempty"`
+	Annotations []Annotation `json:"annotations"`
+	Findings    []Finding    `json:"findings"`
+	Reason      string       `json:"reason,omitempty"`
+}
+
+type Proposal struct {
+	RequestID     string    `json:"requestId"`
+	Title         string    `json:"title"`
+	Kind          string    `json:"kind"`
+	PayloadDigest string    `json:"payloadDigest,omitempty"`
+	Files         []File    `json:"files,omitempty"`
+	Markdown      string    `json:"markdown,omitempty"`
+	Comments      []Comment `json:"comments,omitempty"`
+}
+
+type Decision struct {
+	Revision string    `json:"revision"`
+	Action   string    `json:"action"`
+	Comments []Comment `json:"comments,omitempty"`
+}
+
+type Verdict struct {
+	ID         string `json:"id"`
+	Revision   string `json:"revision"`
+	Status     string `json:"status"`
+	Released   bool   `json:"released"`
+	FeedbackID string `json:"feedbackId,omitempty"`
+}
+
+type Delivery struct {
+	ID        string    `json:"id"`
+	SessionID string    `json:"sessionId"`
+	ReviewID  string    `json:"reviewId"`
+	Event     string    `json:"event"`
+	State     string    `json:"state"`
+	Comments  []Comment `json:"comments,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	ClaimedAt time.Time `json:"claimedAt,omitempty"`
+	Attempt   int       `json:"attempt"`
+}
+
+type Feedback struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+type Inbox struct {
+	Sessions []Session `json:"sessions"`
+	Reviews  []Summary `json:"reviews"`
+}

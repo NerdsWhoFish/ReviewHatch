@@ -1,0 +1,244 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type submission struct {
+	verdict Verdict
+	err     error
+}
+
+func submitAsync(ctx context.Context, s *Service, agent Session, proposal Proposal) <-chan submission {
+	done := make(chan submission, 1)
+	go func() {
+		v, err := s.Submit(ctx, agent, proposal)
+		done <- submission{v, err}
+	}()
+	return done
+}
+
+func awaitReview(t *testing.T, s *Service, sessionID, status string) Summary {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		changed := s.Changed()
+		inbox, err := s.Inbox()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range inbox.Reviews {
+			if item.SessionID == sessionID && item.Status == status {
+				return item
+			}
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			t.Fatalf("session %s did not reach %s: %+v", sessionID, status, inbox.Reviews)
+		}
+	}
+}
+
+func newTestAgent(t *testing.T, s *Service, character string) Session {
+	t.Helper()
+	token := strings.Repeat(character, 32)
+	data := Registration{Agent: "test", Name: character, NativeID: character, Root: "/project", Capabilities: []string{"wake"}}
+	created, err := s.Register(token, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.Register(token, data)
+	if err != nil || again.ID != created.ID || created.Root != "" || created.Credential != "" {
+		t.Fatalf("inconsistent registration: %+v %+v %v", created, again, err)
+	}
+	agent, err := s.Agent(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agent
+}
+
+func testProposal() Proposal {
+	before, after := "before\n", "after\n"
+	return Proposal{RequestID: "request", Title: "Update two files", Kind: "edit",
+		Files: []File{{Path: "one.go", Before: &before, After: &after}, {Path: "two.go", After: &after}}}
+}
+
+func TestReviewDecisionsAndDeliveryRecovery(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	ops := Operations{
+		AuthorizeRoot: func(path string) (string, error) { return path, nil },
+		Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
+			return delivery.Event + " " + delivery.ID, nil
+		},
+	}
+	s, err := OpenService(dir, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	a := newTestAgent(t, s, "a")
+	b := newTestAgent(t, s, "b")
+	proposal := testProposal()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	first := submitAsync(ctx, s, a, proposal)
+	second := submitAsync(ctx, s, b, proposal)
+	one, two := awaitReview(t, s, a.ID, Pending), awaitReview(t, s, b.ID, Pending)
+	if one.ID == two.ID || one.Revision != two.Revision {
+		t.Fatalf("incorrect proposal identity: %+v %+v", one, two)
+	}
+	replay, err := s.Submit(ctx, a, proposal)
+	if err != nil || replay.ID != one.ID || replay.Released {
+		t.Fatalf("unexpected replay: %+v %v", replay, err)
+	}
+	mutated := proposal
+	mutated.Title = "different"
+	if _, err := s.Submit(ctx, a, mutated); !errors.Is(err, ErrConflict) {
+		t.Fatalf("mismatched replay: %v", err)
+	}
+	note := Comment{Path: "two.go", Side: "new", Line: 1, Body: "a note"}
+	decision := Decision{Revision: one.Revision, Action: "approve", Comments: []Comment{note}}
+	decisions := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := s.Decide(one.ID, decision)
+			decisions <- err
+		}()
+	}
+	winner, loser := <-decisions, <-decisions
+	if winner != nil {
+		winner, loser = loser, winner
+	}
+	if winner != nil || !errors.Is(loser, ErrConflict) {
+		t.Fatalf("concurrent decision results: %v, %v", winner, loser)
+	}
+	result := <-first
+	if result.err != nil || !result.verdict.Released || result.verdict.Status != Released {
+		t.Fatalf("blocking release: %+v", result)
+	}
+	if err := s.ReportApply(b, one.ID, one.Revision, true); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("wrong session reported application: %v", err)
+	}
+	if err := s.ReportApply(a, one.ID, one.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Decide(two.ID, Decision{Revision: two.Revision, Action: "request_changes"}); err != nil {
+		t.Fatal(err)
+	}
+	denied := <-second
+	if denied.err != nil || denied.verdict.Released || denied.verdict.Status != Denied || denied.verdict.FeedbackID == "" {
+		t.Fatalf("denial: %+v", denied)
+	}
+	if _, err := s.ClaimFeedback(ctx, a, denied.verdict.FeedbackID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("wrong session claimed feedback: %v", err)
+	}
+	claimed, err := s.ClaimFeedback(ctx, a, "")
+	if err != nil || !strings.HasPrefix(claimed.Text, "approve_with_notes ") {
+		t.Fatalf("claim: %+v %v", claimed, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenService(dir, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed, _ := s.Review(one.ID)
+	if confirmed.Status != Applied || confirmed.DeliveryStatus != deliveryUncertain || len(confirmed.Files) != 2 ||
+		len(confirmed.Annotations) != 1 || confirmed.Annotations[0].Author != "human" {
+		t.Fatalf("incorrect restart state: %+v", confirmed)
+	}
+	for range 2 {
+		if err := s.AckFeedback(a, claimed.ID, deliveryAcknowledged); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.deliverNext(ctx, func(_ context.Context, agent Session, feedback Feedback) string {
+		if agent.ID != b.ID || feedback.ID != denied.verdict.FeedbackID || feedback.Text != "wake "+feedback.ID {
+			t.Errorf("incorrect wake: %+v %+v", agent, feedback)
+		}
+		return deliveryNotified
+	})
+	feedback, err := s.ClaimFeedback(ctx, b, denied.verdict.FeedbackID)
+	if err != nil || !strings.HasPrefix(feedback.Text, "request_changes ") {
+		t.Fatalf("reconnect: %+v %v", feedback, err)
+	}
+}
+
+func TestGateNeverReleasesViolationsFailuresOrStaleBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, want string
+		findings         []Finding
+		checkErr, stale  bool
+	}{
+		{name: "blocking lint violation", mode: Blocking, want: Denied, findings: []Finding{{Blocking: true}}},
+		{name: "non-blocking lint violation", mode: NonBlocking, want: Denied, findings: []Finding{{Blocking: true}}},
+		{name: "tool unavailable", mode: NonBlocking, want: CheckFailed, checkErr: true},
+		{name: "stale baseline", mode: NonBlocking, want: Stale, stale: true},
+		{name: "non-blocking success", mode: NonBlocking, want: Released},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+				DefaultMode: tc.mode, AuthorizeRoot: filepath.Abs,
+				Check: func(context.Context, Session, Review) ([]Finding, error) {
+					if tc.checkErr {
+						return nil, errors.New("check failed")
+					}
+					return tc.findings, nil
+				},
+				Baseline: func(Session, Review) error {
+					if tc.stale {
+						return errors.New("baseline changed")
+					}
+					return nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			a := newTestAgent(t, s, "a")
+			result, err := s.Submit(t.Context(), a, testProposal())
+			if err != nil || result.Status != tc.want || result.Released != (tc.want == Released) {
+				t.Fatalf("incorrect release: %+v %v", result, err)
+			}
+		})
+	}
+}
+
+func TestCancelledReviewAndAsynchronousAnnotations(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	a := newTestAgent(t, s, "a")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	waiting := submitAsync(ctx, s, a, testProposal())
+	item := awaitReview(t, s, a.ID, Pending)
+	cancel()
+	if result := <-waiting; !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("cancellation: %+v", result)
+	}
+	if _, err := s.Decide(item.ID, Decision{Revision: item.Revision, Action: "approve"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("approved a cancelled review: %v", err)
+	}
+	doc, err := s.Submit(t.Context(), a, Proposal{RequestID: "markdown", Kind: "markdown", Title: "Plan",
+		Markdown: "# Plan\n", Comments: []Comment{{Path: "document.md", Side: "new", Line: 1, Body: "Check this"}}})
+	if err != nil || doc.Status != Open || doc.Released {
+		t.Fatalf("annotation blocked or changed permissions: %+v %v", doc, err)
+	}
+	updated, err := s.Decide(doc.ID, Decision{Revision: doc.Revision, Action: "feedback", Comments: []Comment{{Body: "Reviewed"}}})
+	if err != nil || updated.Status != Open || len(updated.Annotations) != 2 ||
+		updated.Annotations[0].Author != "agent" || updated.Annotations[1].Author != "human" {
+		t.Fatalf("annotation feedback: %+v %v", updated, err)
+	}
+}

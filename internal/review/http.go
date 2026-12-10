@@ -1,0 +1,229 @@
+package review
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/inbox", func(w http.ResponseWriter, _ *http.Request) {
+		inbox, err := s.Inbox()
+		reply(w, inbox, err)
+	})
+	mux.HandleFunc("GET /api/reviews/{id}", func(w http.ResponseWriter, r *http.Request) {
+		item, err := s.Review(r.PathValue("id"))
+		reply(w, item, err)
+	})
+	mux.HandleFunc("POST /api/reviews/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
+		var decision Decision
+		if !decode(w, r, &decision) {
+			return
+		}
+		item, err := s.Decide(r.PathValue("id"), decision)
+		reply(w, item, err)
+	})
+	mux.HandleFunc("POST /api/sessions/{id}/mode", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Mode string `json:"mode"`
+		}
+		if decode(w, r, &input) {
+			reply(w, input, s.SetMode(r.PathValue("id"), input.Mode))
+		}
+	})
+	mux.HandleFunc("POST /api/reviews/{id}/navigate", func(w http.ResponseWriter, r *http.Request) {
+		var input Navigation
+		if !decode(w, r, &input) {
+			return
+		}
+		result, err := s.Navigation(r.Context(), r.PathValue("id"), input)
+		reply(w, result, err)
+	})
+	mux.HandleFunc("GET /api/reviews/{id}/source", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		path := query.Get("path")
+		source, err := s.Source(r.Context(), r.PathValue("id"), query.Get("revision"), query.Get("side"), path)
+		reply(w, map[string]string{"path": path, "content": source}, err)
+	})
+	mux.HandleFunc("GET /api/events", s.stream)
+	mux.Handle("/", fallback)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+		origin := "http://" + r.Host
+		if remote != nil {
+			if r.Host != remote.Host || strings.TrimSpace(r.Header.Get("X-ReviewHatch-User")) == "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			origin = remote.String()
+		} else if !loopbackHost(r.Host) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != origin {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func loopbackHost(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+	return host == "127.0.0.1" || host == "localhost"
+}
+
+func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	write := func(data string) bool {
+		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if _, err := io.WriteString(w, data); err != nil {
+			return false
+		}
+		return controller.Flush() == nil
+	}
+
+	changed := s.Changed()
+	if !write("event: changed\ndata: {}\n\n") {
+		return
+	}
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-heartbeat.C:
+			if !write(": keepalive\n\n") {
+				return
+			}
+		case <-changed:
+			changed = s.Changed()
+			if !write("event: changed\ndata: {}\n\n") {
+				return
+			}
+		}
+	}
+}
+
+func (s *Service) AgentAPI() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /agent/v1/sessions", func(w http.ResponseWriter, r *http.Request) {
+		var input Registration
+		if decode(w, r, &input) {
+			value, err := s.Register(bearer(r), input)
+			reply(w, value, err)
+		}
+	})
+	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input Proposal
+		if decode(w, r, &input) {
+			value, err := s.Submit(r.Context(), session, input)
+			reply(w, value, err)
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/reviews/{id}/applied", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct {
+			Revision string `json:"revision"`
+			Applied  bool   `json:"applied"`
+		}
+		if decode(w, r, &input) {
+			reply(w, nil, s.ReportApply(session, r.PathValue("id"), input.Revision, input.Applied))
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/reviews/{id}/annotations", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct {
+			Revision string    `json:"revision"`
+			Comments []Comment `json:"comments"`
+		}
+		if decode(w, r, &input) {
+			reply(w, nil, s.Annotate(session, r.PathValue("id"), input.Revision, input.Comments))
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/feedback/claim", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct {
+			ID string `json:"id"`
+		}
+		if decode(w, r, &input) {
+			value, err := s.ClaimFeedback(r.Context(), session, input.ID)
+			reply(w, value, err)
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/feedback/{id}/ack", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct {
+			State string `json:"state"`
+		}
+		if decode(w, r, &input) {
+			reply(w, nil, s.AckFeedback(session, r.PathValue("id"), input.State))
+		}
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Service) agentOnly(handle func(http.ResponseWriter, *http.Request, Session)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		session, err := s.Agent(bearer(r))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		handle(w, r, session)
+	}
+}
+
+func bearer(r *http.Request) string {
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return token
+}
+
+func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<20))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(value) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		reply(w, nil, ErrInvalid)
+		return false
+	}
+	return true
+}
+
+func reply(w http.ResponseWriter, value any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		status, message := http.StatusInternalServerError, "ReviewHatch could not complete the request."
+		switch {
+		case errors.Is(err, ErrInvalid):
+			status, message = http.StatusBadRequest, ErrInvalid.Error()
+		case errors.Is(err, ErrForbidden):
+			status, message = http.StatusForbidden, ErrForbidden.Error()
+		case errors.Is(err, ErrNotFound):
+			status, message = http.StatusNotFound, ErrNotFound.Error()
+		case errors.Is(err, ErrConflict):
+			status, message = http.StatusConflict, ErrConflict.Error()
+		}
+		w.WriteHeader(status)
+		value = map[string]string{"error": message}
+	}
+	_ = json.NewEncoder(w).Encode(value)
+}
