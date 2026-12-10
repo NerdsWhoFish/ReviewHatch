@@ -23,7 +23,7 @@ permissions: {}
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
     steps:
@@ -48,6 +48,11 @@ jobs:
           cache: false
 
       - run: mise run setup
+      - name: Install Linux tool sandbox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --unshare-all --ro-bind / / -- /usr/bin/true
       - run: mise run test
 
       - name: Publish ReviewHatch
