@@ -1,0 +1,55 @@
+type Operation =
+  | 'app.render'
+  | 'inbox.load'
+  | 'review.load'
+  | 'review.decision'
+  | 'session.mode'
+  | 'navigation.inspect'
+  | 'source.load'
+
+interface Settings {
+  enabled: boolean
+  version: string
+  environment: string
+}
+
+const path = '/api/telemetry'
+const operations: Operation[] = [
+  'app.render', 'inbox.load', 'review.load', 'review.decision',
+  'session.mode', 'navigation.inspect', 'source.load',
+]
+let telemetry: { captureError(error: unknown, operation?: string): void } | undefined
+
+export async function startTelemetry() {
+  try {
+    const response = await fetch(path, { signal: AbortSignal.timeout(5000) })
+    if (!response.ok) return
+    const config = await response.json() as Settings
+    if (!config.enabled) return
+    const { initializeTelemetry } = await import('@nerdswhofish/browser-telemetry')
+    telemetry = initializeTelemetry({
+      url: new URL(path, location.origin).href,
+      local: true,
+      app: { name: 'reviewhatch', version: config.version, environment: config.environment },
+      routes: ['/', '/api/inbox', '/api/events', path],
+      operations,
+    })
+  } catch {
+    // The review UI is usable when optional telemetry cannot start.
+  }
+}
+
+export function captureError(error: unknown, operation: Operation) {
+  telemetry?.captureError(error, operation)
+}
+
+export function captureRequestError(url: string, error: unknown) {
+  const pathname = url.split('?')[0]
+  const operation: Operation = pathname === '/api/inbox' ? 'inbox.load'
+    : pathname.endsWith('/decision') ? 'review.decision'
+      : pathname.endsWith('/mode') ? 'session.mode'
+        : pathname.endsWith('/navigate') ? 'navigation.inspect'
+          : pathname.endsWith('/source') ? 'source.load'
+            : 'review.load'
+  captureError(error, operation)
+}
