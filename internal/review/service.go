@@ -153,7 +153,8 @@ func (s *Service) recover() error {
 				return err
 			}
 		}
-		return nil
+		_, err := pruneQueuedNotes(tx, time.Now())
+		return err
 	})
 }
 
@@ -321,6 +322,7 @@ func validatePath(path string) bool {
 
 func proposalDigest(value Proposal) string {
 	value.Subagent = ""
+	value.NoteKey = ""
 	data, _ := json.Marshal(value)
 	return tokenDigest(string(data))
 }

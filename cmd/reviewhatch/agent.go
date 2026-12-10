@@ -98,6 +98,7 @@ func agentCommands() *urfavecli.Command {
 		},
 		agentRequest("register", "Register a session from JSON", "sessions", false),
 		agentNameCommand(),
+		agentNoteCommand(),
 		agentRequest("submit", "Submit an edit proposal or asynchronous Markdown from JSON", "reviews", false),
 		agentRequest("applied", "Report whether a released edit was applied", "reviews/%s/applied", true),
 		agentRequest("annotate", "Attach agent annotations to a review revision", "reviews/%s/annotations", true),

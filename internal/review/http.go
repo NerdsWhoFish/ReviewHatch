@@ -143,6 +143,7 @@ func (s *Service) AgentAPI() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /agent/v1/questions", s.agentOnly(s.questionObserverRequest))
 	mux.HandleFunc("POST /agent/v1/tasks", s.agentOnly(s.updateTasksRequest))
+	mux.HandleFunc("POST /agent/v1/notes", s.agentOnly(s.queueNoteRequest))
 	mux.HandleFunc("POST /agent/v1/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var input Registration
 		if decode(w, r, &input) {
@@ -258,6 +259,8 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusNotFound, ErrNotFound.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
+		case errors.Is(err, errNoteQueueFull):
+			status, message = http.StatusTooManyRequests, errNoteQueueFull.Error()
 		}
 		w.WriteHeader(status)
 		value = map[string]string{"error": message}

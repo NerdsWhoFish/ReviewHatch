@@ -18,11 +18,15 @@ const (
 	maxPatchLines = 128 << 10
 )
 
+func canonicalPatch(patch string) string {
+	return strings.TrimRight(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
+}
+
 func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 	if len(patch) > maxRevisionBytes || strings.ContainsRune(patch, 0) || strings.Count(patch, "\n") > maxPatchLines {
 		return nil, errors.New("patch exceeds the preview size or encoding limit")
 	}
-	patch = strings.TrimRight(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
+	patch = canonicalPatch(patch)
 	lines := strings.Split(patch, "\n")
 	if len(lines) < 3 || lines[0] != patchBegin || lines[len(lines)-1] != patchEnd {
 		return nil, errors.New("patch needs canonical begin and end markers")

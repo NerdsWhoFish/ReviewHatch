@@ -113,6 +113,14 @@ This attribution leaves review ownership and feedback with the originating sessi
 
 Run the CLI from the same trusted project as the originating agent. From a Codex tool call, the CLI can use `CODEX_THREAD_ID`. For other native callers, pass `--host claude --session <native-session-id>` after the subcommand name. The JSON is read from stdin.
 
+To add notes before a native Codex review opens, save the planned `apply_patch` input and queue notes from the same session.
+
+```sh
+reviewhatch agent note --patch-file /path/to/change.patch --line 42-44 src/file.go "Explain the ordering constraint."
+```
+
+Send the same patch through the native tool. The notes attach when its review opens. The patch and file baseline must still match. Use `--side old` for a removed line. To add a review-level note, provide only the note text and omit the file and `--line`. Repeat the command to add another note for the same patch. The patch file defaults to stdin, and queued notes expire after 30 minutes.
+
 ```sh
 reviewhatch agent submit <<'JSON'
 {"requestId":"plan-1","kind":"markdown","title":"Proposed plan","markdown":"# Plan\nCheck the boundary first.","comments":[{"path":"document.md","side":"new","line":2,"body":"This is the part I would like reviewed."}]}

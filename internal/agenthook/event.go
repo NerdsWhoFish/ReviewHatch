@@ -96,6 +96,24 @@ func (event Event) EditKey() string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (event Event) PatchNoteKey(scope string, files []File) string {
+	if event.Host != Codex || event.Name != PreToolUse || !event.IsEdit() {
+		return ""
+	}
+	patch, err := event.patchCommand()
+	if err != nil {
+		return ""
+	}
+	identity := struct {
+		Patch string
+		Scope string
+		Files []File
+	}{Patch: canonicalPatch(patch), Scope: scope, Files: files}
+	hash := sha256.New()
+	_ = json.NewEncoder(hash).Encode(identity)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
 // CanDeliver reports whether Respond can add context at this hook boundary.
 func (event Event) CanDeliver() bool {
 	switch event.Name {

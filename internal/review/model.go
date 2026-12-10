@@ -119,6 +119,7 @@ type Proposal struct {
 	Subagent      string    `json:"subagent,omitempty"`
 	Kind          string    `json:"kind"`
 	PayloadDigest string    `json:"payloadDigest,omitempty"`
+	NoteKey       string    `json:"noteKey,omitempty"`
 	Scope         string    `json:"scope,omitempty"`
 	Files         []File    `json:"files,omitempty"`
 	Markdown      string    `json:"markdown,omitempty"`

@@ -114,6 +114,7 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 	}
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope,
+		NoteKey:  event.PatchNoteKey(scope, prepared),
 		Subagent: subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
 		Files:    make([]review.File, 0, len(prepared))}
 	for _, file := range prepared {

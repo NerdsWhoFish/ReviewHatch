@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -157,6 +158,32 @@ func TestPreviewRejectsEscapesAndAmbiguousOperations(t *testing.T) {
 		}
 	}
 	assertFile(t, outside, "outside.txt", new("private"))
+}
+
+func TestPatchNoteKeyBindsThePatchAndBaseline(t *testing.T) {
+	root := t.TempDir()
+	writeBaseline(t, root, "keep.txt", "header\nold\nfooter\n")
+	patch := "*** Begin Patch\n*** Update File: keep.txt\n@@\n-old\n+new\n*** End Patch\n"
+	fingerprint := func(command string) string {
+		t.Helper()
+		event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": command})
+		files, err := event.Prepare(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return event.PatchNoteKey("", files)
+	}
+	initial := fingerprint(patch)
+	if len(initial) != 64 || fingerprint(strings.ReplaceAll(strings.TrimSuffix(patch, "\n"), "\n", "\r\n")) != initial {
+		t.Fatal("canonical copies of an exact patch must match")
+	}
+	if fingerprint(strings.Replace(patch, "@@\n", "@@\n header\n", 1)) == initial {
+		t.Fatal("a different patch with the same resulting file must have a different key")
+	}
+	writeBaseline(t, root, "keep.txt", "another line\nheader\nold\nfooter\n")
+	if fingerprint(patch) == initial {
+		t.Fatal("notes must not follow a patch onto a shifted baseline")
+	}
 }
 
 func previewEvent(t *testing.T, host Host, tool, root string, args map[string]any) Event {

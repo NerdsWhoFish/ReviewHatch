@@ -17,6 +17,9 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
 	}
+	if proposal.NoteKey != "" && !s.canQueueNotes(session) {
+		return Verdict{}, ErrForbidden
+	}
 	if proposal.Scope != "" && (s.ops.AuthorizeScopedEdit == nil || !s.ops.AuthorizeScopedEdit(session, proposal.Scope, proposal.Files)) {
 		return Verdict{}, ErrForbidden
 	}
@@ -66,9 +69,12 @@ func validProposal(p Proposal) bool {
 		return false
 	}
 	if p.Kind == "markdown" {
-		return p.Scope == "" && p.Markdown != "" && len(p.Files) == 0 && len(p.Markdown) <= 2<<20
+		return p.Scope == "" && p.NoteKey == "" && p.Markdown != "" && len(p.Files) == 0 && len(p.Markdown) <= 2<<20
 	}
 	if p.Kind != "edit" || len(p.Files) == 0 || p.Markdown != "" {
+		return false
+	}
+	if p.NoteKey != "" && !validNotePatchKey(p.NoteKey) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -91,6 +97,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	var item storedReview
 	isNew := false
 	reopened := false
+	var queuedAttached, queuedInvalid int
 	revision := proposalDigest(p)
 	key := session.ID + ":" + p.RequestID
 	s.mu.Lock()
@@ -121,6 +128,15 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err := addAnnotations(&item.Review, "agent", p.Comments); err != nil {
 			return err
 		}
+		if p.NoteKey != "" {
+			if current.Credential != session.Credential {
+				return ErrForbidden
+			}
+			queuedAttached, queuedInvalid, err = attachQueuedNotes(tx, &item.Review, p.NoteKey)
+			if err != nil {
+				return err
+			}
+		}
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
@@ -138,6 +154,12 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		s.waiters[item.ID] = true
 	}
 	s.mu.Unlock()
+	if err == nil && isNew && p.NoteKey != "" {
+		trace.SpanFromContext(ctx).SetAttributes(
+			attribute.Int("reviewhatch.queued_notes.attached", queuedAttached),
+			attribute.Int("reviewhatch.queued_notes.invalid_anchors", queuedInvalid),
+		)
+	}
 	if err == nil && isNew && item.Kind == "markdown" {
 		if reopened {
 			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
@@ -386,12 +408,22 @@ func addAnnotations(item *Review, author string, comments []Comment) error {
 	}
 	for _, comment := range comments {
 		comment.Body = strings.TrimSpace(comment.Body)
-		if comment.Body == "" || len(comment.Body) > 16000 || !validAnchor(*item, comment) {
+		if !ValidComment(*item, comment) {
 			return ErrInvalid
 		}
 		item.Annotations = append(item.Annotations, Annotation{ID: rand.Text(), Author: author, Comment: comment})
 	}
 	return nil
+}
+
+func ValidComment(item Review, comment Comment) bool {
+	return validCommentBody(strings.TrimSpace(comment.Body)) && validAnchor(item, comment)
+}
+
+const maxCommentBodyBytes = 16000
+
+func validCommentBody(body string) bool {
+	return body != "" && len(body) <= maxCommentBodyBytes
 }
 
 func validAnchor(item Review, comment Comment) bool {

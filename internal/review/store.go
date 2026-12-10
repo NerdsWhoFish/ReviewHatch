@@ -31,6 +31,7 @@ var (
 	deliveries  = []byte("deliveries-v1")
 	credentials = []byte("credentials-v1")
 	sessionKeys = []byte("session-keys-v1")
+	queuedNotes = []byte("queued-notes-v1")
 )
 
 func openStore(directory string) (*bolt.DB, error) {
@@ -54,7 +55,7 @@ func openStore(directory string) (*bolt.DB, error) {
 		return nil, fmt.Errorf("open private review database: %w", err)
 	}
 	if err := db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{sessions, reviews, requests, deliveries, credentials, sessionKeys} {
+		for _, name := range [][]byte{sessions, reviews, requests, deliveries, credentials, sessionKeys, queuedNotes} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}

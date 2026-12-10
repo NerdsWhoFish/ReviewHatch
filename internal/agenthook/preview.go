@@ -65,15 +65,23 @@ func (event Event) prepare(approvedRoot string, authorize func(string) error) ([
 	defer func() { _ = root.Close() }()
 	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD, authorize: authorize}
 	if event.Host == Codex {
-		var input struct {
-			Command string `json:"command"`
+		patch, err := event.patchCommand()
+		if err != nil {
+			return nil, err
 		}
-		if json.Unmarshal(event.ToolInput, &input) != nil || input.Command == "" {
-			return nil, errors.New("codex edit requires an apply_patch command")
-		}
-		return workspace.previewPatch(input.Command)
+		return workspace.previewPatch(patch)
 	}
 	return workspace.previewClaude(event.ToolName, event.ToolInput)
+}
+
+func (event Event) patchCommand() (string, error) {
+	var input struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(event.ToolInput, &input) != nil || input.Command == "" {
+		return "", errors.New("codex edit requires an apply_patch command")
+	}
+	return input.Command, nil
 }
 
 func containsPath(root, path string) bool {
