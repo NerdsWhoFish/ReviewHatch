@@ -1,0 +1,23 @@
+# The standalone HTTP listener remains on loopback.
+listen:
+  port: 41871
+
+# Set endpoint to enable OTLP export, or use REVIEWHATCH_OTLP_ENDPOINT.
+telemetry:
+  endpoint: ""
+
+agent:
+  default_mode: blocking
+  # socket: /absolute/path/to/agent.sock
+
+# List exact, existing project roots for agent registration and tool execution.
+trusted_projects: []
+
+# Enable profiles explicitly. Commands use an absolute executable plus arguments.
+linters: []
+language_servers: []
+
+# To enable an authenticated HTTPS reverse proxy, set its browser origin.
+# remote:
+#   origin: https://remote-agents.lan:8443
+#   socket: /absolute/path/to/browser.sock
