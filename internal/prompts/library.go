@@ -20,6 +20,7 @@ const (
 	ApprovedWithNotes  Event = "approve_with_notes"
 	LintIssue          Event = "lint_issue"
 	OperationalMessage Event = "operational"
+	Wake               Event = "wake"
 
 	maxTemplateSize = 64 << 10
 	maxPromptSize   = 512 << 10
@@ -44,18 +45,20 @@ type Finding struct {
 }
 
 type Variables struct {
-	SessionID string
-	ReviewID  string
-	Revision  string
-	Comments  []Comment
-	Findings  []Finding
-	Message   string
+	SessionID  string
+	ReviewID   string
+	Revision   string
+	DeliveryID string
+	Comments   []Comment
+	Findings   []Finding
+	Message    string
 }
 
 type identifiers struct {
-	SessionID string
-	ReviewID  string
-	Revision  string
+	SessionID  string
+	ReviewID   string
+	Revision   string
+	DeliveryID string
 }
 
 type reviewVariables struct {
@@ -73,6 +76,10 @@ type lintVariables struct {
 type operationalVariables struct {
 	identifiers
 	Message string
+}
+
+type wakeVariables struct {
+	DeliveryID string
 }
 
 type Library struct {
@@ -128,6 +135,9 @@ func (library Library) Render(event Event, vars Variables) (string, error) {
 	if name == "" {
 		return "", errors.New("unknown prompt event")
 	}
+	if event == Wake && strings.TrimSpace(vars.DeliveryID) == "" {
+		return "", promptError(event, name, "delivery ID is required")
+	}
 	root, err := os.OpenRoot(library.Dir)
 	if err != nil {
 		return "", promptError(event, name, "could not open the prompt directory")
@@ -162,7 +172,7 @@ func (library Library) Render(event Event, vars Variables) (string, error) {
 }
 
 func prompt(event Event, vars Variables) (string, any) {
-	ids := identifiers{SessionID: vars.SessionID, ReviewID: vars.ReviewID, Revision: vars.Revision}
+	ids := identifiers{SessionID: vars.SessionID, ReviewID: vars.ReviewID, Revision: vars.Revision, DeliveryID: vars.DeliveryID}
 	review := reviewVariables{identifiers: ids, Comments: vars.Comments, Message: vars.Message}
 	switch event {
 	case ChangesRequested:
@@ -175,6 +185,8 @@ func prompt(event Event, vars Variables) (string, any) {
 		return "linter-issue.md", lintVariables{identifiers: ids, Findings: vars.Findings, Message: vars.Message}
 	case OperationalMessage:
 		return "operational-message.md", operationalVariables{identifiers: ids, Message: vars.Message}
+	case Wake:
+		return "wake.md", wakeVariables{DeliveryID: vars.DeliveryID}
 	default:
 		return "", nil
 	}
