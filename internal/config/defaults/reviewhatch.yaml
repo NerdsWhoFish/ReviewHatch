@@ -11,11 +11,15 @@ telemetry:
 
 agent:
   default_mode: blocking
+  review_git_worktrees: false
+  trust_all_directories: false
   # socket: /absolute/path/to/agent.sock
   # codex_socket: /absolute/path/to/codex-app-server.sock
 
 inbox:
   recent_activity_limit: 10
+  review_sound: true
+  theme: dracula
 
 # List exact, existing project roots for agent registration and tool execution.
 trusted_projects: []

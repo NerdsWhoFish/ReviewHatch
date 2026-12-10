@@ -12,10 +12,13 @@ type LintProfile struct {
 	Command            []string          `yaml:"command"`
 	Files              []string          `yaml:"files"`
 	RuntimePaths       []string          `yaml:"runtimePaths"`
+	GoModuleCache      string            `yaml:"goModuleCache"`
 	RootMarkers        []string          `yaml:"rootMarkers"`
+	RequireRootMarker  bool              `yaml:"requireRootMarker"`
 	TimeoutSeconds     int               `yaml:"timeoutSeconds"`
 	Disabled           bool              `yaml:"disabled"`
 	Scope              string            `yaml:"scope"`
+	Shell              string            `yaml:"shell"`
 	Format             string            `yaml:"format"`
 	FindingsPath       string            `yaml:"findingsPath"`
 	Fields             map[string]string `yaml:"fields"`
@@ -29,6 +32,7 @@ type LSPProfile struct {
 	Command               []string       `yaml:"command"`
 	Files                 []string       `yaml:"files"`
 	RuntimePaths          []string       `yaml:"runtimePaths"`
+	GoModuleCache         string         `yaml:"goModuleCache"`
 	RootMarkers           []string       `yaml:"rootMarkers"`
 	TimeoutSeconds        int            `yaml:"timeoutSeconds"`
 	Disabled              bool           `yaml:"disabled"`
@@ -50,6 +54,9 @@ func ValidateProfiles(lints []LintProfile, servers []LSPProfile) error {
 		if p.Disabled {
 			continue
 		}
+		if p.GoModuleCache != "" && !absolutePath(p.GoModuleCache) {
+			return fmt.Errorf("linters[%d]: goModuleCache must be an absolute directory", index)
+		}
 		if err := lintOptions(p); err != nil {
 			return fmt.Errorf("linters[%d]: %w", index, err)
 		}
@@ -62,27 +69,37 @@ func ValidateProfiles(lints []LintProfile, servers []LSPProfile) error {
 		if !p.Disabled && !validLabel(p.LanguageID) {
 			return fmt.Errorf("languageServers[%d]: invalid languageId", index)
 		}
+		if !p.Disabled && p.GoModuleCache != "" && !absolutePath(p.GoModuleCache) {
+			return fmt.Errorf("languageServers[%d]: goModuleCache must be an absolute directory", index)
+		}
 	}
 	return nil
 }
 
 func lintOptions(p LintProfile) error {
 	switch p.Scope {
-	case "", "project", "files":
+	case "", "project", "files", "file":
 	default:
-		return fmt.Errorf("scope must be project or files")
+		return fmt.Errorf("scope must be project, files, or file")
+	}
+	if p.RequireRootMarker && (fileScoped(p) || len(p.RootMarkers)+len(p.ConfigFiles) == 0) {
+		return fmt.Errorf("requireRootMarker requires project scope and root markers or config files")
+	}
+	if p.Shell != "" && (!fileScoped(p) || (p.Shell != "sh" && p.Shell != "zsh")) {
+		return fmt.Errorf("shell requires files or file scope and must be sh or zsh")
 	}
 	switch p.Format {
-	case "", "json", "sarif", "eslint":
+	case "", "json", "sarif", "eslint", "paths", "locations":
 	default:
-		return fmt.Errorf("format must be json, sarif, or eslint")
+		return fmt.Errorf("format must be json, sarif, eslint, paths, or locations")
 	}
 	for _, name := range p.ConfigFiles {
 		if !relativePath(name) {
 			return fmt.Errorf("configFiles must contain relative paths")
 		}
 	}
-	if p.FindingsPath != "" && (!validLabel(p.FindingsPath) || p.Format == "sarif" || p.Format == "eslint") {
+	jsonFormat := p.Format == "" || p.Format == "json"
+	if p.FindingsPath != "" && (!validLabel(p.FindingsPath) || !jsonFormat) {
 		return fmt.Errorf("findingsPath requires a JSON field path")
 	}
 	for key, value := range p.Fields {
@@ -91,7 +108,7 @@ func lintOptions(p LintProfile) error {
 		default:
 			return fmt.Errorf("fields contains an unknown field name")
 		}
-		if !validLabel(value) || p.Format == "eslint" || p.Format == "sarif" {
+		if !validLabel(value) || !jsonFormat {
 			return fmt.Errorf("fields requires JSON field paths")
 		}
 	}
@@ -106,6 +123,10 @@ func lintOptions(p LintProfile) error {
 		}
 	}
 	return nil
+}
+
+func fileScoped(profile LintProfile) bool {
+	return profile.Scope == "files" || profile.Scope == "file"
 }
 
 func profileHeader(names map[string]bool, name string, disabled bool, command, files, runtimePaths, rootMarkers []string, timeout int) error {

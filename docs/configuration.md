@@ -7,11 +7,32 @@ Run `reviewhatch setup` for a starter configuration. Settings are read when the 
 ```yaml
 inbox:
   recent_activity_limit: 10
+  review_sound: true
+  theme: dracula
 ```
 
 Recent activity shows the newest 10 completed or asynchronous items by default. The limit applies to the overall Inbox and to each session's Inbox. Use a value from 0 to 1000. Zero hides recent activity. Pending human reviews and checks in progress remain visible, and older review links still open.
 
 Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
+
+The Inbox plays a chime for newly waiting human reviews after you interact with the page and the browser permits audio. Existing pending reviews stay silent when opening or refreshing the Inbox. Set `inbox.review_sound: false` to turn off the chime.
+
+The built-in themes are `dracula` (default), `alucard` (light), and `reviewhatch` (green). Custom themes inherit from one of these palettes. Set `inbox.theme` to the custom name and override any colors you need. [Dracula theme specification](https://draculatheme.com/spec)
+
+```yaml
+inbox:
+  theme: night-shift
+  themes:
+    night-shift:
+      base: dracula
+      colors:
+        background: '#161824'
+        surface: '#1e2030'
+        accent: '#8be9fd'
+        keyword: '#ff79c6'
+```
+
+Palette keys are `background`, `foreground`, `muted`, `surface`, `header`, `sidebar`, `raised`, `accent`, `accent_text`, `selection`, `warning`, `error`, and `success`. Syntax keys are `comment`, `keyword`, `string`, `number`, `function`, `type`, `property`, `operator`, `punctuation`, and `tag`. Quote six-digit hex colors to keep YAML from reading them as comments.
 
 ## Prompts
 
@@ -63,6 +84,16 @@ language_servers:
     timeoutSeconds: 30
 ```
 
-For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, and `sarif`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths. The default blocking severities are `error` and `fatal`. Adjust them with `blockingSeverities`.
+For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, `sarif`, and `paths`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths. The default blocking severities are `error` and `fatal`. Adjust them with `blockingSeverities`.
 
 For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
+
+### Go and OpenTofu
+
+Set `goModuleCache` on a Go linter or language-server profile to use an existing Go module cache read-only.
+Keep the Go toolchain directory and its `bin` directory in `runtimePaths` so the tool can find Go and its standard library.
+The sandbox serves cached modules with network access disabled.
+
+To check OpenTofu formatting, use `tofu fmt -check -no-color` with `scope: files`, `format: paths`, and `findingExitCodes: [3]`.
+The paths format reads one unformatted filename per line.
+Use native extensions such as `.tf`, `.tofu`, and `.tfvars` for this check.

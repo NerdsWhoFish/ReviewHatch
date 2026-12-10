@@ -18,8 +18,34 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Listen.Port != "41871" || cfg.Agent.DefaultMode != "blocking" || cfg.Remote.Socket != "" {
 		t.Fatalf("unexpected config defaults: %+v", cfg)
 	}
+	if cfg.Inbox.SelectedTheme().Base != "dracula" || cfg.Inbox.ReviewSound != nil {
+		t.Fatalf("unexpected Inbox appearance defaults: %+v", cfg.Inbox)
+	}
 	if cfg.Agent.Socket != filepath.Join(dir, "data", "agent.sock") || cfg.PromptsDir != filepath.Join(dir, "prompts") {
 		t.Fatalf("unexpected runtime paths: %+v", cfg)
+	}
+}
+
+func TestLoadInboxAppearance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), fileName)
+	writeConfig(t, path, `inbox:
+  review_sound: false
+  theme: night-shift
+  themes:
+    night-shift:
+      base: alucard
+      colors:
+        background: '#F8F2DA'
+        accent_text: '#FFFBEB'
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme := cfg.Inbox.SelectedTheme()
+	if cfg.Inbox.ReviewSound == nil || *cfg.Inbox.ReviewSound ||
+		theme.Base != "alucard" || theme.Colors["background"] != "#F8F2DA" {
+		t.Fatalf("unexpected Inbox appearance: %+v", cfg.Inbox)
 	}
 }
 

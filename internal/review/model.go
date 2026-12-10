@@ -88,6 +88,7 @@ type Summary struct {
 	SessionID      string    `json:"sessionId"`
 	Revision       string    `json:"revision"`
 	Title          string    `json:"title"`
+	Subagent       string    `json:"subagent,omitempty"`
 	Kind           string    `json:"kind"`
 	Status         string    `json:"status"`
 	Check          string    `json:"check,omitempty"`
@@ -108,6 +109,7 @@ type Review struct {
 type Proposal struct {
 	RequestID     string    `json:"requestId"`
 	Title         string    `json:"title"`
+	Subagent      string    `json:"subagent,omitempty"`
 	Kind          string    `json:"kind"`
 	PayloadDigest string    `json:"payloadDigest,omitempty"`
 	Files         []File    `json:"files,omitempty"`
@@ -148,7 +150,9 @@ type Feedback struct {
 }
 
 type Inbox struct {
-	Sessions            []Session `json:"sessions"`
-	Reviews             []Summary `json:"reviews"`
-	RecentActivityLimit int       `json:"recentActivityLimit"`
+	Sessions            []Session     `json:"sessions"`
+	Reviews             []Summary     `json:"reviews"`
+	RecentActivityLimit int           `json:"recentActivityLimit"`
+	ReviewSound         bool          `json:"reviewSound"`
+	Theme               ThemeSettings `json:"theme"`
 }

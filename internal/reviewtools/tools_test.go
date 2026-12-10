@@ -93,6 +93,42 @@ func needToolSandbox(t *testing.T) {
 	}
 }
 
+func TestPathFindingsAndReadOnlyGoModuleCache(t *testing.T) {
+	needToolSandbox(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, cache, "fixture.txt", "cached import")
+	snapshot, err := Capture(Revision{Root: root, Files: []File{{Path: "nested/main.tf", After: new("proposed")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = snapshot.Close() })
+	const check = `
+		set -eu
+		test "$(cat "$GOMODCACHE/fixture.txt")" = "cached import"
+		if (printf changed > "$GOMODCACHE/fixture.txt") 2>/dev/null; then exit 9; fi
+		printf '%s\n' "$1"
+		exit 3
+	`
+	profile := LintProfile{
+		Name: "format", Files: []string{"**/*.tf"}, Scope: "files", Format: "paths", FindingExitCodes: []int{3},
+		Command: []string{"/bin/sh", "-c", check, "lint"}, GoModuleCache: cache,
+	}
+	findings, err := Lint(t.Context(), snapshot, []LintProfile{profile})
+	if err != nil || len(findings) != 1 || findings[0].Path != "nested/main.tf" || !findings[0].Blocking {
+		t.Fatalf("path findings %v, error %v", findings, err)
+	}
+	if _, err := decodeFindings([]byte("../outside.tf\n"), root, root, profile); err == nil {
+		t.Fatal("accepted a path outside the snapshot")
+	}
+}
+
 func TestLintUsesFrozenProjectAndConfiguredFindings(t *testing.T) {
 	needToolSandbox(t)
 	root := t.TempDir()

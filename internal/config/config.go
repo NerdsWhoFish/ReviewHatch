@@ -36,9 +36,11 @@ type Telemetry struct {
 }
 
 type Agent struct {
-	Socket      string `yaml:"socket"`
-	DefaultMode string `yaml:"default_mode"`
-	CodexSocket string `yaml:"codex_socket"`
+	Socket              string `yaml:"socket"`
+	DefaultMode         string `yaml:"default_mode"`
+	CodexSocket         string `yaml:"codex_socket"`
+	ReviewGitWorktrees  bool   `yaml:"review_git_worktrees"`
+	TrustAllDirectories bool   `yaml:"trust_all_directories"`
 }
 
 type Remote struct {
@@ -47,7 +49,10 @@ type Remote struct {
 }
 
 type Inbox struct {
-	RecentActivityLimit *int `yaml:"recent_activity_limit"`
+	RecentActivityLimit *int             `yaml:"recent_activity_limit"`
+	ReviewSound         *bool            `yaml:"review_sound"`
+	Theme               string           `yaml:"theme"`
+	Themes              map[string]Theme `yaml:"themes"`
 }
 
 type Config struct {
@@ -122,6 +127,7 @@ func Load(path string) (Config, error) {
 	cfg := Config{
 		Listen:     Listen{Port: "41871"},
 		Agent:      Agent{DefaultMode: "blocking"},
+		Inbox:      Inbox{Theme: "dracula"},
 		DataDir:    filepath.Join(base, "data"),
 		PromptsDir: filepath.Join(base, "prompts"),
 	}
@@ -215,6 +221,9 @@ func (cfg *Config) validate() error {
 	if limit := cfg.Inbox.RecentActivityLimit; limit != nil && (*limit < 0 || *limit > 1000) {
 		return errors.New("inbox.recent_activity_limit: expected an integer from 0 to 1000")
 	}
+	if err := cfg.Inbox.validateThemes(); err != nil {
+		return err
+	}
 	if err := cfg.validateRemote(); err != nil {
 		return err
 	}
@@ -288,12 +297,20 @@ func realDirectory(path string) (string, error) {
 	return root, nil
 }
 
-// AuthorizedRoot returns only the exact canonical root selected by the operator.
+// AuthorizedRoot resolves a review root under the operator's configured scope.
 func (cfg Config) AuthorizedRoot(path string) (string, error) {
 	root, err := realDirectory(path)
 	if err == nil {
+		if cfg.Agent.TrustAllDirectories {
+			return root, nil
+		}
 		for _, allowed := range cfg.TrustedProjects {
 			if allowed == root {
+				return root, nil
+			}
+		}
+		if cfg.Agent.ReviewGitWorktrees {
+			if worktree, err := gitWorktreeRoot(root); err == nil && worktree == root {
 				return root, nil
 			}
 		}

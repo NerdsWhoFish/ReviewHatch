@@ -9,6 +9,11 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+type ThemeSettings struct {
+	Base   string            `json:"base"`
+	Colors map[string]string `json:"colors,omitempty"`
+}
+
 func (s *Service) closeSessionRequest(w http.ResponseWriter, r *http.Request) {
 	var input struct{}
 	if decode(w, r, &input) {
@@ -37,7 +42,10 @@ func (s *Service) CloseSession(ctx context.Context, sessionID string) error {
 }
 
 func (s *Service) Inbox() (Inbox, error) {
-	view := Inbox{Sessions: []Session{}, Reviews: []Summary{}, RecentActivityLimit: s.recentLimit}
+	view := Inbox{
+		Sessions: []Session{}, Reviews: []Summary{}, RecentActivityLimit: s.recentLimit,
+		ReviewSound: s.ops.ReviewSound == nil || *s.ops.ReviewSound, Theme: s.ops.Theme,
+	}
 	hidden := map[string]bool{}
 	err := s.db.View(func(tx *bolt.Tx) error {
 		if err := each(tx, sessions, func(session Session) error {

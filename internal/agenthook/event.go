@@ -33,6 +33,8 @@ type Event struct {
 	Name           string          `json:"hook_event_name"`
 	SessionID      string          `json:"session_id"`
 	SessionTitle   json.RawMessage `json:"session_title"`
+	AgentID        json.RawMessage `json:"agent_id"`
+	AgentType      json.RawMessage `json:"agent_type"`
 	TurnID         string          `json:"turn_id"`
 	ToolUseID      string          `json:"tool_use_id"`
 	CWD            string          `json:"cwd"`

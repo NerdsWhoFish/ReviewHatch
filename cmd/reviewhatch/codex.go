@@ -127,10 +127,13 @@ func connectCodex(ctx context.Context, socket string) (*codexRPC, error) {
 var errCodexThreadMismatch = errors.New("codex app server returned a different thread or workspace")
 
 type codexThread struct {
-	ID     string          `json:"id"`
-	CWD    string          `json:"cwd"`
-	Name   json.RawMessage `json:"name"`
-	Status struct {
+	ID            string          `json:"id"`
+	CWD           string          `json:"cwd"`
+	Name          json.RawMessage `json:"name"`
+	SessionID     string          `json:"sessionId"`
+	AgentNickname string          `json:"agentNickname"`
+	Source        json.RawMessage `json:"source"`
+	Status        struct {
 		Type string `json:"type"`
 	} `json:"status"`
 }

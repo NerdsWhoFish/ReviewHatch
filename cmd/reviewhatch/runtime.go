@@ -127,9 +127,12 @@ func reviewOperations(cfg config.Config) review.Operations {
 	snapshotPath := func(item review.Review) string {
 		return filepath.Join(cfg.DataDir, "snapshots", item.ID)
 	}
+	theme := cfg.Inbox.SelectedTheme()
 	return review.Operations{
 		DefaultMode:         cfg.Agent.DefaultMode,
 		RecentActivityLimit: cfg.Inbox.RecentActivityLimit,
+		ReviewSound:         cfg.Inbox.ReviewSound,
+		Theme:               review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
 		AuthorizeRoot:       cfg.AuthorizedRoot,
 		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
 			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {

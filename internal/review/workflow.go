@@ -17,8 +17,12 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
 	}
+	if proposal.Subagent != "" {
+		proposal.Subagent, _ = NormalizeSessionName(proposal.Subagent)
+	}
 	ctx, span := s.ops.Tracer.Start(ctx, "review.intake")
 	defer span.End()
+	span.SetAttributes(attribute.Bool("reviewhatch.subagent_attributed", proposal.Subagent != ""))
 	item, isNew, err := s.begin(ctx, session, proposal)
 	if err != nil {
 		return Verdict{}, err
@@ -102,8 +106,9 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 			return err
 		}
 		item = storedReview{Review: Review{
-			Summary: Summary{ID: rand.Text(), SessionID: current.ID, Revision: revision, Title: p.Title, Kind: p.Kind, Status: Linting, Mode: current.Mode},
-			Files:   p.Files, Markdown: p.Markdown, Annotations: []Annotation{}, Findings: []Finding{},
+			Summary: Summary{ID: rand.Text(), SessionID: current.ID, Revision: revision, Title: p.Title,
+				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: current.Mode},
+			Files: p.Files, Markdown: p.Markdown, Annotations: []Annotation{}, Findings: []Finding{},
 		}}
 		if p.Kind == "markdown" {
 			item.Status = Open

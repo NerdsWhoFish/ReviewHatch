@@ -57,13 +57,20 @@ func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Fi
 		}
 		slices.Sort(roots)
 		for _, root := range roots {
-			results, err := runLint(ctx, tree, root, groups[root], profile)
-			if err != nil {
-				return findings, fmt.Errorf("lint check %s: %w", profile.Name, err)
+			files := groups[root]
+			size := len(files)
+			if profile.Scope == "file" {
+				size = 1
 			}
-			findings = append(findings, results...)
-			if len(findings) > 2048 {
-				return nil, errors.New("lint findings exceed the review limit")
+			for batch := range slices.Chunk(files, size) {
+				results, err := runLint(ctx, tree, root, batch, profile)
+				if err != nil {
+					return findings, fmt.Errorf("lint check %s: %w", profile.Name, err)
+				}
+				findings = append(findings, results...)
+				if len(findings) > 2048 {
+					return nil, errors.New("lint findings exceed the review limit")
+				}
 			}
 		}
 	}
@@ -77,16 +84,51 @@ func lintGroups(tree string, changed []string, profile LintProfile) map[string][
 		if !matches(profile.Files, name) {
 			continue
 		}
-		if profile.Scope == "files" {
-			if info, err := os.Stat(filepath.Join(tree, filepath.FromSlash(name))); err != nil || !info.Mode().IsRegular() {
+		absolute := filepath.Join(tree, filepath.FromSlash(name))
+		if fileScoped(profile) {
+			if info, err := os.Stat(absolute); err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if !matchesShell(absolute, profile.Shell) {
 				continue
 			}
 		}
 		root := projectRoot(tree, name, markers)
-		relative, _ := filepath.Rel(root, filepath.Join(tree, filepath.FromSlash(name)))
+		if profile.RequireRootMarker && !hasRootMarker(root, markers) {
+			continue
+		}
+		relative, _ := filepath.Rel(root, absolute)
 		groups[root] = append(groups[root], "./"+relative)
 	}
 	return groups
+}
+
+func matchesShell(name, shell string) bool {
+	if shell == "" {
+		return true
+	}
+	zsh := strings.EqualFold(filepath.Ext(name), ".zsh")
+	if !zsh {
+		file, err := os.Open(name)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = file.Close() }()
+		var start [128]byte
+		n, _ := file.Read(start[:])
+		first, _, _ := strings.Cut(string(start[:n]), "\n")
+		zsh = strings.HasPrefix(first, "#!") && strings.Contains(first, "zsh")
+	}
+	return zsh == (shell == "zsh")
+}
+
+func hasRootMarker(root string, markers []string) bool {
+	for _, marker := range markers {
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(marker))); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 func projectRoot(tree, file string, markers []string) string {
@@ -95,10 +137,8 @@ func projectRoot(tree, file string, markers []string) string {
 	}
 	for dir := path.Dir(file); ; dir = path.Dir(dir) {
 		absolute := filepath.Join(tree, filepath.FromSlash(dir))
-		for _, marker := range markers {
-			if info, err := os.Stat(filepath.Join(absolute, filepath.FromSlash(marker))); err == nil && info.Mode().IsRegular() {
-				return absolute
-			}
+		if hasRootMarker(absolute, markers) {
+			return absolute
 		}
 		if dir == "." {
 			return tree
@@ -110,7 +150,7 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
 	defer cancel()
 	command := lintCommand(profile, files)
-	cmd, cleanup, err := isolatedCommand(ctx, tree, root, command, profile.RuntimePaths)
+	cmd, cleanup, err := isolatedCommand(ctx, tree, root, command, profile.RuntimePaths, profile.GoModuleCache)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +178,14 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 			return nil, fmt.Errorf("linter exited with status %d", exited.ExitCode())
 		}
 	}
-	findings, err := decodeFindings(output.data.Bytes(), tree, root, profile)
+	data := output.data.Bytes()
+	if profile.Format == "locations" && stderr.data.Len() > 0 {
+		if len(data)+stderr.data.Len()+1 > toolOutputLimit {
+			return nil, errors.New("tool output exceeded the limit")
+		}
+		data = bytes.Join([][]byte{data, stderr.data.Bytes()}, []byte("\n"))
+	}
+	findings, err := decodeFindings(data, tree, root, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +206,7 @@ func lintCommand(profile LintProfile, files []string) []string {
 			command = append(command, arg)
 		}
 	}
-	if !usesFiles && profile.Scope == "files" {
+	if !usesFiles && fileScoped(profile) {
 		command = append(command, files...)
 	}
 	return command
@@ -169,10 +216,18 @@ func decodeFindings(raw []byte, tree, root string, profile LintProfile) ([]Findi
 	var findings []Finding
 	var err error
 	switch profile.Format {
+	case "locations":
+		findings, err = locationFindings(raw)
 	case "eslint":
 		findings, err = eslintFindings(raw)
 	case "sarif":
 		findings, err = sarifFindings(raw)
+	case "paths":
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if name := strings.TrimSuffix(line, "\r"); name != "" {
+				findings = append(findings, Finding{Path: name, Message: "File requires formatting."})
+			}
+		}
 	default:
 		findings, err = jsonFindings(raw, profile)
 	}

@@ -90,11 +90,17 @@ func TestReviewDecisionsAndDeliveryRecovery(t *testing.T) {
 	proposal := testProposal()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	first := submitAsync(ctx, s, a, proposal)
+	attributed := proposal
+	attributed.Subagent = "  Katherine  "
+	first := submitAsync(ctx, s, a, attributed)
 	second := submitAsync(ctx, s, b, proposal)
 	one, two := awaitReview(t, s, a.ID, Pending), awaitReview(t, s, b.ID, Pending)
 	if one.ID == two.ID || one.Revision != two.Revision {
 		t.Fatalf("incorrect proposal identity: %+v %+v", one, two)
+	}
+	detail, err := s.Review(one.ID)
+	if err != nil || one.Subagent != "Katherine" || detail.Subagent != one.Subagent || two.Subagent != "" {
+		t.Fatalf("wrong subagent attribution: %q, %q, %q (%v)", one.Subagent, detail.Subagent, two.Subagent, err)
 	}
 	replay, err := s.Submit(ctx, a, proposal)
 	if err != nil || replay.ID != one.ID || replay.Released {

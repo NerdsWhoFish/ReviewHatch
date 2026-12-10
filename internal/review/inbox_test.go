@@ -12,6 +12,36 @@ import (
 	"testing"
 )
 
+func TestInboxReportsConfiguredAppearance(t *testing.T) {
+	disabled := false
+	for _, tc := range []struct {
+		name  string
+		ops   Operations
+		sound bool
+		base  string
+	}{
+		{name: "defaults", sound: true, base: "dracula"},
+		{
+			name: "custom",
+			ops:  Operations{ReviewSound: &disabled, Theme: ThemeSettings{Base: "alucard", Colors: map[string]string{"accent": "#123456"}}},
+			base: "alucard",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := OpenService(filepath.Join(t.TempDir(), "data"), tc.ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			inbox, err := s.Inbox()
+			if err != nil || inbox.ReviewSound != tc.sound || inbox.Theme.Base != tc.base ||
+				inbox.Theme.Colors["accent"] != tc.ops.Theme.Colors["accent"] {
+				t.Fatalf("unexpected Inbox appearance: %+v, %v", inbox, err)
+			}
+		})
+	}
+}
+
 func TestClosedSessionPreservesWorkUntilNewSubmission(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	ops := Operations{

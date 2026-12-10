@@ -104,7 +104,8 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 	}
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]),
-		Files: make([]review.File, 0, len(prepared))}
+		Subagent: subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
+		Files:    make([]review.File, 0, len(prepared))}
 	for _, file := range prepared {
 		edit.Files = append(edit.Files, review.File(file))
 	}
@@ -339,18 +340,7 @@ func emitRewake(ctx context.Context, client agentClient, output io.Writer, feedb
 }
 
 func trustedWorkingRoot(cfg config.Config, cwd string) (string, error) {
-	cwd, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
-		return "", err
-	}
-	selected := ""
-	for _, root := range cfg.TrustedProjects {
-		relative, err := filepath.Rel(root, cwd)
-		if err == nil && filepath.IsLocal(relative) && len(root) > len(selected) {
-			selected = root
-		}
-	}
-	return cfg.AuthorizedRoot(selected)
+	return cfg.WorkingRoot(cwd)
 }
 
 func sessionToken(cfg config.Config, event agenthook.Event, root string) (string, error) {

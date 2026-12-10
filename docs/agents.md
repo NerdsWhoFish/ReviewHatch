@@ -23,6 +23,12 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
 
 ReviewHatch previews native `apply_patch` input. Denials and lint findings can reach a waiting tool call. Later feedback can be picked up at hook boundaries or sent through the app server to the matching native thread. Delivered means the agent hook acknowledged receipt or the app server accepted the rendered feedback.
 
+For global integration, put those hook entries in your user `~/.codex/hooks.json` and trust them in Codex.
+Once the global entries are trusted, remove duplicate ReviewHatch entries from project hook files.
+Scope review to explicit paths with `trusted_projects`, or opt in to any Git worktree with `agent.review_git_worktrees: true`.
+Set `agent.trust_all_directories: true` to also review edits outside Git from the working directory the hook reports.
+ReviewHatch uses the innermost eligible root, and both automatic options default to false.
+
 ReviewHatch checks the native thread title in the background after Codex hooks register the session. It uses the same app-server socket and workspace check as idle feedback. If the daemon or thread is unavailable, the last known title stays in the Inbox.
 
 ## Claude Code
@@ -66,6 +72,13 @@ reviewhatch agent name --clear
 
 The Inbox uses an explicit ReviewHatch name first, then the current native title, then the original registration name. Names are single-line text up to 160 UTF-8 bytes after trimming spaces. Changing a name updates the Inbox immediately without requiring approval or moving any reviews.
 
+## Subagent attribution
+
+When a Codex or Claude Code edit hook identifies a subagent, ReviewHatch shows the author on the review and in the Inbox.
+Codex nicknames appear when the configured app server confirms the child thread belongs to the editing session.
+Otherwise the label uses the reported role and a short identifier.
+This attribution leaves review ownership and feedback with the originating session.
+
 ## Annotations and Markdown
 
 Run the CLI from the same trusted project as the originating agent. From a Codex tool call, the CLI can use `CODEX_THREAD_ID`. For other native callers, pass `--host claude --session <native-session-id>` after the subcommand name. The JSON is read from stdin.
@@ -86,7 +99,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | --- | --- |
 | `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
 | `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
-| `/reviews` | Unique `requestId`, `title`, `kind` (`edit` or `markdown`), `files` or `markdown`, and optional `comments` |
+| `/reviews` | Unique `requestId`, `title`, `kind` (`edit` or `markdown`), `files` or `markdown`, and optional `comments` and `subagent` display metadata |
 | `/reviews/{id}/applied` | `revision` and Boolean `applied` |
 | `/reviews/{id}/annotations` | `revision` and `comments` |
 | `/feedback/claim` | Optional `id`, or `waitSeconds` (up to 30) for the next available delivery |

@@ -28,7 +28,7 @@ func boundedContext(ctx context.Context, seconds int) (context.Context, context.
 
 // isolatedCommand grants read access to the frozen tree and named runtimes.
 // Writable storage and HOME belong to this invocation alone.
-func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string) (*exec.Cmd, func(), error) {
+func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, goModuleCache string) (*exec.Cmd, func(), error) {
 	executable, err := filepath.EvalSymlinks(command[0])
 	if err != nil {
 		return nil, nil, errors.New("configured executable is unavailable")
@@ -71,6 +71,20 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 			bins = append(bins, filepath.Dir(resolved))
 		}
 	}
+	var moduleCache string
+	if goModuleCache != "" {
+		moduleCache, err = filepath.EvalSymlinks(goModuleCache)
+		if err != nil {
+			cleanup()
+			return nil, nil, errors.New("configured Go module cache is unavailable")
+		}
+		info, statErr := os.Stat(moduleCache)
+		if statErr != nil || !info.IsDir() || broadRuntime(goModuleCache, home) || broadRuntime(moduleCache, home) {
+			cleanup()
+			return nil, nil, errors.New("configured Go module cache must be a narrow directory")
+		}
+		readable = append(readable, goModuleCache, moduleCache)
+	}
 
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -102,6 +116,9 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		"GOTOOLCHAIN=local",
 		"GOPROXY=off",
 		"GOSUMDB=off",
+	}
+	if moduleCache != "" {
+		cmd.Env = append(cmd.Env, "GOMODCACHE="+moduleCache)
 	}
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -94,7 +94,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 		t.Fatalf("close status %d", closed.Code)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews?private-fixture", strings.NewReader(
-		`{"requestId":"r","title":"private-fixture","kind":"edit","files":[{"path":"private-fixture.txt","after":"private-fixture"}]}`))
+		`{"requestId":"r","title":"private-fixture","subagent":"private-fixture subagent","kind":"edit","files":[{"path":"private-fixture.txt","after":"private-fixture"}]}`))
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("traceparent", "00-11111111111111111111111111111111-2222222222222222-01")
 	response := httptest.NewRecorder()
@@ -119,7 +119,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	found := make(map[string]bool)
-	var reopened, lintRejected bool
+	var reopened, lintRejected, attributed bool
 	for _, body := range batches {
 		if bytes.Contains(body, []byte(session.ID)) {
 			t.Error("session record ID reached OTLP")
@@ -135,6 +135,8 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 					for _, field := range span.Attributes {
 						reopened = reopened || span.Name == "review.intake" &&
 							field.Key == "reviewhatch.session_reopened" && field.Value.GetBoolValue()
+						attributed = attributed || span.Name == "review.intake" &&
+							field.Key == "reviewhatch.subagent_attributed" && field.Value.GetBoolValue()
 						lintRejected = lintRejected || span.Name == "review.lint" &&
 							field.Key == "reviewhatch.outcome" && field.Value.GetStringValue() == "rejected"
 					}
@@ -156,7 +158,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 			t.Errorf("missing span %s", name)
 		}
 	}
-	if !reopened || !lintRejected {
-		t.Errorf("missing behavioral attributes: reopened=%t lintRejected=%t", reopened, lintRejected)
+	if !reopened || !lintRejected || !attributed {
+		t.Errorf("missing behavioral attributes: reopened=%t lintRejected=%t attributed=%t", reopened, lintRejected, attributed)
 	}
 }

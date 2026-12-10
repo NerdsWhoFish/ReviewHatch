@@ -29,6 +29,8 @@ var (
 type Operations struct {
 	DefaultMode         string
 	RecentActivityLimit *int
+	ReviewSound         *bool
+	Theme               ThemeSettings
 	AuthorizeRoot       func(string) (string, error)
 	LookupCodexTitle    func(context.Context, Session) (string, error)
 	Check               func(context.Context, Session, Review) ([]Finding, error)
@@ -79,6 +81,9 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	}
 	if ops.DefaultMode == "" {
 		ops.DefaultMode = Blocking
+	}
+	if ops.Theme.Base == "" {
+		ops.Theme.Base = "dracula"
 	}
 	recentLimit := 10
 	if ops.RecentActivityLimit != nil {
@@ -296,6 +301,7 @@ func validatePath(path string) bool {
 }
 
 func proposalDigest(value Proposal) string {
+	value.Subagent = ""
 	data, _ := json.Marshal(value)
 	return tokenDigest(string(data))
 }
