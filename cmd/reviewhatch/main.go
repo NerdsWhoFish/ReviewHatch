@@ -20,6 +20,7 @@ func main() {
 	defer stop()
 
 	app := cli.New(serveWith(logger), agentCommands())
+	app.Version = appVersion()
 	if err := app.Run(ctx, os.Args); err != nil {
 		logger.Error("ReviewHatch could not run", "error", err.Error())
 		os.Exit(1)

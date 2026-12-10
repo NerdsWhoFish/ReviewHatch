@@ -1,0 +1,58 @@
+---
+version: 2
+project_name: reviewhatch
+
+before:
+  hooks:
+    - npm run build --prefix web
+
+builds:
+  - main: ./cmd/reviewhatch
+    binary: reviewhatch
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    tags:
+      - reviewhatch_bundle
+    ldflags:
+      - -s -w -X main.releaseVersion=v{{ .Version }}
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - formats:
+      - tar.gz
+    files:
+      - README.md
+      - docs/*.md
+
+checksum:
+  name_template: checksums.txt
+
+homebrew_casks:
+  - name: reviewhatch
+    binaries:
+      - reviewhatch
+    homepage: https://github.com/NerdsWhoFish/ReviewHatch
+    description: Review coding-agent changes in a shared Inbox
+    skip_upload: auto
+    repository:
+      owner: NerdsWhoFish
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    commit_author:
+      use_github_app_token: true
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: [
+              "-dr", "com.apple.quarantine", "{{ .StagedPath }}/reviewhatch"
+            ]
+          end

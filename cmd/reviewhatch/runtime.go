@@ -128,7 +128,12 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	return group.Wait()
 }
 
+var releaseVersion string
+
 func appVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "(devel)" {
 		return info.Main.Version
 	}

@@ -46,6 +46,17 @@ The executable runs from any directory without a frontend toolchain.
 `REVIEWHATCH_PORT` changes the port, and `0` lets the OS choose an available one.
 The startup log reports the actual URL.
 
+## Releasing
+
+In GitHub Actions, open **Release**, choose **Run workflow** from `main`, and select `bug` (patch), `minor`, or `major`.
+The workflow runs project tests, then Quill runs a GoReleaser snapshot before pushing a version tag.
+The [GitHub release](https://github.com/NerdsWhoFish/ReviewHatch/releases) includes archives for macOS and Linux on amd64 and arm64 and a SHA-256 checksum file.
+Each executable includes the Inbox UI and reports its version with `reviewhatch --version`.
+
+GoReleaser updates the `reviewhatch` cask in [NerdsWhoFish/homebrew-tap](https://github.com/NerdsWhoFish/homebrew-tap).
+The release workflow needs `TAP_APP_ID` and `TAP_APP_PRIVATE_KEY` as Actions secrets for the GitHub App installed on that tap.
+After the first release, install it with `brew install nerdswhofish/tap/reviewhatch`.
+
 ## Diagnostics
 
 Structured logs go to stderr, with trace and span IDs on request records.

@@ -1,0 +1,64 @@
+---
+name: Release
+
+"on":
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Release version bump
+        type: choice
+        required: true
+        default: bug
+        options:
+          - bug
+          - minor
+          - major
+
+concurrency:
+  group: reviewhatch-release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check Homebrew tap credentials
+        env:
+          TAP_CREDENTIALS_READY: >-
+            ${{ secrets.TAP_APP_ID != '' &&
+                secrets.TAP_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [[ "$TAP_CREDENTIALS_READY" != true ]]; then
+            echo '::error::Set TAP_APP_ID and TAP_APP_PRIVATE_KEY.'
+            exit 1
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c  # v4
+        with:
+          version: "2026.12.6"
+          cache: false
+
+      - run: mise run setup
+      - run: mise run test
+
+      - name: Publish ReviewHatch
+        uses: NerdsWhoFish/Quill@99d92fc12e0cdae4d15474aed951114c67ee6974
+        with:
+          bump: ${{ inputs.bump == 'bug' && 'patch' || inputs.bump }}
+          source-sha: ${{ github.sha }}
+          publish: goreleaser
+          goreleaser-version: v2.20.5
+          major-alias: "false"
+          tap-owner: NerdsWhoFish
+          tap-repository: homebrew-tap
+          tap-app-id: ${{ secrets.TAP_APP_ID }}
+          tap-private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
