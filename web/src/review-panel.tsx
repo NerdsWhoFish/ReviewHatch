@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Annotation, Comment, Decision, FileDiff, Finding, Location, Review, Side } from './review-api'
+import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
 import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
 import { hunksForDiff, lineCount, linesForDiff } from './diff'
 import type { Hunk, Line } from './diff'
@@ -8,26 +8,19 @@ import { CodeSymbols } from './code-symbols'
 import type { SymbolAnchor } from './code-symbols'
 import { ReviewFileTree } from './review-file-tree'
 import { buildReviewFileTree, reviewFilesInTreeOrder } from './review-file-order'
+import { chooseCommentRange, validCommentRange } from './review-comment-range'
+import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, rowInCommentRange } from './review-inline-notes'
+import type { Draft, Editor, NoteActions } from './review-inline-notes'
 import { SyntaxText, useSyntax } from './syntax'
 import type { SyntaxLines, SyntaxToken } from './syntax-language'
-
-interface Draft extends Comment {
-  id: string
-}
-
-interface Editor {
-  target: Location | null
-  body: string
-  endLine?: number
-  id?: string
-}
+import './review-commenting.css'
 
 interface DraftState {
   comments: Draft[]
   editor: Editor | null
 }
 
-type InspectCode = (location: Location, symbol?: SymbolAnchor) => void
+type InspectCode = (location: Location, symbol: SymbolAnchor) => void
 
 const emptyDraft: DraftState = { comments: [], editor: null }
 const markdownPath = 'document.md'
@@ -68,38 +61,16 @@ function readDraft(key: string): DraftState {
   return emptyDraft
 }
 
-function anchorText(comment: Comment): string {
-  if (!comment.path || !comment.line) return 'General note'
-  const range = comment.endLine && comment.endLine > comment.line ? `–${comment.endLine}` : ''
-  return `${comment.path}:${comment.line}${range} · ${comment.side === 'old' ? 'Before' : 'After'}`
-}
-
-function commentsAt(line: Line, comments: Annotation[]): Annotation[] {
-  return comments.filter(comment => comment.line !== undefined
-    && (comment.side === 'old' ? comment.line === line.old : comment.line === line.new))
-}
-
 function documentLines(text: string): string[] {
   return text.replace(/\r?\n$/, '').split(/\r?\n/)
 }
 
-function AnnotationCard({ annotation }: { annotation: Annotation }) {
-  const range = annotation.line && annotation.endLine && annotation.endLine > annotation.line
-    ? ` · Lines ${annotation.line}–${annotation.endLine}` : ''
-  return (
-    <div className="annotation" data-author={annotation.author}>
-      <span className="annotation-author">{annotation.author === 'agent' ? 'Agent note' : 'Reviewer note'}{range}</span>
-      <p>{annotation.body}</p>
-    </div>
-  )
-}
-
-function LineRow({ line, path, comments, onComment, onInspect, selected, tokens }: {
+function LineRow({ line, path, comments, notes, onInspect, selected, tokens }: {
   line: Line
   path: string
   comments: Annotation[]
-  onComment?: (location: Location) => void
-  onInspect: InspectCode
+  notes: NoteActions
+  onInspect?: InspectCode
   selected: Location | null
   tokens?: readonly SyntaxToken[]
 }) {
@@ -110,49 +81,35 @@ function LineRow({ line, path, comments, onComment, onInspect, selected, tokens 
   const before = line.old === undefined ? undefined : { path, side: 'old' as const, line: line.old, column: 1 }
   const after = line.new === undefined ? undefined : { path, side: 'new' as const, line: line.new, column: 1 }
 
-  function inspectSelection(event: React.MouseEvent<HTMLElement>) {
-    const selection = window.getSelection()
-    if (!selection || selection.isCollapsed || !selection.anchorNode || !event.currentTarget.contains(selection.anchorNode)) return
-    const range = selection.getRangeAt(0)
-    if (!event.currentTarget.contains(range.startContainer)) return
-    const prefix = document.createRange()
-    prefix.selectNodeContents(event.currentTarget)
-    prefix.setEnd(range.startContainer, range.startOffset)
-    onInspect({ ...target, column: prefix.toString().length + 1 })
-  }
-
   return (
     <div tabIndex={highlighted ? -1 : undefined} data-line-old={line.old} data-line-new={line.new}>
-      <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}>
-        <div className="line-gutter">
-          {before && onComment
-            ? <button className="line-number" type="button" aria-label={`Comment on before line ${before.line}`} onClick={() => onComment(before)}>{before.line}</button>
-            : <span className="line-number">{before?.line}</span>}
-          {after && onComment
-            ? <button className="line-number" type="button" aria-label={`Comment on after line ${after.line}`} onClick={() => onComment(after)}>{after.line}</button>
-            : <span className="line-number">{after?.line}</span>}
-        </div>
+      <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}
+        data-comment-range={rowInCommentRange(notes.editor, before, after) || undefined}>
+        {notes.canComment
+          ? <button className="line-number comment-gutter" type="button"
+            aria-label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`}
+            onClick={event => notes.add(target, event.shiftKey)}>{number}</button>
+          : <span className="line-number comment-gutter">{number}</span>}
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
-        <code onDoubleClick={inspectSelection}>
+        <code>
           <CodeSymbols text={line.text || ' '} tokens={tokens}
-            onInspect={(column, symbol) => onInspect({ ...target, column }, symbol)} />
+            onInspect={onInspect && ((column, symbol) => onInspect({ ...target, column }, symbol))} />
         </code>
-        <button className="inspect-line" type="button" aria-label={`Inspect ${side === 'old' ? 'before' : 'after'} line ${number}`} title="Inspect line" onClick={() => onInspect(target)}>↗</button>
       </div>
       {(line.noNewline || line.crlf && line.kind !== 'context') && (
         <div className="line-detail">{line.noNewline ? 'No newline at end of file' : 'CRLF line ending'}</div>
       )}
-      {commentsAt(line, comments).map(annotation => <AnnotationCard key={annotation.id} annotation={annotation} />)}
+      <InlineNotes notes={notes} annotations={comments} before={before} after={after} />
     </div>
   )
 }
 
-function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destination, syntax }: {
+function LineHunk({ hunk, path, comments, notes, onInspect, selected, destination, syntax }: {
   hunk: Hunk
   path: string
   comments: Annotation[]
-  onComment?: (location: Location) => void
-  onInspect: InspectCode
+  notes: NoteActions
+  onInspect?: InspectCode
   selected: Location | null
   destination: Location | null
   syntax: Record<Side, SyntaxLines | undefined>
@@ -169,7 +126,7 @@ function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destin
       {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page - 1 })}>Show preceding lines</button>}
       {hunk.lines.slice(start, end).map((line, index) => (
         <LineRow key={hunk.key + start + index} line={line} path={path} comments={comments} selected={selected}
-          onComment={onComment} onInspect={onInspect}
+          notes={notes} onInspect={onInspect}
           tokens={line.new === undefined ? syntax.old?.[(line.old ?? 1) - 1] : syntax.new?.[line.new - 1]} />
       ))}
       {page < lastPage && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page + 1 })}>Show following lines</button>}
@@ -180,19 +137,22 @@ function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destin
 interface FileReviewProps {
   file: FileDiff
   comments: Annotation[]
-  onComment?: (location: Location) => void
-  onInspect: InspectCode
+  notes: NoteActions
+  onInspect?: InspectCode
   selected: Location | null
   destination: Location | null
 }
 
-function FileReview({ file, comments, onComment, onInspect, selected, destination }: FileReviewProps) {
+function FileReview({ file, comments, notes, onInspect, selected, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
   const oldSyntax = useSyntax(file.path, file.before)
   const newSyntax = useSyntax(file.path, file.after)
   const anchors = new Set(comments.filter(comment => comment.line !== undefined).map(comment => `${comment.side}:${comment.line}`))
-  for (const location of [selected, destination]) {
+  for (const note of notes.drafts) {
+    if (note.path === file.path && note.side && note.line) anchors.add(`${note.side}:${note.line}`)
+  }
+  for (const location of [selected, destination, notes.editor?.target]) {
     if (location?.path === file.path) anchors.add(`${location.side}:${location.line}`)
   }
   const hunks = hunksForDiff(lines, anchors)
@@ -214,7 +174,7 @@ function FileReview({ file, comments, onComment, onInspect, selected, destinatio
             Show {hunk.lines.length} unchanged {hunk.lines.length === 1 ? 'line' : 'lines'}
           </button>
           : <LineHunk key={hunk.key} hunk={hunk} path={file.path} comments={comments} selected={selected}
-            onComment={onComment} onInspect={onInspect} destination={destination} syntax={{ old: oldSyntax, new: newSyntax }} />
+            notes={notes} onInspect={onInspect} destination={destination} syntax={{ old: oldSyntax, new: newSyntax }} />
       ))}
     </div>
   )
@@ -251,36 +211,49 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
   )
 }
 
-function MarkdownReview({ text, annotations, onComment }: {
+function MarkdownReview({ text, annotations, notes, destination }: {
   text: string
   annotations: Annotation[]
-  onComment?: (location: Location) => void
+  notes: NoteActions
+  destination: Location | null
 }) {
-  const [page, setPage] = useState(0)
+  const [view, setView] = useState({ page: 0, destination: null as Location | null })
+  const visible = useRef<HTMLDivElement>(null)
   const lines = useMemo(() => documentLines(text), [text])
   const syntax = useSyntax(markdownPath, text)
+  const page = destination?.path === markdownPath && destination !== view.destination
+    ? Math.floor((destination.line - 1) / linesPerPage) : view.page
   const start = page * linesPerPage
+  useEffect(() => {
+    if (destination?.path !== markdownPath) return
+    const row = visible.current?.querySelector<HTMLElement>(`[data-line-new="${destination.line}"]`)
+    const focus = row?.querySelector<HTMLTextAreaElement>('#review-note') ?? row
+    focus?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'center' })
+  }, [destination])
   return (
     <div className="diff-frame">
       <div className="file-label">Markdown attachment</div>
-      <div className="markdown-lines">
-        {page > 0 && <button className="hunk-gap" type="button" onClick={() => setPage(page - 1)}>Show preceding lines</button>}
+      <div className="markdown-lines" ref={visible}>
+        {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ page: page - 1, destination })}>Show preceding lines</button>}
         {lines.slice(start, start + linesPerPage).map((body, index) => {
           const line = start + index + 1
+          const target: Location = { path: markdownPath, side: 'new', line, column: 1 }
           return (
-            <div key={line}>
-              <div className="markdown-line">
-                {onComment
-                  ? <button className="line-number" type="button" aria-label={`Comment on document line ${line}`}
-                    onClick={() => onComment({ path: markdownPath, side: 'new', line, column: 1 })}>{line}</button>
+            <div key={line} data-line-new={line} tabIndex={-1}>
+              <div className="markdown-line" data-comment-range={rowInCommentRange(notes.editor, target) || undefined}>
+                {notes.canComment
+                  ? <button className="line-number comment-gutter" type="button" aria-label={`Comment on document line ${line}`}
+                    onClick={event => notes.add(target, event.shiftKey)}>{line}</button>
                   : <span className="line-number">{line}</span>}
                 <code><SyntaxText text={body || ' '} tokens={syntax?.[line - 1]} /></code>
               </div>
-              {annotations.filter(annotation => annotation.line === line).map(annotation => <AnnotationCard key={annotation.id} annotation={annotation} />)}
+              <InlineNotes notes={notes} annotations={annotations} after={target} />
             </div>
           )
         })}
-        {start + linesPerPage < lines.length && <button className="hunk-gap" type="button" onClick={() => setPage(page + 1)}>Show following lines</button>}
+        {start + linesPerPage < lines.length && <button className="hunk-gap" type="button"
+          onClick={() => setView({ page: page + 1, destination })}>Show following lines</button>}
       </div>
     </div>
   )
@@ -293,7 +266,8 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
   onClose: () => void
 }) {
   const { path, side, line } = location
-  const [content, setContent] = useState<string>()
+  const [source, setSource] = useState<ReviewSource>()
+  const content = source?.content
   const syntax = useSyntax(path, content)
   const [error, setError] = useState('')
   const selection = useRef<HTMLDivElement>(null)
@@ -301,8 +275,8 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
 
   useEffect(() => {
     const controller = new AbortController()
-    void request<{ path: string; content: string }>(url, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setContent(result.content) })
+    void request<ReviewSource>(url, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setSource(result) })
       .catch((cause: unknown) => { if (!controller.signal.aborted) setError(errorMessage(cause)) })
     return () => controller.abort()
   }, [url])
@@ -330,9 +304,7 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
               tabIndex={number === line ? -1 : undefined} data-selected={number === line || undefined}>
               <span className="line-number">{number}</span>
               <code><CodeSymbols text={body || ' '} tokens={syntax?.[number - 1]}
-                onInspect={(column, symbol) => onInspect({ path, side, line: number, column }, symbol)} /></code>
-              <button type="button" className="inspect-line" aria-label={`Inspect snapshot line ${number}`}
-                onClick={() => onInspect({ path, side, line: number, column: 1 })}>↗</button>
+                onInspect={source?.navigationAvailable ? (column, symbol) => onInspect({ path, side, line: number, column }, symbol) : undefined} /></code>
             </div>
           )
         })}
@@ -370,16 +342,23 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
   const [draft, setDraft] = useState(() => readDraft(storageKey))
   const tree = useMemo(() => buildReviewFileTree(review.files ?? []), [review.files])
   const files = useMemo(() => reviewFilesInTreeOrder(tree), [tree])
+  const navigationPaths = useMemo(() => new Set(review.navigationPaths), [review.navigationPaths])
+  const fileLengths = useMemo(() => new Map(files.map(file => [
+    file.path, { old: lineCount(file.before), new: lineCount(file.after) },
+  ])), [files])
+  const markdownLength = useMemo(() => documentLines(review.markdown ?? '').length, [review.markdown])
+  const gutterDigits = String(Math.max(markdownLength, ...Array.from(fileLengths.values(), size => Math.max(size.old, size.new)))).length
   const annotations = review.annotations ?? []
-  const [path, setPath] = useState<string | undefined>(() => files[0]?.path)
+  const [path, setPath] = useState<string | undefined>(() => draft.editor?.target?.path ?? files[0]?.path)
   const desktop = useDesktopFiles()
   const [fileJump, setFileJump] = useState<{ path: string; focus: boolean } | null>(null)
   const [selection, setSelection] = useState<Location | null>(null)
-  const [destination, setDestination] = useState<Location | null>(null)
+  const [destination, setDestination] = useState<Location | null>(() => draft.editor?.target ?? null)
   const [snapshot, setSnapshot] = useState<Location | null>(null)
-  const [inspector, setInspector] = useState<{ location: Location; symbol?: SymbolAnchor } | null>(null)
+  const [inspector, setInspector] = useState<{ location: Location; symbol: SymbolAnchor } | null>(null)
   const [busy, setBusy] = useState<Decision | null>(null)
   const [error, setError] = useState('')
+  const [noteError, setNoteError] = useState('')
   const notes = useRef<HTMLElement>(null)
   const editorField = useRef<HTMLTextAreaElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -402,10 +381,6 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
   }, [draft, storageKey])
 
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
-
-  useEffect(() => {
-    if (editing) editorField.current?.focus()
-  }, [editing])
 
   useEffect(() => {
     const contents = source.current
@@ -496,27 +471,70 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
 
   function edit(next: Editor) {
     if (editor?.body.trim()) {
-      editorField.current?.focus()
+      if (editor.target) revealComment(editor.target)
+      else editorField.current?.focus()
       return
     }
+    setNoteError('')
     setDraft(previous => ({ ...previous, editor: next }))
-    if (editing) editorField.current?.focus()
-    notes.current?.scrollIntoView({ block: 'nearest' })
+    if (next.target) revealComment(next.target)
+    else notes.current?.scrollIntoView({ block: 'nearest' })
   }
 
-  function commentOn(target: Location | null) {
+  function commentOn(target: Location | null, extend = false) {
     if (!canComment) return
-    if (target) setSelection(target)
-    edit({ target, body: editor?.body ?? '' })
+    if (target && editor?.target && (extend || editor.pickingEnd)) {
+      const start = { ...editor.target, line: editor.pivot ?? editor.target.line }
+      const range = chooseCommentRange(start, target, lastLine(target))
+      if (!range) {
+        revealComment(editor.target)
+        setNoteError('Choose an end line on the same side of this file.')
+        return
+      }
+      updateEditor({ ...range, pivot: start.line, pickingEnd: false })
+      revealComment(range.target)
+      return
+    }
+    edit({ target, body: '', pivot: target?.line })
   }
 
-  function inspect(target: Location, symbol?: SymbolAnchor) {
+  function revealComment(target: Location) {
+    setSnapshot(null)
+    if (review.kind === 'edit') {
+      clampedFileJump.current = false
+      setPath(target.path)
+    }
+    setSelection(target)
+    setDestination({ ...target })
+  }
+
+  function lastLine(target: Location): number {
+    return review.kind === 'markdown' ? markdownLength : fileLengths.get(target.path)?.[target.side] ?? 0
+  }
+
+  function updateEditor(patch: Partial<Editor>) {
+    setNoteError('')
+    setDraft(previous => ({
+      ...previous, editor: previous.editor ? { ...previous.editor, ...patch } : null,
+    }))
+  }
+
+  function focusNoteControl(target: Location | null) {
+    if (!target) {
+      notes.current?.querySelector<HTMLButtonElement>('.panel-bar button')?.focus({ preventScroll: true })
+      return
+    }
+    editorField.current?.closest('[data-line-old], [data-line-new]')
+      ?.querySelector<HTMLButtonElement>('.comment-gutter')?.focus({ preventScroll: true })
+  }
+
+  function inspect(target: Location, symbol: SymbolAnchor) {
     setSelection(target)
     setInspector({ location: target, symbol })
   }
 
   function jump(location: Location) {
-    if (inspector?.symbol) setInspector(null)
+    setInspector(null)
     clampedFileJump.current = false
     const target = files.find(candidate => candidate.path === location.path)
     if (!target || (location.side === 'old' ? target.before : target.after) === null) {
@@ -529,15 +547,23 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     setDestination({ ...location })
   }
 
-  function saveEditor(event: React.SubmitEvent) {
+  function saveEditor(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editor?.body.trim()) return
     const target = editor.target
+    if (target && !validCommentRange(target.line, editor.endLine, lastLine(target))) {
+      setNoteError('Enter an end line within this side of the file, at or after the start line.')
+      return
+    }
     const next: Draft = {
       id: editor.id ?? crypto.randomUUID(),
       body: editor.body.trim(),
-      ...(target ? { path: target.path, side: target.side, line: target.line, endLine: editor.endLine } : {}),
+      ...(target ? {
+        path: target.path, side: target.side, line: target.line,
+        endLine: editor.endLine === target.line ? undefined : editor.endLine,
+      } : {}),
     }
+    focusNoteControl(target)
     setDraft(previous => ({
       editor: null,
       comments: editor.id ? previous.comments.map(comment => comment.id === next.id ? next : comment) : [...previous.comments, next],
@@ -545,10 +571,30 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
   }
 
   function editComment(comment: Draft) {
-    const target = comment.path && comment.side && comment.line
-      ? { path: comment.path, side: comment.side, line: comment.line, column: 1 }
-      : null
-    edit({ target, body: comment.body, id: comment.id, endLine: comment.endLine })
+    const target = commentLocation(comment)
+    edit({ target, body: comment.body, id: comment.id, endLine: comment.endLine, pivot: target?.line })
+  }
+
+  function removeComment(id: string) {
+    setDraft(previous => ({ ...previous, comments: previous.comments.filter(note => note.id !== id) }))
+  }
+
+  function closeEditor() {
+    focusNoteControl(editor?.target ?? null)
+    setNoteError('')
+    setDraft(previous => ({ ...previous, editor: null }))
+  }
+
+  function form(alternate?: Location) {
+    if (!canComment || !editor) return null
+    return (
+      <CommentEditor editor={editor} field={editorField} notice={noteError} alternate={alternate}
+        lastLine={editor.target ? lastLine(editor.target) : 0} onChange={updateEditor}
+        onAlternate={target => {
+          updateEditor({ target, pivot: target.line, pickingEnd: false })
+          revealComment(target)
+        }} onSubmit={saveEditor} onCancel={closeEditor} />
+    )
   }
 
   async function submit(action: Decision) {
@@ -577,12 +623,12 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     }
   }
 
-  const targetFile = files.find(candidate => candidate.path === editor?.target?.path)
-  const lastLine = editor?.target?.path === markdownPath && review.kind === 'markdown'
-    ? documentLines(review.markdown ?? '').length
-    : lineCount(editor?.target?.side === 'old' ? targetFile?.before : targetFile?.after)
+  const noteActions: NoteActions = {
+    drafts: draft.comments, editor, canComment, add: commentOn, edit: editComment, remove: removeComment, form,
+  }
+  const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
   return (
-    <article className="review" aria-label="Selected review">
+    <article className="review" aria-label="Selected review" style={{ '--gutter-digits': gutterDigits } as React.CSSProperties}>
       <header className="review-header">
         <div className="review-links">
           <a className="back-link" href={backTo}>← Inbox</a>
@@ -615,17 +661,18 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
               onInspect={inspect} onClose={() => setSnapshot(null)} />
             : review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
-              onComment={canComment ? commentOn : undefined} />
+              notes={noteActions} destination={destination} />
             : file && (desktop ? files : [file]).map(candidate => (
               <ReviewFileSection key={candidate.path} file={candidate}
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
-                onComment={canComment ? commentOn : undefined} onInspect={inspect} selected={selection} destination={destination} />
+                notes={noteActions} onInspect={navigationPaths.has(candidate.path) ? inspect : undefined}
+                selected={selection} destination={destination} />
             ))}
         </div>
 
         <aside className="review-side">
-          {inspector && <CodeNavigation key={JSON.stringify([inspector.location, inspector.symbol?.name])}
+          {inspector && <CodeNavigation key={JSON.stringify([inspector.location, inspector.symbol.name])}
             id={review.id} revision={review.revision} initial={inspector.location} symbol={inspector.symbol}
             onJump={jump} onClose={() => setInspector(null)} />}
           <section className="review-notes" aria-label="Review notes" ref={notes} tabIndex={-1}>
@@ -633,41 +680,22 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
             <h3>Review notes</h3>
             {canComment && <button type="button" className="quiet-button" onClick={() => commentOn(null)}>Add note</button>}
           </div>
-          {annotations.filter(annotation => !annotation.line).map(annotation => <AnnotationCard key={annotation.id} annotation={annotation} />)}
-          {draft.comments.length > 0 && <ul className="draft-list">{draft.comments.map(comment => (
-            <li key={comment.id}>
-              <small className="anchor-label">{anchorText(comment)}</small>
-              <p>{comment.body}</p>
-              {canComment && <div className="draft-controls">
-                <button type="button" className="text-button" onClick={() => editComment(comment)}>Edit</button>
-                <button type="button" className="text-button" onClick={() => setDraft(previous => ({
-                  ...previous, comments: previous.comments.filter(candidate => candidate.id !== comment.id),
-                }))}>Remove</button>
-              </div>}
-            </li>
-          ))}</ul>}
-          {editor && canComment && (
-            <form className="note-form" onSubmit={saveEditor}>
-              <strong>{editor.target ? anchorText({ ...editor.target, body: '' }) : 'General note'}</strong>
-              {editor.target !== null && <div className="range-option">
-                {review.kind === 'edit' && <button type="button" className="text-button" onClick={() => { if (editor.target) inspect(editor.target) }}>Inspect line</button>}
-                <label>End line
-                  <input type="number" min={editor.target.line} max={Math.max(editor.target.line, lastLine)} value={editor.endLine ?? ''}
-                    placeholder={String(editor.target.line)} onChange={event => setDraft(previous => ({
-                      ...previous, editor: { ...editor, endLine: event.target.value === '' ? undefined : Number(event.target.value) },
-                    }))} />
-                </label>
-              </div>}
-              <label htmlFor="review-note">Comment</label>
-              <textarea id="review-note" ref={editorField} rows={4} required value={editor.body}
-                onChange={event => setDraft(previous => ({ ...previous, editor: { ...editor, body: event.target.value } }))} />
-              <div className="draft-controls">
-                <button type="submit" className="button">{editor.id ? 'Save comment' : 'Add comment'}</button>
-                <button type="button" className="quiet-button" onClick={() => setDraft(previous => ({ ...previous, editor: null }))}>Cancel</button>
-              </div>
-            </form>
-          )}
-          {canComment && !editor && draft.comments.length === 0 && annotations.length === 0 && <p className="review-hint">Select a line number to leave an inline note.</p>}
+          {annotations.filter(note => !note.line).map(note => <AnnotationCard key={note.id} note={note} />)}
+          {draft.comments.filter(note => commentLocation(note) === null && note.id !== editor?.id)
+            .map(note => <DraftNote key={note.id} draft={note} notes={noteActions} />)}
+          {inlineDrafts.length > 0 && <ul className="draft-list">
+            {inlineDrafts.map(note => <li key={note.id}>
+              <button type="button" className="text-button" onClick={() => {
+                const target = commentLocation(note)
+                if (target) revealComment(target)
+              }}>{anchorText(note)}</button>
+            </li>)}
+          </ul>}
+          {editor && (editor.target
+            ? <button className="text-button" type="button" onClick={() => { if (editor.target) revealComment(editor.target) }}>Return to open comment</button>
+            : form())}
+          {canComment && !editor && draft.comments.length === 0 && annotations.length === 0
+            && <p className="review-hint">Select a line number to leave an inline note.</p>}
           {error && <p className="notice" role="alert">{error}</p>}
           {canComment && <div className="review-actions" aria-label="Submit review">
             {pending

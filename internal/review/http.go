@@ -19,8 +19,20 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 	})
 	mux.HandleFunc("GET /api/reviews/{id}", func(w http.ResponseWriter, r *http.Request) {
 		item, err := s.Review(r.PathValue("id"))
-		reply(w, item, err)
+		view := struct {
+			Review
+			NavigationPaths []string `json:"navigationPaths,omitempty"`
+		}{Review: item}
+		if err == nil && s.ops.HasLanguageServer != nil {
+			for _, file := range item.Files {
+				if s.ops.HasLanguageServer(file.Path) {
+					view.NavigationPaths = append(view.NavigationPaths, file.Path)
+				}
+			}
+		}
+		reply(w, view, err)
 	})
+	mux.HandleFunc("POST /api/reviews/{id}/answer", s.answerQuestionRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
 		var decision Decision
 		if !decode(w, r, &decision) {
@@ -50,7 +62,10 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 		query := r.URL.Query()
 		path := query.Get("path")
 		source, err := s.Source(r.Context(), r.PathValue("id"), query.Get("revision"), query.Get("side"), path)
-		reply(w, map[string]string{"path": path, "content": source}, err)
+		reply(w, map[string]any{
+			"path": path, "content": source,
+			"navigationAvailable": err == nil && s.ops.HasLanguageServer != nil && s.ops.HasLanguageServer(path),
+		}, err)
 	})
 	mux.HandleFunc("GET /api/events", s.stream)
 	mux.Handle("/", fallback)
@@ -88,6 +103,8 @@ func loopbackHost(address string) bool {
 }
 
 func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
+	disconnect := s.connectBrowser()
+	defer disconnect()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
@@ -124,6 +141,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) AgentAPI() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /agent/v1/questions", s.agentOnly(s.questionObserverRequest))
 	mux.HandleFunc("POST /agent/v1/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var input Registration
 		if decode(w, r, &input) {

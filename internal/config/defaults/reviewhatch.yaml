@@ -1,3 +1,5 @@
+# This file lists ReviewHatch's built-in defaults.
+---
 # The standalone HTTP listener remains on loopback.
 listen:
   port: 41871
@@ -19,12 +21,13 @@ agent:
 inbox:
   recent_activity_limit: 10
   review_sound: true
+  auto_open: true
   theme: dracula
 
 # List exact, existing project roots for agent registration and tool execution.
 trusted_projects: []
 
-# Enable profiles explicitly. Commands use an absolute executable plus arguments.
+# Enable profiles with an absolute executable and its arguments.
 linters: []
 language_servers: []
 

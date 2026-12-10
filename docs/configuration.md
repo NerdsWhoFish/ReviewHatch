@@ -8,12 +8,17 @@ Run `reviewhatch setup` for a starter configuration. Settings are read when the 
 inbox:
   recent_activity_limit: 10
   review_sound: true
+  auto_open: true
   theme: dracula
 ```
 
 Recent activity shows the newest 10 completed or asynchronous items by default. The limit applies to the overall Inbox and to each session's Inbox. Use a value from 0 to 1000. Zero hides recent activity. Pending human reviews and checks in progress remain visible, and older review links still open.
 
 Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
+
+A session appears after it sends its first Inbox item.
+On macOS the bundled app opens the local Inbox for a new edit when no browser is connected.
+Set `inbox.auto_open: false` to turn this off.
 
 The Inbox plays a chime for newly waiting human reviews after you interact with the page and the browser permits audio. Existing pending reviews stay silent when opening or refreshing the Inbox. Set `inbox.review_sound: false` to turn off the chime.
 

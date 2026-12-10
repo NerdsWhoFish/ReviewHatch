@@ -74,6 +74,12 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	if err := registerHook(ctx, client, event, root); err != nil {
 		return response, err
 	}
+	if event.IsNativeQuestion() {
+		observe, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_ = client.send(observe, "questions", review.NativeQuestionCall{TurnID: event.TurnID, ToolUseID: event.ToolUseID}, nil)
+		return response, nil
+	}
 	if event.IsEdit() {
 		if event.EditKey() == "" {
 			return response, errors.New("native edit has no stable tool invocation ID")
@@ -360,9 +366,13 @@ func sessionToken(cfg config.Config, event agenthook.Event, root string) (string
 	if err != nil || len(key) != 32 {
 		return "", errors.New("could not read the private native integration key")
 	}
+	return signSessionToken(key, event, root), nil
+}
+
+func signSessionToken(key []byte, event agenthook.Event, root string) string {
 	mac := hmac.New(sha256.New, key)
 	_, _ = io.WriteString(mac, string(event.Host)+"\x00"+root+"\x00"+event.SessionID)
-	return hex.EncodeToString(mac.Sum(nil)), nil
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func writePrivateOnce(directory, name string, data []byte) error {

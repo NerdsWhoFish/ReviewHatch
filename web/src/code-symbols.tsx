@@ -11,8 +11,9 @@ export interface SymbolAnchor {
 export function CodeSymbols({ text, tokens, onInspect }: {
   text: string
   tokens?: readonly SyntaxToken[]
-  onInspect: (column: number, symbol: SymbolAnchor) => void
+  onInspect?: (column: number, symbol: SymbolAnchor) => void
 }) {
+  if (!onInspect) return <SyntaxText text={text} tokens={tokens} />
   const symbols = codeSymbolRanges(text, tokens)
   if (!symbols.length) return <SyntaxText text={text} tokens={tokens} />
 

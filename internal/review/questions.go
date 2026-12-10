@@ -1,0 +1,321 @@
+package review
+
+import (
+	"context"
+	"crypto/rand"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	bolt "go.etcd.io/bbolt"
+	"go.opentelemetry.io/otel/attribute"
+)
+
+const (
+	maxQuestionObservers = 32
+	maxQuestionRecords   = 64
+	questionHistoryTTL   = 2 * time.Minute
+)
+
+type NativeQuestionCall struct {
+	TurnID    string `json:"turnId"`
+	ToolUseID string `json:"toolUseId"`
+}
+
+type QuestionPrompt struct {
+	ID       string           `json:"id"`
+	Header   string           `json:"header"`
+	Question string           `json:"question"`
+	Options  []QuestionOption `json:"options,omitempty"`
+	IsOther  bool             `json:"isOther,omitempty"`
+}
+
+type QuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+type PublishQuestion func([]QuestionPrompt) <-chan map[string]string
+
+type questionAnswer struct {
+	Revision string            `json:"revision"`
+	Answers  map[string]string `json:"answers"`
+}
+
+type questionWatch struct {
+	SessionID string
+	NativeQuestionCall
+}
+
+type questionRecord struct {
+	review    Review
+	answers   chan map[string]string
+	done      chan struct{}
+	submitted bool
+}
+
+type liveQuestions struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	workers sync.WaitGroup
+	watches map[questionWatch]bool
+	records map[string]*questionRecord
+}
+
+func newLiveQuestions() *liveQuestions {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &liveQuestions{
+		ctx: ctx, cancel: cancel, watches: make(map[questionWatch]bool),
+		records: make(map[string]*questionRecord),
+	}
+}
+
+func (q *liveQuestions) close() {
+	q.mu.Lock()
+	q.cancel()
+	q.mu.Unlock()
+	q.workers.Wait()
+}
+
+func (q *liveQuestions) prune(now time.Time, addRecord bool) {
+	var oldest *questionRecord
+	for id, record := range q.records {
+		if record.review.Status == Pending {
+			continue
+		}
+		if now.Sub(record.review.UpdatedAt) >= questionHistoryTTL {
+			delete(q.records, id)
+		} else if oldest == nil || record.review.UpdatedAt.Before(oldest.review.UpdatedAt) {
+			oldest = record
+		}
+	}
+	if addRecord && len(q.records) >= maxQuestionRecords && oldest != nil {
+		delete(q.records, oldest.review.ID)
+	}
+}
+
+func (s *Service) questionObserverRequest(w http.ResponseWriter, r *http.Request, session Session) {
+	var input NativeQuestionCall
+	if decode(w, r, &input) {
+		reply(w, nil, s.observeQuestion(session, input))
+	}
+}
+
+func (s *Service) observeQuestion(session Session, call NativeQuestionCall) error {
+	if s.questions == nil || session.Agent != "codex" {
+		return ErrForbidden
+	}
+	if !validLabel(call.TurnID, 180) || !validLabel(call.ToolUseID, 180) {
+		return ErrInvalid
+	}
+	q := s.questions
+	key := questionWatch{SessionID: session.ID, NativeQuestionCall: call}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.watches[key] {
+		return nil
+	}
+	if q.ctx.Err() != nil || len(q.watches) >= maxQuestionObservers {
+		return ErrConflict
+	}
+	q.watches[key] = true
+	q.workers.Add(1)
+	go s.watchQuestion(session, key)
+	return nil
+}
+
+func (s *Service) watchQuestion(session Session, key questionWatch) {
+	q := s.questions
+	defer q.workers.Done()
+	ctx, cancel := context.WithTimeout(q.ctx, 30*time.Minute)
+	defer cancel()
+	ctx, span := s.ops.Tracer.Start(ctx, "review.question.observe")
+	defer span.End()
+	var record *questionRecord
+	resolved, err := s.ops.WatchQuestion(ctx, session, key.NativeQuestionCall, func(prompts []QuestionPrompt) <-chan map[string]string {
+		if record != nil || !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
+			return nil
+		}
+		now := time.Now().UTC()
+		q.mu.Lock()
+		q.prune(now, true)
+		record = &questionRecord{
+			review: Review{Summary: Summary{
+				ID: rand.Text(), SessionID: session.ID, Revision: rand.Text(), Title: "Codex question",
+				Kind: "question", Status: Pending, Mode: session.Mode, UpdatedAt: now,
+			}, Questions: prompts},
+			answers: make(chan map[string]string, 1), done: make(chan struct{}),
+		}
+		q.records[record.review.ID] = record
+		q.mu.Unlock()
+		s.changed()
+		s.notifyInbox(ctx)
+		return record.answers
+	})
+
+	outcome := "unavailable"
+	q.mu.Lock()
+	delete(q.watches, key)
+	if record != nil {
+		outcome = "cancelled"
+		record.review.Status = Cancelled
+		record.review.Reason = "The native question is no longer available."
+		if resolved && err == nil {
+			outcome = "resolved"
+			record.review.Status = Resolved
+			record.review.Reason = "The native question was resolved."
+		}
+		record.review.UpdatedAt = time.Now().UTC()
+		record.review.Questions = nil
+		select {
+		case <-record.answers:
+		default:
+		}
+		close(record.done)
+	}
+	q.mu.Unlock()
+	span.SetAttributes(attribute.String("reviewhatch.outcome", outcome))
+	if record != nil {
+		s.changed()
+	}
+}
+
+func (s *Service) reopenQuestionSession(ctx context.Context, session Session) error {
+	return s.write(ctx, func(tx *bolt.Tx) error {
+		current, err := get[Session](tx, sessions, session.ID)
+		if err != nil {
+			return err
+		}
+		if current.Credential != session.Credential {
+			return ErrForbidden
+		}
+		if current.QuestionActivity && !current.Hidden {
+			return nil
+		}
+		current.Hidden = false
+		current.QuestionActivity = true
+		return put(tx, sessions, current.ID, current)
+	})
+}
+
+func (s *Service) questionSummaries() []Summary {
+	q := s.questions
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.prune(time.Now(), false)
+	summaries := make([]Summary, 0, len(q.records))
+	for _, record := range q.records {
+		summaries = append(summaries, record.review.Summary)
+	}
+	return summaries
+}
+
+func (s *Service) question(id string) (Review, bool) {
+	q := s.questions
+	if q == nil {
+		return Review{}, false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.prune(time.Now(), false)
+	if record := q.records[id]; record != nil {
+		return record.review, true
+	}
+	return Review{}, false
+}
+
+func (s *Service) answerQuestionRequest(w http.ResponseWriter, r *http.Request) {
+	var input questionAnswer
+	if decode(w, r, &input) {
+		item, err := s.answerQuestion(r.Context(), r.PathValue("id"), input)
+		reply(w, item, err)
+	}
+}
+
+func (s *Service) answerQuestion(ctx context.Context, id string, input questionAnswer) (Review, error) {
+	q := s.questions
+	if q == nil {
+		return Review{}, ErrConflict
+	}
+	ctx, span := s.ops.Tracer.Start(ctx, "review.question.answer")
+	defer span.End()
+	q.mu.Lock()
+	record := q.records[id]
+	if record == nil || record.review.Status != Pending || record.review.Revision != input.Revision || record.submitted {
+		q.mu.Unlock()
+		return Review{}, ErrConflict
+	}
+	if !validQuestionAnswers(record.review.Questions, input.Answers) {
+		q.mu.Unlock()
+		return Review{}, ErrInvalid
+	}
+	record.submitted = true
+	record.answers <- input.Answers
+	q.mu.Unlock()
+	receipt, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	select {
+	case <-record.done:
+		q.mu.Lock()
+		item := record.review
+		q.mu.Unlock()
+		if item.Status == Resolved {
+			span.SetAttributes(attribute.String("reviewhatch.outcome", "resolved"))
+			return item, nil
+		}
+	case <-receipt.Done():
+	}
+	span.SetAttributes(attribute.String("reviewhatch.outcome", "unconfirmed"))
+	return Review{}, ErrConflict
+}
+
+func validQuestionPrompts(prompts []QuestionPrompt) bool {
+	if len(prompts) == 0 || len(prompts) > 8 {
+		return false
+	}
+	ids := make(map[string]bool, len(prompts))
+	for _, prompt := range prompts {
+		if !validLabel(prompt.ID, 100) || ids[prompt.ID] ||
+			!validQuestionText(prompt.Header, 120) || !validQuestionText(prompt.Question, 4096) || len(prompt.Options) > 8 {
+			return false
+		}
+		ids[prompt.ID] = true
+		labels := make(map[string]bool, len(prompt.Options))
+		for _, option := range prompt.Options {
+			if !validQuestionText(option.Label, 300) || labels[option.Label] ||
+				(option.Description != "" && !validQuestionText(option.Description, 1200)) {
+				return false
+			}
+			labels[option.Label] = true
+		}
+	}
+	return true
+}
+
+func validQuestionAnswers(prompts []QuestionPrompt, answers map[string]string) bool {
+	if len(answers) != len(prompts) {
+		return false
+	}
+	for _, prompt := range prompts {
+		answer := answers[prompt.ID]
+		if !validQuestionText(answer, 4096) {
+			return false
+		}
+		if len(prompt.Options) != 0 && !prompt.IsOther &&
+			!slices.ContainsFunc(prompt.Options, func(option QuestionOption) bool { return option.Label == answer }) {
+			return false
+		}
+	}
+	return true
+}
+
+func validQuestionText(value string, limit int) bool {
+	return len(value) <= limit && utf8.ValidString(value) && !strings.ContainsRune(value, 0) && strings.TrimSpace(value) != ""
+}

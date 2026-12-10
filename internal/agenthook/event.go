@@ -77,6 +77,11 @@ func (event Event) IsEdit() bool {
 	}
 }
 
+func (event Event) IsNativeQuestion() bool {
+	return event.Host == Codex && event.Name == PreToolUse &&
+		(event.ToolName == "request_user_input" || event.ToolName == "request_user_input_async")
+}
+
 // EditKey stays stable between the pre- and post-tool hooks.
 func (event Event) EditKey() string {
 	if !event.IsEdit() || event.SessionID == "" || event.ToolUseID == "" {

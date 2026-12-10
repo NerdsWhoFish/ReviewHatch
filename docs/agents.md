@@ -10,10 +10,16 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
-    "PreToolUse": [{
-      "matcher": "^apply_patch$",
-      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 600, "onFailure": "block"}]
-    }],
+    "PreToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 600, "onFailure": "block"}]
+      },
+      {
+        "matcher": "^request_user_input(_async)?$",
+        "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 5}]
+      }
+    ],
     "PostToolUse": [{"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}]
@@ -22,6 +28,8 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
 ```
 
 ReviewHatch previews native `apply_patch` input. Denials and lint findings can reach a waiting tool call. Later feedback can be picked up at hook boundaries or sent through the app server to the matching native thread. Delivered means the agent hook acknowledged receipt or the app server accepted the rendered feedback.
+
+Native Codex questions appear in the originating session's Inbox when the thread is saved and runs on the configured app-server daemon. A reply from either UI resolves the same request. Secret questions and threads ReviewHatch cannot connect to stay in Codex. ReviewHatch keeps question text and answers out of its database.
 
 For global integration, put those hook entries in your user `~/.codex/hooks.json` and trust them in Codex.
 Once the global entries are trusted, remove duplicate ReviewHatch entries from project hook files.
@@ -89,7 +97,7 @@ reviewhatch agent submit <<'JSON'
 JSON
 ```
 
-To comment on a diff, run `reviewhatch agent annotate <review-id>` with `{"revision":"<revision>","comments":[{"path":"src/file.go","side":"new","line":4,"body":"This is intentional."}]}`. Omit the path, side, and line for a general comment. Annotations are attributed to the originating agent and return immediately.
+To comment on a diff, run `reviewhatch agent annotate <review-id>` with `{"revision":"<revision>","comments":[{"path":"src/file.go","side":"new","line":4,"endLine":6,"body":"This is intentional."}]}`. Set `endLine` to the inclusive last line for a range. Leave it out to comment on just `line`. Omit the path, side, and line for a general comment. Annotations are attributed to the originating agent and return immediately.
 
 ## Local integration contract
 

@@ -15,26 +15,29 @@ const (
 	CheckFailed = "check_failed"
 	ApplyFailed = "apply_failed"
 	Open        = "open"
+	Resolved    = "resolved"
 )
 
 type Session struct {
-	ID           string   `json:"id"`
-	Agent        string   `json:"agent"`
-	Name         string   `json:"name"`
-	NativeTitle  string   `json:"nativeTitle,omitempty"`
-	ExplicitName string   `json:"explicitName,omitempty"`
-	Mode         string   `json:"mode"`
-	Hidden       bool     `json:"hidden,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	Root         string   `json:"root,omitempty"`
-	NativeID     string   `json:"nativeId,omitempty"`
-	Credential   string   `json:"credential,omitempty"`
+	ID               string   `json:"id"`
+	Agent            string   `json:"agent"`
+	Name             string   `json:"name"`
+	NativeTitle      string   `json:"nativeTitle,omitempty"`
+	ExplicitName     string   `json:"explicitName,omitempty"`
+	Mode             string   `json:"mode"`
+	Hidden           bool     `json:"hidden,omitempty"`
+	QuestionActivity bool     `json:"questionActivity,omitempty"`
+	Capabilities     []string `json:"capabilities,omitempty"`
+	Root             string   `json:"root,omitempty"`
+	NativeID         string   `json:"nativeId,omitempty"`
+	Credential       string   `json:"credential,omitempty"`
 }
 
 func (s Session) public() Session {
 	s.Name = s.displayName()
 	s.NativeTitle, s.ExplicitName = "", ""
 	s.Credential, s.Root, s.NativeID = "", "", ""
+	s.QuestionActivity = false
 	return s
 }
 
@@ -99,11 +102,12 @@ type Summary struct {
 
 type Review struct {
 	Summary
-	Files       []File       `json:"files"`
-	Markdown    string       `json:"markdown,omitempty"`
-	Annotations []Annotation `json:"annotations"`
-	Findings    []Finding    `json:"findings"`
-	Reason      string       `json:"reason,omitempty"`
+	Files       []File           `json:"files"`
+	Markdown    string           `json:"markdown,omitempty"`
+	Annotations []Annotation     `json:"annotations"`
+	Findings    []Finding        `json:"findings"`
+	Questions   []QuestionPrompt `json:"questions,omitempty"`
+	Reason      string           `json:"reason,omitempty"`
 }
 
 type Proposal struct {

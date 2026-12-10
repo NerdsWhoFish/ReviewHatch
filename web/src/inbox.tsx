@@ -222,12 +222,12 @@ function ReviewGroup({ title, items, labels, scope }: {
           const name = scope ? undefined : formatSessionLabel(labels.get(item.sessionId))
           return <li key={item.id}>
             <a className="queue-item" href={inboxLink(scope, item.id)}>
-              <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{item.kind === 'markdown' ? '≡' : '±'}</span>
+              <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{item.kind === 'question' ? '?' : item.kind === 'markdown' ? '≡' : '±'}</span>
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
                 <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
                   {item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
-                  {item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
+                  {item.kind === 'question' ? 'Question' : item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
               </span>
               <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check)}</span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}

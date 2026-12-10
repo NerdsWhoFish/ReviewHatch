@@ -33,6 +33,7 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	}
 	defer s.endWait(item.ID)
 
+	s.notifyInbox(ctx)
 	if err := s.check(ctx, session, item); err != nil {
 		return Verdict{}, err
 	}

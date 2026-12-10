@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -78,7 +79,12 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 	if !utf8.Valid(source) {
 		return empty, errors.New("navigation file is not UTF-8 source")
 	}
-	params, err := navigationParams(request, tree, string(source))
+	atSymbol := request.Action == "capabilities" && (request.Line != 0 || request.Column != 0)
+	positionRequest := request
+	if atSymbol {
+		positionRequest.Action = "codeAction"
+	}
+	params, err := navigationParams(positionRequest, tree, string(source))
 	if err != nil {
 		return empty, err
 	}
@@ -105,10 +111,10 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 			}
 		}
 	}
-	if request.Action == "capabilities" {
+	if request.Action == "capabilities" && (!atSymbol || !available["codeActionProvider"]) {
 		return empty, nil
 	}
-	if action.method == "" {
+	if !atSymbol && action.method == "" {
 		return empty, errors.New("language server does not advertise that action")
 	}
 	document := map[string]any{
@@ -119,6 +125,14 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 	}
 	if err := client.notify("textDocument/didOpen", map[string]any{"textDocument": document}); err != nil {
 		return empty, err
+	}
+	if atSymbol {
+		// An advertised provider can still have no fix at this position.
+		raw, err := client.call("textDocument/codeAction", params)
+		if err != nil || !hasEnabledCodeAction(raw) {
+			empty.Actions = slices.DeleteFunc(empty.Actions, func(method string) bool { return method == "codeAction" })
+		}
+		return empty, nil
 	}
 	response, err := client.call(action.method, params)
 	if err != nil {
@@ -132,6 +146,22 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 	}
 	empty.Result, err = sanitizeNavigation(tree, response)
 	return empty, err
+}
+
+func hasEnabledCodeAction(raw json.RawMessage) bool {
+	type codeAction struct {
+		Title    string
+		Disabled *json.RawMessage
+	}
+	var actions []codeAction
+	return json.Unmarshal(raw, &actions) == nil && slices.ContainsFunc(actions, func(action codeAction) bool {
+		return action.Title != "" && action.Disabled == nil
+	})
+}
+
+// HasLanguageServer checks profile coverage without starting a process.
+func HasLanguageServer(profiles []LSPProfile, file string) bool {
+	return sourcePath(file) && matchingServer(profiles, file) != nil
 }
 
 func matchingServer(profiles []LSPProfile, file string) *LSPProfile {

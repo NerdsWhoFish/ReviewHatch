@@ -4,6 +4,7 @@ import { compareSessions, ConfirmCloseSession, formatSessionLabel, InboxQueue, I
 import type { Decision, InboxData, Review, Session } from './review-api'
 import { errorMessage, request, reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
+import { QuestionReview } from './question-review'
 import { applyTheme } from './appearance'
 import { useReviewSound } from './review-sound'
 import { captureError, startTelemetry } from './telemetry'
@@ -140,8 +141,12 @@ function App() {
   const backTo = inboxLink(sessionID)
 
   function completeReview(session: string, action: Decision) {
-    const hash = inboxLink(session)
     const message = action === 'approve' ? 'Approval submitted.' : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.'
+    returnToSession(session, message)
+  }
+
+  function returnToSession(session: string, message: string) {
+    const hash = inboxLink(session)
     setNotice({ hash, message })
     window.location.hash = hash
   }
@@ -173,7 +178,10 @@ function App() {
             <a className="back-link" href={backTo}>← Inbox</a>
             <StatusNotice error={review.error} onRetry={reload} />
           </div>}
-          {current && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
+          {current?.kind === 'question' && <QuestionReview key={current.id} review={current}
+            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo}
+            onRefresh={reload} onComplete={() => returnToSession(current.sessionId, 'Question resolved in Codex.')} />}
+          {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
             sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo}
             onRefresh={reload} onComplete={action => completeReview(current.sessionId, action)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">

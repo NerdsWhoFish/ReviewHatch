@@ -254,8 +254,38 @@ func TestSessionCloseRequiresAuthorizedBrowserOrigin(t *testing.T) {
 			t.Errorf("session close returned %d, want %d", resp.Code, tc.status)
 		}
 	}
-	inbox, err := s.Inbox()
-	if err != nil || len(inbox.Sessions) != 1 || !inbox.Sessions[0].Hidden {
-		t.Fatalf("authorized close did not hide the session: %+v, %v", inbox, err)
+	stored, err := s.Agent(strings.Repeat("a", 32))
+	if err != nil || !stored.Hidden {
+		t.Fatalf("authorized close did not hide the session: %+v, %v", stored, err)
+	}
+}
+
+func TestInboxHidesSessionsWithoutActivity(t *testing.T) {
+	limit := 0
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot:       filepath.Abs,
+		RecentActivityLimit: &limit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	active := newTestAgent(t, s, "a")
+	idle := newTestAgent(t, s, "b")
+	if _, err := s.SetSessionName(t.Context(), idle, SessionNameUpdate{Name: new("Named before use")}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Inbox()
+	if err != nil || len(view.Sessions) != 0 {
+		t.Fatalf("unused sessions appeared: %+v, %v", view, err)
+	}
+	if _, err := s.Submit(t.Context(), active, Proposal{
+		RequestID: "first", Kind: "markdown", Title: "First note", Markdown: "A note.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.Inbox()
+	if err != nil || len(view.Sessions) != 1 || view.Sessions[0].ID != active.ID || len(view.Reviews) != 0 {
+		t.Fatalf("expected the active session even with recent rows hidden: %+v, %v", view, err)
 	}
 }

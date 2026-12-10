@@ -47,20 +47,33 @@ func (s *Service) Inbox() (Inbox, error) {
 		ReviewSound: s.ops.ReviewSound == nil || *s.ops.ReviewSound, Theme: s.ops.Theme,
 	}
 	hidden := map[string]bool{}
+	withActivity := map[string]bool{}
 	err := s.db.View(func(tx *bolt.Tx) error {
 		if err := each(tx, sessions, func(session Session) error {
 			view.Sessions = append(view.Sessions, session.public())
 			hidden[session.ID] = session.Hidden
+			if session.QuestionActivity {
+				withActivity[session.ID] = true
+			}
 			return nil
 		}); err != nil {
 			return err
 		}
 		return each(tx, reviews, func(item storedReview) error {
+			withActivity[item.SessionID] = true
 			if activeInInbox(item.Status) || (!hidden[item.SessionID] && s.recentLimit > 0) {
 				view.Reviews = append(view.Reviews, inboxSummary(item.Review))
 			}
 			return nil
 		})
+	})
+	for _, question := range s.questionSummaries() {
+		if activeInInbox(question.Status) || (!hidden[question.SessionID] && s.recentLimit > 0) {
+			view.Reviews = append(view.Reviews, question)
+		}
+	}
+	view.Sessions = slices.DeleteFunc(view.Sessions, func(session Session) bool {
+		return !withActivity[session.ID]
 	})
 	slices.SortFunc(view.Reviews, func(a, b Summary) int {
 		if order := b.UpdatedAt.Compare(a.UpdatedAt); order != 0 {

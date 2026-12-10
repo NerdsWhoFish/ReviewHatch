@@ -31,11 +31,14 @@ type Operations struct {
 	RecentActivityLimit *int
 	ReviewSound         *bool
 	Theme               ThemeSettings
+	OpenInbox           func(context.Context) error
 	AuthorizeRoot       func(string) (string, error)
 	LookupCodexTitle    func(context.Context, Session) (string, error)
+	WatchQuestion       func(context.Context, Session, NativeQuestionCall, PublishQuestion) (bool, error)
 	Check               func(context.Context, Session, Review) ([]Finding, error)
 	Baseline            func(Session, Review) error
 	Render              func(Session, Review, Delivery) (string, error)
+	HasLanguageServer   func(string) bool
 	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
 	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
 	Logger              *slog.Logger
@@ -58,14 +61,17 @@ type storedReview struct {
 }
 
 type Service struct {
-	db           *bolt.DB
-	ops          Operations
-	mu           sync.Mutex
-	waiters      map[string]bool
-	events       chan struct{}
-	recentLimit  int
-	titleQueue   chan Session
-	titlePending map[string]bool
+	db              *bolt.DB
+	ops             Operations
+	mu              sync.Mutex
+	waiters         map[string]bool
+	events          chan struct{}
+	browserStreams  int
+	lastBrowserOpen time.Time
+	recentLimit     int
+	titleQueue      chan Session
+	titlePending    map[string]bool
+	questions       *liveQuestions
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -98,10 +104,16 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if ops.WatchQuestion != nil {
+		s.questions = newLiveQuestions()
+	}
 	return s, nil
 }
 
 func (s *Service) Close() error {
+	if s.questions != nil {
+		s.questions.close()
+	}
 	return s.db.Close()
 }
 
@@ -267,6 +279,9 @@ func (s *Service) SetMode(sessionID, mode string) error {
 }
 
 func (s *Service) Review(id string) (Review, error) {
+	if item, ok := s.question(id); ok {
+		return item, nil
+	}
 	var item storedReview
 	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error

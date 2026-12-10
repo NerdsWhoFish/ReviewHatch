@@ -95,6 +95,24 @@ func TestNavigationOnFrozenRevision(t *testing.T) {
 			t.Fatalf("%s capabilities: %v, %v", test.path, options.Actions, err)
 		}
 	}
+	if !HasLanguageServer(profiles, "main.go") || HasLanguageServer(profiles, "main.json") ||
+		HasLanguageServer(profiles, "../main.go") {
+		t.Fatal("incorrect language-server profile coverage")
+	}
+	for _, test := range []struct {
+		column  int
+		actions []string
+	}{
+		{1, []string{"definition", "references", "hover", "rename"}},
+		{3, []string{"definition", "references", "hover", "codeAction", "rename"}},
+	} {
+		options, err := Navigate(t.Context(), snapshot, profiles, NavigationRequest{
+			Path: "main.go", Side: "after", Line: 1, Column: test.column, Action: "capabilities",
+		})
+		if err != nil || !reflect.DeepEqual(options.Actions, test.actions) {
+			t.Fatalf("column %d capabilities: %v, %v", test.column, options.Actions, err)
+		}
+	}
 	request := NavigationRequest{Path: "main.go", Side: "before", Action: "definition", Line: 1, Column: 3}
 	result, err := Navigate(t.Context(), snapshot, profiles, request)
 	if err != nil || string(result.Result) != `{"uri":"definition.go"}` {
@@ -208,7 +226,11 @@ func TestLSPFixtureProcess(t *testing.T) {
 			}
 			result = map[string]any{"changes": map[string]any{document.URI: []map[string]string{{"newText": "renamed"}}}}
 		case "textDocument/codeAction":
-			result = []map[string]any{{"title": "Preview fix", "data": map[string]string{"token": "fixture"}}}
+			if bytes.Contains(message.Params, []byte(`"character":0`)) {
+				result = []map[string]any{{"title": "Disabled fix", "disabled": map[string]string{"reason": "No fix here"}}}
+			} else {
+				result = []map[string]any{{"title": "Preview fix", "data": map[string]string{"token": "fixture"}}}
+			}
 		case "codeAction/resolve":
 			result = map[string]any{
 				"title": "Preview fix", "command": "dangerous.command",

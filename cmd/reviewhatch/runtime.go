@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -55,8 +57,18 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	}()
 	ops := reviewOperations(cfg)
 	ops.Logger, ops.Tracer = diagnostics.Logger(), diagnostics.Tracer()
+	assets := web.Assets()
+	if runtime.GOOS == "darwin" && assets != nil && (cfg.Inbox.AutoOpen == nil || *cfg.Inbox.AutoOpen) {
+		inboxURL := "http://" + loopback.Addr().String() + "/"
+		ops.OpenInbox = func(ctx context.Context) error {
+			return exec.CommandContext(ctx, "/usr/bin/open", inboxURL).Run()
+		}
+	}
 	ops.LookupCodexTitle = func(ctx context.Context, session review.Session) (string, error) {
 		return codexTitle(ctx, cfg.Agent.CodexSocket, session)
+	}
+	ops.WatchQuestion = func(ctx context.Context, session review.Session, call review.NativeQuestionCall, publish review.PublishQuestion) (bool, error) {
+		return watchCodexQuestion(ctx, cfg, session, call, publish)
 	}
 	service, err := review.OpenService(cfg.DataDir, ops)
 	if err != nil {
@@ -81,7 +93,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	}
 	frontend := http.NewServeMux()
 	frontend.Handle("/api/telemetry", browserSignals)
-	frontend.Handle("/", server.Handler(web.Assets()))
+	frontend.Handle("/", server.Handler(assets))
 	group, run := errgroup.WithContext(ctx)
 	start := func(listener net.Listener, handler http.Handler) {
 		group.Go(func() error {
@@ -157,6 +169,9 @@ func reviewOperations(cfg config.Config) review.Operations {
 		},
 		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
+		},
+		HasLanguageServer: func(path string) bool {
+			return reviewtools.HasLanguageServer(cfg.LanguageServers, path)
 		},
 		Navigate: func(ctx context.Context, session review.Session, item review.Review, input review.Navigation) (any, error) {
 			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {

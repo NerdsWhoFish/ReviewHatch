@@ -19,6 +19,13 @@ func TestSessionNamePrecedenceAndAuthorization(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	a := newTestAgent(t, s, "a")
 	b := newTestAgent(t, s, "b")
+	for _, session := range []Session{a, b} {
+		if _, err := s.Submit(t.Context(), session, Proposal{
+			RequestID: "first", Kind: "markdown", Title: "First note", Markdown: "A note.",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	reopen := func() {
 		t.Helper()

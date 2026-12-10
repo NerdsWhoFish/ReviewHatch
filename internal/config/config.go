@@ -51,6 +51,7 @@ type Remote struct {
 type Inbox struct {
 	RecentActivityLimit *int             `yaml:"recent_activity_limit"`
 	ReviewSound         *bool            `yaml:"review_sound"`
+	AutoOpen            *bool            `yaml:"auto_open"`
 	Theme               string           `yaml:"theme"`
 	Themes              map[string]Theme `yaml:"themes"`
 }

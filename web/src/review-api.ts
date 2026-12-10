@@ -19,6 +19,7 @@ const statuses = {
   pending: 'Needs review',
   released: 'Released',
   applied: 'Applied',
+  resolved: 'Resolved',
   denied: 'Denied',
   stale: 'Stale',
   cancelled: 'Cancelled',
@@ -35,7 +36,7 @@ export interface Item {
   revision: string
   title: string
   subagent?: string
-  kind: 'edit' | 'markdown'
+  kind: 'edit' | 'markdown' | 'question'
   status: Status
   check?: 'rejected' | 'failed'
   deliveryStatus?: string
@@ -81,10 +82,26 @@ export interface Finding {
 
 export interface Review extends Item {
   files: FileDiff[]
+  navigationPaths?: string[]
   markdown?: string
+  questions?: AgentQuestion[]
   annotations: Annotation[]
   findings: Finding[]
   reason?: string
+}
+
+export interface AgentQuestion {
+  id: string
+  header: string
+  question: string
+  options?: { label: string; description: string }[]
+  isOther?: boolean
+}
+
+export interface ReviewSource {
+  path: string
+  content: string
+  navigationAvailable?: boolean
 }
 
 export interface Location {
