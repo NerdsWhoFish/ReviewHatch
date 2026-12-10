@@ -1,9 +1,11 @@
-import { StrictMode, useEffect, useRef, useState } from 'react'
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { compareSessions, ConfirmCloseSession, formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
 import type { Decision, InboxData, Review, Session } from './review-api'
 import { errorMessage, request, reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
+import { applyTheme } from './appearance'
+import { useReviewSound } from './review-sound'
 import { captureError, startTelemetry } from './telemetry'
 import './styles.css'
 
@@ -53,6 +55,12 @@ function App() {
   const reload = () => setVersion(previous => previous + 1)
   const inbox = useResource<InboxData>('/api/inbox', version)
   const review = useResource<Review>(reviewID ? reviewURL(reviewID) : null, version)
+  const theme = inbox?.data?.theme
+  useReviewSound(Boolean(inbox?.data) && (inbox?.data?.reviewSound ?? true), inbox?.data?.reviews)
+
+  useLayoutEffect(() => {
+    if (theme) applyTheme(document.documentElement, theme)
+  }, [theme])
 
   useEffect(() => {
     const changed = () => setRoute(readRoute())

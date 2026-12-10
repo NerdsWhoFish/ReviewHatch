@@ -4,7 +4,10 @@ import { errorMessage, post, request, reviewURL, statusTitle } from './review-ap
 import { hunksForDiff, lineCount, linesForDiff } from './diff'
 import type { Hunk, Line } from './diff'
 import { CodeNavigation } from './code-navigation'
+import { CodeSymbols } from './code-symbols'
+import type { SymbolAnchor } from './code-symbols'
 import { ReviewFileTree } from './review-file-tree'
+import { buildReviewFileTree, reviewFilesInTreeOrder } from './review-file-order'
 import { SyntaxText, useSyntax } from './syntax'
 import type { SyntaxLines, SyntaxToken } from './syntax-language'
 
@@ -24,10 +27,17 @@ interface DraftState {
   editor: Editor | null
 }
 
+type InspectCode = (location: Location, symbol?: SymbolAnchor) => void
+
 const emptyDraft: DraftState = { comments: [], editor: null }
 const markdownPath = 'document.md'
 const linesPerPage = 140
 const desktopFiles = '(min-width: 48rem)'
+const currentFileInset = 48
+
+function isScrollEnd(viewport: Element) {
+  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1
+}
 
 function useDesktopFiles() {
   const [desktop, setDesktop] = useState(() => window.matchMedia(desktopFiles).matches)
@@ -89,7 +99,7 @@ function LineRow({ line, path, comments, onComment, onInspect, selected, tokens 
   path: string
   comments: Annotation[]
   onComment?: (location: Location) => void
-  onInspect: (location: Location) => void
+  onInspect: InspectCode
   selected: Location | null
   tokens?: readonly SyntaxToken[]
 }) {
@@ -123,7 +133,10 @@ function LineRow({ line, path, comments, onComment, onInspect, selected, tokens 
             : <span className="line-number">{after?.line}</span>}
         </div>
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
-        <code onDoubleClick={inspectSelection}><SyntaxText text={line.text || ' '} tokens={tokens} /></code>
+        <code onDoubleClick={inspectSelection}>
+          <CodeSymbols text={line.text || ' '} tokens={tokens}
+            onInspect={(column, symbol) => onInspect({ ...target, column }, symbol)} />
+        </code>
         <button className="inspect-line" type="button" aria-label={`Inspect ${side === 'old' ? 'before' : 'after'} line ${number}`} title="Inspect line" onClick={() => onInspect(target)}>↗</button>
       </div>
       {(line.noNewline || line.crlf && line.kind !== 'context') && (
@@ -139,7 +152,7 @@ function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destin
   path: string
   comments: Annotation[]
   onComment?: (location: Location) => void
-  onInspect: (location: Location) => void
+  onInspect: InspectCode
   selected: Location | null
   destination: Location | null
   syntax: Record<Side, SyntaxLines | undefined>
@@ -168,7 +181,7 @@ interface FileReviewProps {
   file: FileDiff
   comments: Annotation[]
   onComment?: (location: Location) => void
-  onInspect: (location: Location) => void
+  onInspect: InspectCode
   selected: Location | null
   destination: Location | null
 }
@@ -231,7 +244,7 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
   }, [active, ready])
 
   return (
-    <section ref={section} className="diff-frame review-file-section" aria-labelledby={heading}>
+    <section ref={section} className="diff-frame review-file-section" aria-labelledby={heading} data-review-path={props.file.path}>
       <h3 className="file-label" id={heading} tabIndex={-1}><code>{props.file.path}</code></h3>
       {ready && <FileReview {...props} />}
     </section>
@@ -276,7 +289,7 @@ function MarkdownReview({ text, annotations, onComment }: {
 function SnapshotSource({ review, location, onInspect, onClose }: {
   review: Review
   location: Location
-  onInspect: (location: Location) => void
+  onInspect: InspectCode
   onClose: () => void
 }) {
   const { path, side, line } = location
@@ -316,7 +329,8 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
             <div key={number} className="markdown-line source-line" ref={number === line ? selection : null}
               tabIndex={number === line ? -1 : undefined} data-selected={number === line || undefined}>
               <span className="line-number">{number}</span>
-              <code><SyntaxText text={body || ' '} tokens={syntax?.[number - 1]} /></code>
+              <code><CodeSymbols text={body || ' '} tokens={syntax?.[number - 1]}
+                onInspect={(column, symbol) => onInspect({ path, side, line: number, column }, symbol)} /></code>
               <button type="button" className="inspect-line" aria-label={`Inspect snapshot line ${number}`}
                 onClick={() => onInspect({ path, side, line: number, column: 1 })}>↗</button>
             </div>
@@ -354,20 +368,23 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
 }) {
   const storageKey = `reviewhatch:draft:${JSON.stringify([review.id, review.revision])}`
   const [draft, setDraft] = useState(() => readDraft(storageKey))
-  const files = review.files ?? []
+  const tree = useMemo(() => buildReviewFileTree(review.files ?? []), [review.files])
+  const files = useMemo(() => reviewFilesInTreeOrder(tree), [tree])
   const annotations = review.annotations ?? []
-  const [path, setPath] = useState(() => files[0]?.path)
+  const [path, setPath] = useState<string | undefined>(() => files[0]?.path)
   const desktop = useDesktopFiles()
   const [fileJump, setFileJump] = useState<{ path: string; focus: boolean } | null>(null)
   const [selection, setSelection] = useState<Location | null>(null)
   const [destination, setDestination] = useState<Location | null>(null)
   const [snapshot, setSnapshot] = useState<Location | null>(null)
-  const [inspector, setInspector] = useState<Location | null>(null)
+  const [inspector, setInspector] = useState<{ location: Location; symbol?: SymbolAnchor } | null>(null)
   const [busy, setBusy] = useState<Decision | null>(null)
   const [error, setError] = useState('')
   const notes = useRef<HTMLElement>(null)
   const editorField = useRef<HTMLTextAreaElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
+  const source = useRef<HTMLDivElement>(null)
+  const clampedFileJump = useRef(false)
   const file = files.find(candidate => candidate.path === path) ?? files[0]
   const editor = draft.editor
   const editing = editor !== null
@@ -391,17 +408,67 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
   }, [editing])
 
   useEffect(() => {
+    const contents = source.current
+    const viewport = contents?.closest('.review-area')
+    const sections = contents?.querySelectorAll<HTMLElement>('[data-review-path]')
+    if (!desktop || snapshot || !contents || !viewport || !sections?.length) return
+
+    let frame = 0
+    function update() {
+      frame = 0
+      if (!viewport || !sections) return
+      const bounds = viewport.getBoundingClientRect()
+      const guide = bounds.top + currentFileInset
+      const last = sections[sections.length - 1]
+      if (isScrollEnd(viewport)) {
+        if (clampedFileJump.current) return
+        if (viewport.scrollTop > 0 && last.getBoundingClientRect().top < bounds.bottom) {
+          setPath(last.dataset.reviewPath)
+          return
+        }
+      } else {
+        clampedFileJump.current = false
+      }
+      for (let i = sections.length - 1; i >= 0; i--) {
+        if (i === 0 || sections[i].getBoundingClientRect().top <= guide) {
+          setPath(sections[i].dataset.reviewPath)
+          return
+        }
+      }
+    }
+    function schedule() {
+      if (!frame) frame = window.requestAnimationFrame(update)
+    }
+
+    viewport.addEventListener('scroll', schedule, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+    observer?.observe(contents)
+    observer?.observe(viewport)
+    schedule()
+    return () => {
+      viewport.removeEventListener('scroll', schedule)
+      observer?.disconnect()
+      window.cancelAnimationFrame(frame)
+    }
+  }, [desktop, snapshot])
+
+  useEffect(() => {
     if (!fileJump) return
     const heading = document.getElementById(fileHeadingID(fileJump.path))
     const section = heading?.closest('section')
     if (!section) return
     if (fileJump.focus) heading?.focus({ preventScroll: true })
-    const align = () => section.scrollIntoView({ block: 'start' })
+    const viewport = section.closest('.review-area')
+    function align() {
+      section?.scrollIntoView({ block: 'start' })
+      if (!desktop || !section || !viewport) return
+      const guide = viewport.getBoundingClientRect().top + currentFileInset
+      clampedFileJump.current = isScrollEnd(viewport) && section.getBoundingClientRect().top > guide
+    }
     align()
     if (!desktop || typeof ResizeObserver === 'undefined' || !section.parentElement) return
     // A nearby diff opening during the jump can move the target.
     const observer = new ResizeObserver(align)
-    const viewport = section.closest('.review-area')
     const manual = new AbortController()
     const stop = () => {
       observer.disconnect()
@@ -443,12 +510,14 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
     edit({ target, body: editor?.body ?? '' })
   }
 
-  function inspect(target: Location) {
+  function inspect(target: Location, symbol?: SymbolAnchor) {
     setSelection(target)
-    setInspector(target)
+    setInspector({ location: target, symbol })
   }
 
   function jump(location: Location) {
+    if (inspector?.symbol) setInspector(null)
+    clampedFileJump.current = false
     const target = files.find(candidate => candidate.path === location.path)
     if (!target || (location.side === 'old' ? target.before : target.after) === null) {
       setSnapshot(location)
@@ -521,6 +590,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
         </div>
         <div className="review-meta">
           {sessionLabel && <span>{sessionLabel}</span>}
+          {review.subagent && <span>Subagent · {review.subagent}</span>}
           <span className="status-badge" data-status={review.status}>{statusTitle(review.status)}</span>
           {review.deliveryStatus && <span className="delivery">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
         </div>
@@ -530,7 +600,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
 
       <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'}>
         {file && (desktop
-          ? <ReviewFileTree files={files} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
+          ? <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
           : <div className="file-picker review-file-picker">
             <label htmlFor="review-file">Files changed <span>{files.length}</span></label>
             <select id="review-file" value={snapshot ? '' : file.path} onChange={event => selectFile(event.target.value, false)}>
@@ -538,7 +608,7 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
               {files.map(candidate => <option key={candidate.path}>{candidate.path}</option>)}
             </select>
           </div>)}
-        <div className="review-source">
+        <div className="review-source" ref={source}>
           <Findings findings={review.findings ?? []} onJump={jump} />
           {snapshot
             ? <SnapshotSource key={JSON.stringify([snapshot.path, snapshot.side])} review={review} location={snapshot}
@@ -555,8 +625,9 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplet
         </div>
 
         <aside className="review-side">
-          {inspector && <CodeNavigation key={JSON.stringify(inspector)} id={review.id} revision={review.revision}
-            initial={inspector} onJump={jump} onClose={() => setInspector(null)} />}
+          {inspector && <CodeNavigation key={JSON.stringify([inspector.location, inspector.symbol?.name])}
+            id={review.id} revision={review.revision} initial={inspector.location} symbol={inspector.symbol}
+            onJump={jump} onClose={() => setInspector(null)} />}
           <section className="review-notes" aria-label="Review notes" ref={notes} tabIndex={-1}>
           <div className="panel-bar">
             <h3>Review notes</h3>

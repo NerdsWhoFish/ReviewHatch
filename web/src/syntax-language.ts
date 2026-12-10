@@ -2,7 +2,7 @@ const extensions: Readonly<Record<string, string>> = {
   go: 'go', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
   jsx: 'jsx', ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'tsx',
   py: 'python', sh: 'bash', bash: 'bash', zsh: 'bash', json: 'json',
-  yaml: 'yaml', yml: 'yaml', tf: 'hcl', tfvars: 'hcl', hcl: 'hcl',
+  yaml: 'yaml', yml: 'yaml', tf: 'hcl', tfvars: 'hcl', tofu: 'hcl', tofuvars: 'hcl', hcl: 'hcl',
   md: 'markdown', markdown: 'markdown', css: 'css',
   html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup',
   sql: 'sql', rs: 'rust', rb: 'ruby', toml: 'toml', java: 'java',

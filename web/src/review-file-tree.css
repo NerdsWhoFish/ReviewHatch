@@ -14,6 +14,41 @@
 .review-file-section { scroll-margin-top: 5.6rem; }
 .review-file-section .file-label:focus-visible { outline-offset: -3px; }
 
+.code-symbol {
+  display: inline;
+  max-width: 100%;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: .2rem;
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  cursor: pointer;
+  user-select: text;
+}
+
+.code-symbol:hover, .code-symbol:focus-visible {
+  background: var(--selected);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .2em;
+}
+
+.code-symbol-popup {
+  position: fixed;
+  z-index: 8;
+  width: min(24rem, calc(100vw - 1rem));
+  max-height: min(30rem, calc(100dvh - 1rem));
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 .5rem 2rem rgb(0 0 0 / .3);
+}
+
+.code-symbol-popup h3, .code-symbol-popup .anchor-label { overflow-wrap: anywhere; }
+.code-symbol-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .6rem; }
+
 .review-file-tree {
   position: sticky;
   top: 1rem;

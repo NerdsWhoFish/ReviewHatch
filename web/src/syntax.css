@@ -1,10 +1,10 @@
-.syntax-comment { color: #a8b9a9; }
-.syntax-keyword { color: #d8b1ed; }
-.syntax-string { color: #b4dd9b; }
-.syntax-number { color: #efbd8b; }
-.syntax-function { color: #97d4eb; }
-.syntax-type { color: #e1d193; }
-.syntax-property { color: #a2d9cc; }
-.syntax-operator { color: #d1bbd8; }
-.syntax-punctuation { color: #b7c8bd; }
-.syntax-tag { color: #f0a8b9; }
+.syntax-comment { color: color-mix(in srgb, var(--token-comment), var(--ink) 27%); }
+.syntax-keyword { color: var(--token-keyword); }
+.syntax-string { color: var(--token-string); }
+.syntax-number { color: var(--token-number); }
+.syntax-function { color: var(--token-function); }
+.syntax-type { color: var(--token-type); }
+.syntax-property { color: var(--token-property); }
+.syntax-operator { color: var(--token-operator); }
+.syntax-punctuation { color: var(--token-punctuation); }
+.syntax-tag { color: var(--token-tag); }

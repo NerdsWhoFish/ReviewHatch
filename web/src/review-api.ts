@@ -1,4 +1,5 @@
 import { captureRequestError } from './telemetry'
+import type { ThemeSettings } from './appearance'
 
 export type Side = 'old' | 'new'
 export type Mode = 'blocking' | 'non-blocking'
@@ -33,6 +34,7 @@ export interface Item {
   sessionId: string
   revision: string
   title: string
+  subagent?: string
   kind: 'edit' | 'markdown'
   status: Status
   check?: 'rejected' | 'failed'
@@ -44,6 +46,8 @@ export interface InboxData {
   sessions: Session[]
   reviews: Item[]
   recentActivityLimit: number
+  reviewSound?: boolean
+  theme?: ThemeSettings
 }
 
 export interface FileDiff {

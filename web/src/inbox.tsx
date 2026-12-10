@@ -226,6 +226,7 @@ function ReviewGroup({ title, items, labels, scope }: {
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
                 <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
+                  {item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
                   {item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
               </span>
               <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check)}</span>
