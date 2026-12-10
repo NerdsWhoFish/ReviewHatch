@@ -1,17 +1,15 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { InboxData, Item, Mode, Review, Session } from './review-api'
-import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
+import { InboxQueue, InboxSidebar, inboxLink } from './inbox'
+import type { InboxData, Review } from './review-api'
+import { errorMessage, request, reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
 import { captureError, startTelemetry } from './telemetry'
 import './styles.css'
 
-function selectedID(): string | null {
-  return new URLSearchParams(window.location.hash.slice(1)).get('review')
-}
-
-function linkToReview(id: string): string {
-  return '#review=' + encodeURIComponent(id)
+function readRoute() {
+  const params = new URLSearchParams(window.location.hash.slice(1))
+  return { reviewID: params.get('review'), sessionID: params.get('session') }
 }
 
 function useResource<T>(url: string | null, version: number) {
@@ -33,70 +31,6 @@ function useResource<T>(url: string | null, version: number) {
   return snapshot?.url === url ? snapshot : undefined
 }
 
-function ReviewLink({ item, selected }: { item: Item; selected: boolean }) {
-  return (
-    <a href={linkToReview(item.id)} aria-current={selected ? 'page' : undefined} className="inbox-item">
-      <span className="item-title">{item.title || 'Untitled review'}</span>
-      <span className="item-summary">
-        <span>{item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
-        <span className="status-badge" data-status={item.status}>{statusTitle(item.status)}</span>
-      </span>
-    </a>
-  )
-}
-
-function SessionGroup({ session, reviews, selected, onRefresh }: {
-  session: Session
-  reviews: Item[]
-  selected: string | null
-  onRefresh: () => void
-}) {
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [requested, setRequested] = useState<Mode | null>(null)
-
-  async function changeMode(mode: Mode) {
-    if (saving) return
-    setSaving(true)
-    setRequested(mode)
-    setError('')
-    try {
-      await post('/api/sessions/' + encodeURIComponent(session.id) + '/mode', { mode })
-      onRefresh()
-    } catch (cause) {
-      setError(errorMessage(cause))
-      setRequested(null)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  useEffect(() => {
-    if (requested === session.mode) setRequested(null)
-  }, [session.mode, requested])
-
-  return (
-    <section className="session" aria-label={session.name || session.agent}>
-      <div className="session-header">
-        <h3>{session.name || session.agent}</h3>
-        {session.agent && session.agent !== session.name && <small>{session.agent}</small>}
-        <label className="mode-label">Review mode
-          <select value={requested ?? session.mode} disabled={saving} onChange={event => void changeMode(event.target.value as Mode)}>
-            <option value="blocking">Blocking</option>
-            <option value="non-blocking">Non-blocking</option>
-          </select>
-        </label>
-      </div>
-      {error && <p role="alert" className="notice">{error}</p>}
-      {reviews.length === 0
-        ? <p className="session-empty">No submissions yet.</p>
-        : <ul className="session-items">
-          {reviews.map(item => <li key={item.id}><ReviewLink item={item} selected={selected === item.id} /></li>)}
-        </ul>}
-    </section>
-  )
-}
-
 function StatusNotice({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
     <div role="alert" className="notice">
@@ -107,25 +41,29 @@ function StatusNotice({ error, onRetry }: { error: string; onRetry: () => void }
 }
 
 function App() {
-  const [selected, setSelected] = useState(selectedID)
+  const [route, setRoute] = useState(readRoute)
+  const { reviewID, sessionID } = route
   const [version, setVersion] = useState(0)
   const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
   const inboxHeading = useRef<HTMLHeadingElement>(null)
-  const previousSelection = useRef(selected)
+  const mainPane = useRef<HTMLElement>(null)
+  const previousRoute = useRef(route)
   const reload = () => setVersion(previous => previous + 1)
   const inbox = useResource<InboxData>('/api/inbox', version)
-  const review = useResource<Review>(selected ? reviewURL(selected) : null, version)
+  const review = useResource<Review>(reviewID ? reviewURL(reviewID) : null, version)
 
   useEffect(() => {
-    const changed = () => setSelected(selectedID())
+    const changed = () => setRoute(readRoute())
     window.addEventListener('hashchange', changed)
     return () => window.removeEventListener('hashchange', changed)
   }, [])
 
   useEffect(() => {
-    if (!selected && previousSelection.current) inboxHeading.current?.focus()
-    previousSelection.current = selected
-  }, [selected])
+    if (previousRoute.current === route) return
+    mainPane.current?.scrollTo(0, 0)
+    if (!route.reviewID) inboxHeading.current?.focus({ preventScroll: true })
+    previousRoute.current = route
+  }, [route])
 
   useEffect(() => {
     const events = new EventSource('/api/events')
@@ -138,52 +76,46 @@ function App() {
 
   const sessions = inbox?.data?.sessions ?? []
   const reviews = inbox?.data?.reviews ?? []
-  const grouped = new Map<string, Item[]>()
+  const waiting = new Map<string, number>()
+  let totalWaiting = 0
   for (const item of reviews) {
-    const group = grouped.get(item.sessionId) ?? []
-    group.push(item)
-    grouped.set(item.sessionId, group)
+    if (item.status !== 'pending') continue
+    waiting.set(item.sessionId, (waiting.get(item.sessionId) ?? 0) + 1)
+    totalWaiting++
   }
-  const waiting = reviews.filter(item => item.status === 'pending').length
-  const current = review?.data?.id === selected ? review?.data : undefined
+  const activeSession = sessions.find(session => session.id === sessionID)
+  const navigation = { sessions, activeSession, waiting, totalWaiting }
+  const current = review?.data?.id === reviewID ? review?.data : undefined
+  const backTo = inboxLink(sessionID)
 
   return (
     <>
       <header className="topbar">
-        <h1><a href="#inbox"><span className="brand-mark" aria-hidden="true" />ReviewHatch</a></h1>
+        <h1><a href={inboxLink()}><span className="brand-mark" aria-hidden="true" />ReviewHatch</a></h1>
         <p className="connection-state" data-state={connection} role="status">
           {connection === 'live' ? 'Live' : connection === 'reconnecting' ? 'Reconnecting' : 'Connecting'}
         </p>
       </header>
-      <main className="workspace" data-review-open={selected !== null}>
-        <nav className="inbox" id="inbox" aria-label="Review inbox">
-          <div className="inbox-heading">
-            <h2 ref={inboxHeading} tabIndex={-1}>Inbox</h2>
-            {waiting > 0 && <span className="waiting-count">{waiting} waiting</span>}
-          </div>
-          {inbox?.error && <StatusNotice error={inbox.error} onRetry={reload} />}
-          {!inbox?.data && !inbox?.error && <p role="status" className="inbox-empty">Loading agent sessions…</p>}
-          {inbox?.data && sessions.length === 0 && <p className="inbox-empty">No agent sessions yet. They’ll appear here when they connect.</p>}
-          {sessions.map(session => <SessionGroup key={session.id} session={session} reviews={grouped.get(session.id) ?? []}
-            selected={selected} onRefresh={reload} />)}
-        </nav>
-        <div className="review-area">
-          {selected && review?.error && <div className="review-error">
-            <a className="back-link" href="#inbox">← Inbox</a>
+      <div className="workspace">
+        <InboxSidebar {...navigation} />
+        <main className="review-area" ref={mainPane}>
+          {!reviewID && <>
+            {inbox?.error && <div className="review-error"><StatusNotice error={inbox.error} onRetry={reload} /></div>}
+            {inbox?.data && <InboxQueue navigation={navigation} reviews={reviews} heading={inboxHeading} onRefresh={reload} />}
+            {!inbox?.data && !inbox?.error && <div className="empty-review"><p role="status">Loading inbox…</p></div>}
+          </>}
+          {reviewID && review?.error && <div className="review-error">
+            <a className="back-link" href={backTo}>← Inbox</a>
             <StatusNotice error={review.error} onRetry={reload} />
           </div>}
           {current && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
-            session={sessions.find(session => session.id === current.sessionId)} onRefresh={reload} />}
-          {selected && !current && !review?.error && <div className="empty-review">
-            <a className="back-link" href="#inbox">← Inbox</a>
+            session={sessions.find(session => session.id === current.sessionId)} backTo={backTo} onRefresh={reload} />}
+          {reviewID && !current && !review?.error && <div className="empty-review">
+            <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">Opening review…</p>
           </div>}
-          {!selected && <div className="empty-review">
-            <h2>{reviews.length > 0 ? 'Select a review to begin' : 'No reviews yet'}</h2>
-            <p>{reviews.length > 0 ? 'Open an item from the Inbox.' : 'Agent edits and annotations will appear in the Inbox.'}</p>
-          </div>}
-        </div>
-      </main>
+        </main>
+      </div>
     </>
   )
 }

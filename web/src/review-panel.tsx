@@ -288,9 +288,10 @@ function Findings({ findings, onJump }: { findings: Finding[]; onJump: (location
   )
 }
 
-export function ReviewPanel({ review, session, onRefresh }: {
+export function ReviewPanel({ review, session, backTo, onRefresh }: {
   review: Review
   session: Session | undefined
+  backTo: string
   onRefresh: () => void
 }) {
   const storageKey = `reviewhatch:draft:${JSON.stringify([review.id, review.revision])}`
@@ -416,7 +417,7 @@ export function ReviewPanel({ review, session, onRefresh }: {
     <article className="review" aria-label="Selected review">
       <header className="review-header">
         <div className="review-links">
-          <a className="back-link" href="#inbox">← Inbox</a>
+          <a className="back-link" href={backTo}>← Inbox</a>
           {canComment && <button className="text-button notes-link" type="button" onClick={() => notes.current?.focus()}>Review notes ↓</button>}
         </div>
         <div className="review-meta">
