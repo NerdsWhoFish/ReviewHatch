@@ -38,6 +38,8 @@ mise run build
 ./bin/reviewhatch
 ```
 
+Run `mise run lint-markdown` to check the Markdown files on their own.
+
 The test task runs without a generated frontend bundle.
 The build embeds the compiled UI in `bin/reviewhatch`, which serves the browser and API on <http://127.0.0.1:41871>.
 The executable runs from any directory without a frontend toolchain.

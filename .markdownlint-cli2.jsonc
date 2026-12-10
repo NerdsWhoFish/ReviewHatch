@@ -1,0 +1,11 @@
+{
+  "config": {
+    "default": true,
+    "MD010": false,
+    "MD013": false,
+    "MD041": { "front_matter_title": "^\\s*(name|title)\\s*[:=]" },
+    "MD060": false
+  },
+  "globs": ["**/*.{md,markdown}"],
+  "ignores": [".agents/skills/**", "web/dist/**", "**/node_modules/**"]
+}
