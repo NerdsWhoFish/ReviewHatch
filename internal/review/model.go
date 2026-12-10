@@ -31,6 +31,7 @@ type Session struct {
 	Root             string   `json:"root,omitempty"`
 	NativeID         string   `json:"nativeId,omitempty"`
 	Credential       string   `json:"credential,omitempty"`
+	Tasks            []Task   `json:"tasks,omitempty"`
 }
 
 func (s Session) public() Session {
@@ -107,6 +108,7 @@ type Review struct {
 	Annotations []Annotation     `json:"annotations"`
 	Findings    []Finding        `json:"findings"`
 	Questions   []QuestionPrompt `json:"questions,omitempty"`
+	Scope       string           `json:"scope,omitempty"`
 	Reason      string           `json:"reason,omitempty"`
 }
 
@@ -116,6 +118,7 @@ type Proposal struct {
 	Subagent      string    `json:"subagent,omitempty"`
 	Kind          string    `json:"kind"`
 	PayloadDigest string    `json:"payloadDigest,omitempty"`
+	Scope         string    `json:"scope,omitempty"`
 	Files         []File    `json:"files,omitempty"`
 	Markdown      string    `json:"markdown,omitempty"`
 	Comments      []Comment `json:"comments,omitempty"`

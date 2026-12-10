@@ -54,6 +54,14 @@ func watchCodexQuestion(ctx context.Context, cfg config.Config, session review.S
 }
 
 func authenticatedCodexHook(cfg config.Config, session review.Session) bool {
+	return session.Agent == string(agenthook.Codex) && authenticatedNativeHook(cfg, session)
+}
+
+func authenticatedNativeHook(cfg config.Config, session review.Session) bool {
+	host := agenthook.Host(session.Agent)
+	if host != agenthook.Codex && host != agenthook.Claude {
+		return false
+	}
 	root, err := cfg.AuthorizedRoot(session.Root)
 	if err != nil || root != session.Root {
 		return false
@@ -62,7 +70,7 @@ func authenticatedCodexHook(cfg config.Config, session review.Session) bool {
 	if err != nil || len(key) != 32 {
 		return false
 	}
-	event := agenthook.Event{Host: agenthook.Codex, SessionID: session.NativeID}
+	event := agenthook.Event{Host: host, SessionID: session.NativeID}
 	token := signSessionToken(key, event, root)
 	digest := sha256.Sum256([]byte(token))
 	return hmac.Equal([]byte(session.Credential), []byte(hex.EncodeToString(digest[:])))

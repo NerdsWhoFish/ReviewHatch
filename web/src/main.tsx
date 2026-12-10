@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { compareSessions, ConfirmCloseSession, formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
+import { sessionsWithInboxActivity } from './inbox-data'
 import type { Decision, InboxData, Review, Session } from './review-api'
 import { errorMessage, request, reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
@@ -124,9 +125,9 @@ function App() {
     }
   }, [])
 
-  const allSessions = inbox?.data?.sessions ?? []
-  const sessions = allSessions.filter(session => !session.hidden).sort(compareSessions)
   const reviews = inbox?.data?.reviews ?? []
+  const allSessions = sessionsWithInboxActivity(inbox?.data?.sessions ?? [], reviews)
+  const sessions = allSessions.filter(session => !session.hidden).sort(compareSessions)
   const waiting = new Map<string, number>()
   let totalWaiting = 0
   for (const item of reviews) {
@@ -136,8 +137,9 @@ function App() {
   }
   const activeSession = allSessions.find(session => session.id === sessionID)
   const labels = sessionLabels(allSessions)
-  const navigation = { sessions, labels, activeSession, waiting, totalWaiting, onCloseSession: setClosingSession }
-  const current = review?.data?.id === reviewID ? review?.data : undefined
+  const navigation = { sessions, labels, activeSession, waiting, totalWaiting, onCloseSession: setClosingSession, onRefresh: reload }
+  const selected = review?.data?.id === reviewID ? review?.data : undefined
+  const current = selected?.status === 'linting' ? undefined : selected
   const backTo = inboxLink(sessionID)
 
   function completeReview(session: string, action: Decision) {
@@ -170,7 +172,7 @@ function App() {
         <main className="review-area" ref={mainPane}>
           {!reviewID && <>
             {inbox?.error && <div className="review-error"><StatusNotice error={inbox.error} onRetry={reload} /></div>}
-            {inbox?.data && <InboxQueue navigation={navigation} reviews={reviews} heading={inboxHeading} onRefresh={reload}
+            {inbox?.data && <InboxQueue navigation={navigation} reviews={reviews} heading={inboxHeading}
               recentLimit={inbox.data.recentActivityLimit ?? 10} message={notice.hash === window.location.hash ? notice.message : ''} />}
             {!inbox?.data && !inbox?.error && <div className="empty-review"><p role="status">Loading inbox…</p></div>}
           </>}
@@ -186,7 +188,7 @@ function App() {
             onRefresh={reload} onComplete={action => completeReview(current.sessionId, action)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>
-            <p role="status">Opening review…</p>
+            <p role="status">{selected ? 'No review available yet.' : 'Opening review…'}</p>
           </div>}
         </main>
       </div>

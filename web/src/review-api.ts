@@ -5,6 +5,11 @@ export type Side = 'old' | 'new'
 export type Mode = 'blocking' | 'non-blocking'
 export type Decision = 'approve' | 'request_changes' | 'feedback'
 
+export interface SessionTask {
+  step: string
+  status: 'pending' | 'inProgress' | 'completed'
+}
+
 export interface Session {
   id: string
   agent: string
@@ -12,6 +17,7 @@ export interface Session {
   mode: Mode
   hidden?: boolean
   capabilities?: string[]
+  tasks?: SessionTask[]
 }
 
 const statuses = {

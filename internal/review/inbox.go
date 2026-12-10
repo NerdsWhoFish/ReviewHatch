@@ -48,9 +48,17 @@ func (s *Service) Inbox() (Inbox, error) {
 	}
 	hidden := map[string]bool{}
 	withActivity := map[string]bool{}
+	tasks := s.tasks.forInbox()
 	err := s.db.View(func(tx *bolt.Tx) error {
 		if err := each(tx, sessions, func(session Session) error {
-			view.Sessions = append(view.Sessions, session.public())
+			public := session.public()
+			if snapshot := tasks[session.ID]; len(snapshot) > 0 {
+				if !session.Hidden {
+					public.Tasks = snapshot
+				}
+				withActivity[session.ID] = true
+			}
+			view.Sessions = append(view.Sessions, public)
 			hidden[session.ID] = session.Hidden
 			if session.QuestionActivity {
 				withActivity[session.ID] = true
@@ -60,6 +68,9 @@ func (s *Service) Inbox() (Inbox, error) {
 			return err
 		}
 		return each(tx, reviews, func(item storedReview) error {
+			if item.Status == Linting {
+				return nil
+			}
 			withActivity[item.SessionID] = true
 			if activeInInbox(item.Status) || (!hidden[item.SessionID] && s.recentLimit > 0) {
 				view.Reviews = append(view.Reviews, inboxSummary(item.Review))
@@ -93,7 +104,7 @@ func (s *Service) Inbox() (Inbox, error) {
 }
 
 func activeInInbox(status string) bool {
-	return status == Linting || status == Pending || status == Released
+	return status == Pending || status == Released
 }
 
 func inboxSummary(item Review) Summary {

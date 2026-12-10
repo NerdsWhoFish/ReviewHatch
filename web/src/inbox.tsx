@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
-import type { Item, Mode, Session } from './review-api'
+import type { Item, Session, SessionTask } from './review-api'
 import { errorMessage, post, statusTitle } from './review-api'
+import { inboxGroups } from './inbox-data'
+import { SessionMenu } from './session-menu'
 import codexMark from './provider-marks/codex.svg'
 
 const reviewTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -62,9 +64,10 @@ interface InboxNavigation {
   activeSession: Session | undefined
   totalWaiting: number
   onCloseSession: (session: Session) => void
+  onRefresh: () => void
 }
 
-export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWaiting, onCloseSession }: InboxNavigation) {
+export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWaiting, onCloseSession, onRefresh }: InboxNavigation) {
   return (
     <nav className="inbox-rail" aria-label="Review inbox">
       <div className="rail-home">
@@ -80,16 +83,17 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWa
           {sessions.map(session => {
             const label = labels.get(session.id)
             const count = waiting.get(session.id) ?? 0
-            return <li className="rail-session-row" key={session.id}>
-              <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
-                href={inboxLink(session.id)} title={formatSessionLabel(label)}>
-                <ProviderMark agent={session.agent} />
-                <span className="rail-name">{label?.name}</span>
-                {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
-                {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
-              </a>
-              <button type="button" className="rail-close" aria-label={'Close session ' + formatSessionLabel(label)}
-                title="Close session" onClick={() => onCloseSession(session)}>×</button>
+            const name = formatSessionLabel(label) ?? session.name
+            return <li key={session.id}>
+              <SessionMenu session={session} label={name} onRefresh={onRefresh} onClose={onCloseSession}>
+                <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
+                  href={inboxLink(session.id)} title={name}>
+                  <ProviderMark agent={session.agent} />
+                  <span className="rail-name">{label?.name}</span>
+                  {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
+                  {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
+                </a>
+              </SessionMenu>
             </li>
           })}
         </ul>
@@ -168,44 +172,6 @@ export function MobileInboxNavigation({ sessions, labels, activeSession, waiting
   )
 }
 
-function SessionMode({ session, onRefresh }: { session: Session; onRefresh: () => void }) {
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [requested, setRequested] = useState<Mode | null>(null)
-
-  async function changeMode(mode: Mode) {
-    if (saving) return
-    setSaving(true)
-    setRequested(mode)
-    setError('')
-    try {
-      await post('/api/sessions/' + encodeURIComponent(session.id) + '/mode', { mode })
-      onRefresh()
-    } catch (cause) {
-      setError(errorMessage(cause))
-      setRequested(null)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  useEffect(() => {
-    if (requested === session.mode) setRequested(null)
-  }, [session.mode, requested])
-
-  return (
-    <div className="session-mode">
-      <label className="mode-label">Review mode
-        <select value={requested ?? session.mode} disabled={saving} onChange={event => void changeMode(event.target.value as Mode)}>
-          <option value="blocking">Blocking</option>
-          <option value="non-blocking">Non-blocking</option>
-        </select>
-      </label>
-      {error && <p role="alert" className="notice">{error}</p>}
-    </div>
-  )
-}
-
 function ReviewGroup({ title, items, labels, scope }: {
   title: string
   items: Item[]
@@ -239,39 +205,56 @@ function ReviewGroup({ title, items, labels, scope }: {
   )
 }
 
-function isAutomaticCheck(item: Item) {
-  return item.status === 'linting' || item.status === 'check_failed' || Boolean(item.check)
+const taskStates = {
+  pending: { label: 'Pending', mark: '○' },
+  inProgress: { label: 'In progress', mark: '◐' },
+  completed: { label: 'Completed', mark: '✓' },
+} as const
+
+function AgentTasks({ tasks }: { tasks: SessionTask[] }) {
+  const complete = tasks.filter(task => task.status === 'completed').length
+  return (
+    <section className="queue-group agent-tasks" aria-labelledby="agent-tasks-title">
+      <h3 id="agent-tasks-title">Tasks <span>{complete} of {tasks.length} completed</span></h3>
+      <ol role="list">
+        {tasks.map(({ step, status }, index) => (
+          <li key={index} data-task-state={status}>
+            <span className="task-mark" aria-hidden="true">{taskStates[status].mark}</span>
+            <span className="task-step">{step}</span>
+            <span className="task-state">{taskStates[status].label}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
 }
 
-export function InboxQueue({ navigation, reviews, recentLimit, heading, onRefresh, message }: {
+export function InboxQueue({ navigation, reviews, recentLimit, heading, message }: {
   navigation: InboxNavigation
   reviews: Item[]
   recentLimit: number
   heading: Ref<HTMLHeadingElement>
-  onRefresh: () => void
   message: string
 }) {
   const { activeSession, labels } = navigation
-  const items = activeSession ? reviews.filter(item => item.sessionId === activeSession.id) : reviews
-  const waiting = items.filter(item => item.status === 'pending')
-  const recent = items.filter(item => item.status !== 'pending' && item.status !== 'linting').slice(0, recentLimit)
-  const checks = [...items.filter(item => item.status === 'linting'), ...recent.filter(isAutomaticCheck)]
+  const { waiting, recent } = inboxGroups(reviews, activeSession?.id, recentLimit)
+  const label = activeSession && (formatSessionLabel(labels.get(activeSession.id)) ?? activeSession.name)
 
   return (
     <section className="queue" aria-label="Review queue">
       <header className="queue-header">
-        <h2 ref={heading} tabIndex={-1}>{activeSession ? formatSessionLabel(labels.get(activeSession.id)) : 'Inbox'}</h2>
+        <h2 ref={heading} tabIndex={-1}>{label ?? 'Inbox'}</h2>
         <div className="mobile-session-controls">
           <MobileInboxNavigation {...navigation} />
-          {activeSession && !activeSession.hidden && <button className="quiet-button" type="button" onClick={() => navigation.onCloseSession(activeSession)}>Close session</button>}
+          {activeSession && !activeSession.hidden && <SessionMenu key={activeSession.id} session={activeSession}
+            label={label ?? activeSession.name} onRefresh={navigation.onRefresh} onClose={navigation.onCloseSession} />}
         </div>
-        {activeSession && <SessionMode key={activeSession.id} session={activeSession} onRefresh={onRefresh} />}
       </header>
       {message && <p className="confirmation" role="status">{message}</p>}
+      {activeSession?.tasks?.length ? <AgentTasks tasks={activeSession.tasks} /> : null}
       <ReviewGroup title="Needs review" items={waiting} labels={labels} scope={activeSession?.id} />
-      <ReviewGroup title="Automatic checks" items={checks} labels={labels} scope={activeSession?.id} />
-      <ReviewGroup title="Recent activity" items={recent.filter(item => !isAutomaticCheck(item))} labels={labels} scope={activeSession?.id} />
-      {waiting.length === 0 && checks.length === 0 && recent.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
+      <ReviewGroup title="Recent activity" items={recent} labels={labels} scope={activeSession?.id} />
+      {waiting.length === 0 && recent.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
     </section>
   )
 }

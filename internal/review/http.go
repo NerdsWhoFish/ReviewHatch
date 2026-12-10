@@ -142,6 +142,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
 func (s *Service) AgentAPI() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /agent/v1/questions", s.agentOnly(s.questionObserverRequest))
+	mux.HandleFunc("POST /agent/v1/tasks", s.agentOnly(s.updateTasksRequest))
 	mux.HandleFunc("POST /agent/v1/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var input Registration
 		if decode(w, r, &input) {

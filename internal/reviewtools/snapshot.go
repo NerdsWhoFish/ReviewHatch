@@ -30,8 +30,9 @@ type File struct {
 }
 
 type Revision struct {
-	Root  string `json:"root"`
-	Files []File `json:"files"`
+	Root      string `json:"root"`
+	Files     []File `json:"files"`
+	FilesOnly bool   `json:"filesOnly,omitempty"`
 }
 
 // Snapshot references immutable before and after trees on the agent host.
@@ -59,7 +60,7 @@ func Capture(revision Revision) (*Snapshot, error) {
 // CaptureAt publishes an immutable snapshot atomically at a new private path.
 // Only the broker may select the destination and authorize the source root.
 func CaptureAt(directory string, revision Revision) (*Snapshot, error) {
-	root, err := openProject(revision.Root)
+	root, err := openProject(revision.Root, revision.FilesOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func CaptureAt(directory string, revision Revision) (*Snapshot, error) {
 	}
 
 	parent, err := filepath.EvalSymlinks(filepath.Dir(directory))
-	if err != nil || !filepath.IsAbs(parent) || beneath(root.Name(), parent) {
+	if err != nil || !filepath.IsAbs(parent) || (!revision.FilesOnly && beneath(root.Name(), parent)) {
 		return nil, errors.New("snapshot storage must exist outside the project")
 	}
 	final := filepath.Join(parent, filepath.Base(directory))
@@ -85,7 +86,7 @@ func CaptureAt(directory string, revision Revision) (*Snapshot, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if err := populate(stage, root, files); err != nil {
+	if err := populate(stage, root, files, revision.FilesOnly); err != nil {
 		return nil, err
 	}
 	paths := make([]string, 0, len(files))
@@ -175,7 +176,7 @@ func (s *Snapshot) changedPaths() ([]string, error) {
 
 // CheckBaseline tests the preimage of each proposed file without touching it.
 func CheckBaseline(revision Revision) error {
-	root, err := openProject(revision.Root)
+	root, err := openProject(revision.Root, revision.FilesOnly)
 	if err != nil {
 		return err
 	}
@@ -187,19 +188,24 @@ func CheckBaseline(revision Revision) error {
 	return checkBaseline(root, files)
 }
 
-func openProject(directory string) (*os.Root, error) {
-	if !absolutePath(directory) {
+func openProject(directory string, filesOnly bool) (*os.Root, error) {
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
 		return nil, errors.New("project must have an absolute root")
 	}
 	resolved, err := filepath.EvalSymlinks(directory)
 	if err != nil {
 		return nil, fmt.Errorf("open project root: %w", err)
 	}
-	home, _ := os.UserHomeDir()
-	if resolved == string(filepath.Separator) || (home != "" && beneath(resolved, home)) {
+	if !filesOnly && !FullWorkspaceAllowed(resolved) {
 		return nil, errors.New("project root is too broad")
 	}
 	return os.OpenRoot(resolved)
+}
+
+func FullWorkspaceAllowed(root string) bool {
+	home, _ := os.UserHomeDir()
+	home, _ = filepath.EvalSymlinks(home)
+	return root != string(filepath.Separator) && (home == "" || !beneath(root, home))
 }
 
 func beneath(directory, name string) bool {
@@ -283,7 +289,7 @@ func readRegular(root *os.Root, name string) ([]byte, error) {
 	return data, err
 }
 
-func populate(stage string, root *os.Root, changes map[string]File) error {
+func populate(stage string, root *os.Root, changes map[string]File, filesOnly bool) error {
 	before := filepath.Join(stage, "before")
 	after := filepath.Join(stage, "after")
 	for _, directory := range []string{before, after} {
@@ -291,6 +297,35 @@ func populate(stage string, root *os.Root, changes map[string]File) error {
 			return err
 		}
 	}
+	var size int
+	if !filesOnly {
+		var err error
+		size, err = copyWorkspace(root, before, after, changes)
+		if err != nil {
+			return err
+		}
+	}
+	for _, change := range changes {
+		for _, item := range []struct {
+			directory string
+			text      *string
+		}{{before, change.Before}, {after, change.After}} {
+			if item.text == nil {
+				continue
+			}
+			size += len(*item.text)
+			if size > maxSourceBytes {
+				return errors.New("project exceeds snapshot size limit")
+			}
+			if err := writeSource(item.directory, change.Path, []byte(*item.text)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func copyWorkspace(root *os.Root, before, after string, changes map[string]File) (int, error) {
 	var count, size int
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
@@ -329,27 +364,7 @@ func populate(stage string, root *os.Root, changes map[string]File) error {
 		}
 		return os.Link(filepath.Join(before, filepath.FromSlash(name)), dest)
 	})
-	if err != nil {
-		return err
-	}
-	for _, change := range changes {
-		for _, item := range []struct {
-			directory string
-			text      *string
-		}{{before, change.Before}, {after, change.After}} {
-			if item.text == nil {
-				continue
-			}
-			size += len(*item.text)
-			if size > maxSourceBytes {
-				return errors.New("project exceeds snapshot size limit")
-			}
-			if err := writeSource(item.directory, change.Path, []byte(*item.text)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return size, err
 }
 
 func writeSource(directory, name string, data []byte) error {

@@ -225,6 +225,48 @@ func TestInboxAutomaticCheckResults(t *testing.T) {
 	}
 }
 
+func TestInboxHidesUnfinishedLint(t *testing.T) {
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot: filepath.Abs,
+		Check: func(ctx context.Context, _ Session, _ Review) ([]Finding, error) {
+			close(started)
+			select {
+			case <-finish:
+				return nil, ErrInvalid
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	agent := newTestAgent(t, s, "a")
+	result := submitAsync(ctx, s, agent, testProposal())
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	inbox, err := s.Inbox()
+	if err != nil || len(inbox.Sessions) != 0 || len(inbox.Reviews) != 0 {
+		t.Fatalf("lint in progress was visible: %+v, %v", inbox, err)
+	}
+	close(finish)
+	if submitted := <-result; submitted.err != nil || submitted.verdict.Status != CheckFailed {
+		t.Fatalf("unexpected verdict: %+v", submitted)
+	}
+	inbox, err = s.Inbox()
+	if err != nil || len(inbox.Sessions) != 1 || len(inbox.Reviews) != 1 || inbox.Reviews[0].Check != "failed" {
+		t.Fatalf("failed check was missing from history: %+v, %v", inbox, err)
+	}
+}
+
 func TestSessionCloseRequiresAuthorizedBrowserOrigin(t *testing.T) {
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
 	if err != nil {

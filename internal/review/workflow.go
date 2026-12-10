@@ -17,12 +17,16 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
 	}
+	if proposal.Scope != "" && (s.ops.AuthorizeScopedEdit == nil || !s.ops.AuthorizeScopedEdit(session, proposal.Scope, proposal.Files)) {
+		return Verdict{}, ErrForbidden
+	}
 	if proposal.Subagent != "" {
 		proposal.Subagent, _ = NormalizeSessionName(proposal.Subagent)
 	}
 	ctx, span := s.ops.Tracer.Start(ctx, "review.intake")
 	defer span.End()
 	span.SetAttributes(attribute.Bool("reviewhatch.subagent_attributed", proposal.Subagent != ""))
+	span.SetAttributes(attribute.Bool("reviewhatch.scoped_edit", proposal.Scope != ""))
 	item, isNew, err := s.begin(ctx, session, proposal)
 	if err != nil {
 		return Verdict{}, err
@@ -33,10 +37,10 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	}
 	defer s.endWait(item.ID)
 
-	s.notifyInbox(ctx)
 	if err := s.check(ctx, session, item); err != nil {
 		return Verdict{}, err
 	}
+	s.notifyInbox(ctx)
 	for {
 		changed := s.Changed()
 		current, err := s.Review(item.ID)
@@ -62,7 +66,7 @@ func validProposal(p Proposal) bool {
 		return false
 	}
 	if p.Kind == "markdown" {
-		return p.Markdown != "" && len(p.Files) == 0 && len(p.Markdown) <= 2<<20
+		return p.Scope == "" && p.Markdown != "" && len(p.Files) == 0 && len(p.Markdown) <= 2<<20
 	}
 	if p.Kind != "edit" || len(p.Files) == 0 || p.Markdown != "" {
 		return false
@@ -109,7 +113,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		item = storedReview{Review: Review{
 			Summary: Summary{ID: rand.Text(), SessionID: current.ID, Revision: revision, Title: p.Title,
 				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: current.Mode},
-			Files: p.Files, Markdown: p.Markdown, Annotations: []Annotation{}, Findings: []Finding{},
+			Files: p.Files, Markdown: p.Markdown, Scope: p.Scope, Annotations: []Annotation{}, Findings: []Finding{},
 		}}
 		if p.Kind == "markdown" {
 			item.Status = Open
@@ -120,7 +124,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
-		if current.Hidden {
+		if current.Hidden && item.Kind == "markdown" {
 			current.Hidden = false
 			if err := put(tx, sessions, current.ID, current); err != nil {
 				return err
@@ -134,7 +138,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		s.waiters[item.ID] = true
 	}
 	s.mu.Unlock()
-	if err == nil && isNew {
+	if err == nil && isNew && item.Kind == "markdown" {
 		if reopened {
 			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
 		}
@@ -144,6 +148,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 }
 
 func (s *Service) check(ctx context.Context, session Session, item storedReview) error {
+	intake := trace.SpanFromContext(ctx)
 	ctx, span := s.ops.Tracer.Start(ctx, "review.lint")
 	defer span.End()
 	var findings []Finding
@@ -154,6 +159,7 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	reopened := false
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		current, err := get[storedReview](tx, reviews, item.ID)
 		if err != nil {
@@ -184,9 +190,23 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 				return err
 			}
 		}
+		owner, err := get[Session](tx, sessions, session.ID)
+		if err != nil {
+			return err
+		}
+		if owner.Hidden {
+			owner.Hidden = false
+			if err := put(tx, sessions, owner.ID, owner); err != nil {
+				return err
+			}
+			reopened = true
+		}
 		return saveReview(tx, current)
 	})
 	if err == nil {
+		if reopened {
+			intake.SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
+		}
 		s.changed()
 	}
 	return err

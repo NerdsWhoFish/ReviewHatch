@@ -70,6 +70,9 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	ops.WatchQuestion = func(ctx context.Context, session review.Session, call review.NativeQuestionCall, publish review.PublishQuestion) (bool, error) {
 		return watchCodexQuestion(ctx, cfg, session, call, publish)
 	}
+	ops.AuthenticateNativeCodex = func(session review.Session) bool {
+		return authenticatedCodexHook(cfg, session)
+	}
 	service, err := review.OpenService(cfg.DataDir, ops)
 	if err != nil {
 		return err
@@ -151,11 +154,15 @@ func reviewOperations(cfg config.Config) review.Operations {
 		ReviewSound:         cfg.Inbox.ReviewSound,
 		Theme:               review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
 		AuthorizeRoot:       cfg.AuthorizedRoot,
+		AuthorizeScopedEdit: func(session review.Session, scope string, files []review.File) bool {
+			return authenticatedNativeHook(cfg, session) && authorizedScopedFiles(cfg, scope, files)
+		},
 		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
-			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+			revision, err := toRevision(cfg, session, item)
+			if err != nil {
 				return nil, err
 			}
-			snapshot, err := reviewtools.CaptureAt(snapshotPath(item), toRevision(session, item))
+			snapshot, err := reviewtools.CaptureAt(snapshotPath(item), revision)
 			if err != nil {
 				return nil, err
 			}
@@ -167,10 +174,11 @@ func reviewOperations(cfg config.Config) review.Operations {
 			return results, err
 		},
 		Baseline: func(session review.Session, item review.Review) error {
-			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+			revision, err := toRevision(cfg, session, item)
+			if err != nil {
 				return err
 			}
-			return reviewtools.CheckBaseline(toRevision(session, item))
+			return reviewtools.CheckBaseline(revision)
 		},
 		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
@@ -207,12 +215,19 @@ func reviewOperations(cfg config.Config) review.Operations {
 	}
 }
 
-func toRevision(session review.Session, item review.Review) reviewtools.Revision {
-	revision := reviewtools.Revision{Root: session.Root, Files: make([]reviewtools.File, 0, len(item.Files))}
+func toRevision(cfg config.Config, session review.Session, item review.Review) (reviewtools.Revision, error) {
+	if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+		return reviewtools.Revision{}, err
+	}
+	root, err := reviewScopeRoot(session.Root, item.Scope)
+	if err != nil || (item.Scope != "" && !authorizedScopedFiles(cfg, item.Scope, item.Files)) {
+		return reviewtools.Revision{}, review.ErrForbidden
+	}
+	revision := reviewtools.Revision{Root: root, FilesOnly: item.Scope != "", Files: make([]reviewtools.File, 0, len(item.Files))}
 	for _, file := range item.Files {
 		revision.Files = append(revision.Files, reviewtools.File(file))
 	}
-	return revision
+	return revision, nil
 }
 
 func renderFeedback(dir string, session review.Session, item review.Review, delivery review.Delivery) (string, error) {

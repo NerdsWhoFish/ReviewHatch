@@ -27,9 +27,23 @@ type previewWorkspace struct {
 	root       *os.Root
 	workingDir string
 	nativeCWD  string
+	authorize  func(string) error
 }
 
+var ErrOutsideRoot = errors.New("edit path is outside the approved root")
+
 func (event Event) Prepare(approvedRoot string) ([]File, error) {
+	return event.prepare(approvedRoot, nil)
+}
+
+func (event Event) PrepareScoped(root string, authorize func(string) error) ([]File, error) {
+	if authorize == nil {
+		return nil, errors.New("scoped preview requires authorization for each path")
+	}
+	return event.prepare(root, authorize)
+}
+
+func (event Event) prepare(approvedRoot string, authorize func(string) error) ([]File, error) {
 	if event.Name != PreToolUse || !event.IsEdit() {
 		return nil, errors.New("native hook does not describe a supported pre-tool edit")
 	}
@@ -41,7 +55,7 @@ func (event Event) Prepare(approvedRoot string) ([]File, error) {
 		return nil, errors.New("could not resolve the approved root")
 	}
 	canonicalCWD, err := filepath.EvalSymlinks(event.CWD)
-	if err != nil || !containsPath(canonicalRoot, canonicalCWD) {
+	if err != nil || (authorize == nil && !containsPath(canonicalRoot, canonicalCWD)) {
 		return nil, errors.New("native working directory is outside the approved root")
 	}
 	root, err := os.OpenRoot(canonicalRoot)
@@ -49,7 +63,7 @@ func (event Event) Prepare(approvedRoot string) ([]File, error) {
 		return nil, errors.New("could not open the approved root")
 	}
 	defer func() { _ = root.Close() }()
-	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD}
+	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD, authorize: authorize}
 	if event.Host == Codex {
 		var input struct {
 			Command string `json:"command"`
@@ -79,14 +93,19 @@ func (w previewWorkspace) path(raw string) (string, error) {
 	path := raw
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(w.workingDir, path)
-	} else if !containsPath(w.root.Name(), path) && containsPath(w.nativeCWD, path) {
+	} else if w.nativeCWD != w.workingDir && containsPath(w.nativeCWD, path) {
 		// Some hosts report a logical cwd, such as macOS's /var alias.
 		rel, _ := filepath.Rel(w.nativeCWD, path)
 		path = filepath.Join(w.workingDir, rel)
 	}
 	rel, err := filepath.Rel(w.root.Name(), path)
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
-		return "", errors.New("edit path is outside the approved root")
+		return "", ErrOutsideRoot
+	}
+	if w.authorize != nil {
+		if err := w.authorize(path); err != nil {
+			return "", err
+		}
 	}
 	return filepath.ToSlash(rel), nil
 }

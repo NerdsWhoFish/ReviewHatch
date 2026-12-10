@@ -80,6 +80,10 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 		_ = client.send(observe, "questions", review.NativeQuestionCall{TurnID: event.TurnID, ToolUseID: event.ToolUseID}, nil)
 		return response, nil
 	}
+	if event.IsNativeTaskUpdate() {
+		publishCodexTasks(ctx, client, event)
+		return response, nil
+	}
 	if event.IsEdit() {
 		if event.EditKey() == "" {
 			return response, errors.New("native edit has no stable tool invocation ID")
@@ -101,7 +105,7 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 }
 
 func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse) (hookResponse, error) {
-	prepared, err := event.Prepare(root)
+	prepared, scope, err := prepareHookFiles(cfg, event, root)
 	if err != nil {
 		return response, err
 	}
@@ -109,7 +113,7 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 		return response, errors.New("native edit has no reviewable files")
 	}
 	payload := sha256.Sum256(event.ToolInput)
-	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]),
+	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope,
 		Subagent: subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
 		Files:    make([]review.File, 0, len(prepared))}
 	for _, file := range prepared {
@@ -121,7 +125,7 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 		return response, err
 	}
 	if verdict.Released {
-		response, err := rememberRelease(ctx, cfg, event, response, verdict, edit.Files)
+		response, err := rememberRelease(ctx, cfg, event, response, verdict, edit)
 		return response, err
 	}
 	response.Deny = true
@@ -138,18 +142,19 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 type releaseReceipt struct {
 	Verdict review.Verdict    `json:"verdict"`
 	Targets map[string]string `json:"targets"`
+	Scope   string            `json:"scope,omitempty"`
 }
 
-func rememberRelease(ctx context.Context, cfg config.Config, event agenthook.Event, response hookResponse, verdict review.Verdict, files []review.File) (hookResponse, error) {
-	targets := make(map[string]string, len(files))
-	for _, file := range files {
+func rememberRelease(ctx context.Context, cfg config.Config, event agenthook.Event, response hookResponse, verdict review.Verdict, edit review.Proposal) (hookResponse, error) {
+	targets := make(map[string]string, len(edit.Files))
+	for _, file := range edit.Files {
 		targets[file.Path] = ""
 		if file.After != nil {
 			sum := sha256.Sum256([]byte(*file.After))
 			targets[file.Path] = hex.EncodeToString(sum[:])
 		}
 	}
-	encoded, err := json.Marshal(releaseReceipt{Verdict: verdict, Targets: targets})
+	encoded, err := json.Marshal(releaseReceipt{Verdict: verdict, Targets: targets, Scope: edit.Scope})
 	if err != nil {
 		return response, err
 	}
@@ -182,7 +187,8 @@ func finishEdit(ctx context.Context, cfg config.Config, event agenthook.Event, r
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return err
 	}
-	applied := event.Name == agenthook.PostToolUse && releaseMatches(root, receipt.Targets)
+	targetRoot, scopeErr := reviewScopeRoot(root, receipt.Scope)
+	applied := scopeErr == nil && event.Name == agenthook.PostToolUse && releaseMatches(targetRoot, receipt.Targets)
 	if err := reportApplication(ctx, client, receipt.Verdict, applied); err != nil {
 		return err
 	}

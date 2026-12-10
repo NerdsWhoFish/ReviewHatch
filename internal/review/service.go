@@ -27,22 +27,24 @@ var (
 )
 
 type Operations struct {
-	DefaultMode         string
-	RecentActivityLimit *int
-	ReviewSound         *bool
-	Theme               ThemeSettings
-	OpenInbox           func(context.Context) error
-	AuthorizeRoot       func(string) (string, error)
-	LookupCodexTitle    func(context.Context, Session) (string, error)
-	WatchQuestion       func(context.Context, Session, NativeQuestionCall, PublishQuestion) (bool, error)
-	Check               func(context.Context, Session, Review) ([]Finding, error)
-	Baseline            func(Session, Review) error
-	Render              func(Session, Review, Delivery) (string, error)
-	HasLanguageServer   func(string) bool
-	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
-	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
-	Logger              *slog.Logger
-	Tracer              trace.Tracer
+	DefaultMode             string
+	RecentActivityLimit     *int
+	ReviewSound             *bool
+	Theme                   ThemeSettings
+	OpenInbox               func(context.Context) error
+	AuthorizeRoot           func(string) (string, error)
+	AuthorizeScopedEdit     func(Session, string, []File) bool
+	LookupCodexTitle        func(context.Context, Session) (string, error)
+	WatchQuestion           func(context.Context, Session, NativeQuestionCall, PublishQuestion) (bool, error)
+	AuthenticateNativeCodex func(Session) bool
+	Check                   func(context.Context, Session, Review) ([]Finding, error)
+	Baseline                func(Session, Review) error
+	Render                  func(Session, Review, Delivery) (string, error)
+	HasLanguageServer       func(string) bool
+	Navigate                func(context.Context, Session, Review, Navigation) (any, error)
+	ReadSource              func(context.Context, Session, Review, string, string) (string, error)
+	Logger                  *slog.Logger
+	Tracer                  trace.Tracer
 }
 
 type Navigation struct {
@@ -72,6 +74,7 @@ type Service struct {
 	titleQueue      chan Session
 	titlePending    map[string]bool
 	questions       *liveQuestions
+	tasks           taskSnapshots
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -96,6 +99,7 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 		recentLimit = max(0, *ops.RecentActivityLimit)
 	}
 	s := &Service{db: db, ops: ops, waiters: map[string]bool{}, events: make(chan struct{}), recentLimit: recentLimit}
+	s.tasks.bySession = make(map[string]taskSnapshot)
 	if ops.LookupCodexTitle != nil {
 		s.titleQueue = make(chan Session, 32)
 		s.titlePending = make(map[string]bool)

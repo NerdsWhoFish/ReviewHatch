@@ -12,7 +12,7 @@ inbox:
   theme: dracula
 ```
 
-Recent activity shows the newest 10 completed or asynchronous items by default. The limit applies to the overall Inbox and to each session's Inbox. Use a value from 0 to 1000. Zero hides recent activity. Pending human reviews and checks in progress remain visible, and older review links still open.
+Recent activity shows the newest 10 completed or asynchronous items by default, including lint rejections and failed checks. The limit applies to the overall Inbox and to each session's Inbox. Use a value from 0 to 1000. Zero hides recent activity. Edits appear after linting finishes. Pending human reviews stay visible, and older review links still open.
 
 Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
 

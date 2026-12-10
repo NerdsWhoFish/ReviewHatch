@@ -20,7 +20,10 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
         "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 5}]
       }
     ],
-    "PostToolUse": [{"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
+    "PostToolUse": [
+      {"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]},
+      {"matcher": "^update_plan$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 5}]}
+    ],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}]
   }
@@ -31,11 +34,30 @@ ReviewHatch previews native `apply_patch` input. Denials and lint findings can r
 
 Native Codex questions appear in the originating session's Inbox when the thread is saved and runs on the configured app-server daemon. A reply from either UI resolves the same request. Secret questions and threads ReviewHatch cannot connect to stay in Codex. ReviewHatch keeps question text and answers out of its database.
 
+To allow Codex to ask native questions in Default mode, add this feature to the existing `[features]` table in `~/.codex/config.toml`.
+
+```toml
+[features]
+default_mode_request_user_input = true
+```
+
+New Codex threads and threads reopened after unloading pick up this setting. A loaded thread keeps its original setting through a config reload.
+
+Enable Codex's native checklist in `~/.codex/config.toml` for new or reopened threads.
+
+```toml
+[tools.update_plan]
+enabled = true
+```
+
+Each successful `update_plan` call replaces the checklist in that session's Inbox through the `PostToolUse` hook. ReviewHatch shows the latest checklist while its server is running. Plan mode publishes proposed plan documents through a separate Codex tool.
+
 For global integration, put those hook entries in your user `~/.codex/hooks.json` and trust them in Codex.
 Once the global entries are trusted, remove duplicate ReviewHatch entries from project hook files.
 Scope review to explicit paths with `trusted_projects`, or opt in to any Git worktree with `agent.review_git_worktrees: true`.
 Set `agent.trust_all_directories: true` to also review edits outside Git from the working directory the hook reports.
 ReviewHatch uses the innermost eligible root, and both automatic options default to false.
+When a native edit crosses the session's workspace boundary, ReviewHatch checks each target against the configured review scope and keeps the whole patch in the originating session. Cross-directory edits and edits from a workspace as broad as the home directory use a snapshot of the changed files only. Project-wide lint rules that require surrounding files still need their project context.
 
 ReviewHatch checks the native thread title in the background after Codex hooks register the session. It uses the same app-server socket and workspace check as idle feedback. If the daemon or thread is unavailable, the last known title stays in the Inbox.
 
