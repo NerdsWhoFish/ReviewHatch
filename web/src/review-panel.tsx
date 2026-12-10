@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Annotation, Comment, Decision, FileDiff, Finding, Location, Review, Session, Side } from './review-api'
+import type { Annotation, Comment, Decision, FileDiff, Finding, Location, Review, Side } from './review-api'
 import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
 import { hunksForDiff, lineCount, linesForDiff } from './diff'
 import type { Hunk, Line } from './diff'
@@ -288,9 +288,9 @@ function Findings({ findings, onJump }: { findings: Finding[]; onJump: (location
   )
 }
 
-export function ReviewPanel({ review, session, backTo, onRefresh }: {
+export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
   review: Review
-  session: Session | undefined
+  sessionLabel: string | undefined
   backTo: string
   onRefresh: () => void
 }) {
@@ -421,7 +421,7 @@ export function ReviewPanel({ review, session, backTo, onRefresh }: {
           {canComment && <button className="text-button notes-link" type="button" onClick={() => notes.current?.focus()}>Review notes ↓</button>}
         </div>
         <div className="review-meta">
-          {session && <span>{session.name || session.agent}</span>}
+          {sessionLabel && <span>{sessionLabel}</span>}
           <span className="status-badge" data-status={review.status}>{statusTitle(review.status)}</span>
           {review.deliveryStatus && <span className="delivery">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
         </div>

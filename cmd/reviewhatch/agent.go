@@ -16,6 +16,7 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/agenthook"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/cli"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -96,6 +97,7 @@ func agentCommands() *urfavecli.Command {
 			},
 		},
 		agentRequest("register", "Register a session from JSON", "sessions", false),
+		agentNameCommand(),
 		agentRequest("submit", "Submit an edit proposal or asynchronous Markdown from JSON", "reviews", false),
 		agentRequest("applied", "Report whether a released edit was applied", "reviews/%s/applied", true),
 		agentRequest("annotate", "Attach agent annotations to a review revision", "reviews/%s/annotations", true),
@@ -104,13 +106,52 @@ func agentCommands() *urfavecli.Command {
 	}}
 }
 
+func agentIdentityFlags() []urfavecli.Flag {
+	return []urfavecli.Flag{
+		&urfavecli.StringFlag{Name: "host", Usage: "Use the credential for this installed native integration"},
+		&urfavecli.StringFlag{Name: "session", Usage: "Native session ID"},
+	}
+}
+
+func agentNameCommand() *urfavecli.Command {
+	return &urfavecli.Command{
+		Name: "name", Usage: "Set or clear this session's Inbox name", ArgsUsage: "[NAME]",
+		Flags: append(agentIdentityFlags(), &urfavecli.BoolFlag{Name: "clear", Usage: "Restore the native title or default name"}),
+		Action: func(ctx context.Context, cmd *urfavecli.Command) error {
+			update := review.SessionNameUpdate{Clear: cmd.Bool("clear")}
+			switch {
+			case update.Clear && cmd.Args().Len() == 0:
+			case !update.Clear && cmd.Args().Len() == 1:
+				name, err := review.NormalizeSessionName(cmd.Args().First())
+				if err != nil {
+					return errors.New("session name must be single-line text up to 160 bytes")
+				}
+				update.Name = &name
+			default:
+				return errors.New("provide a session name or --clear")
+			}
+			cfg, err := cli.LoadConfig(cmd)
+			if err != nil {
+				return err
+			}
+			token, err := requestToken(ctx, cfg, cmd)
+			if err != nil {
+				return err
+			}
+			var result review.Session
+			if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, "session/name", update, &result); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.Root().Writer, result.Name)
+			return err
+		},
+	}
+}
+
 func agentRequest(name, usage, path string, hasID bool) *urfavecli.Command {
 	return &urfavecli.Command{
 		Name: name, Usage: usage,
-		Flags: []urfavecli.Flag{
-			&urfavecli.StringFlag{Name: "host", Usage: "Use the credential for this installed native integration"},
-			&urfavecli.StringFlag{Name: "session", Usage: "Native session ID"},
-		},
+		Flags: agentIdentityFlags(),
 		Action: func(ctx context.Context, cmd *urfavecli.Command) error {
 			route, err := requestPath(cmd, path, hasID)
 			if err != nil {

@@ -21,6 +21,8 @@ type Session struct {
 	ID           string   `json:"id"`
 	Agent        string   `json:"agent"`
 	Name         string   `json:"name"`
+	NativeTitle  string   `json:"nativeTitle,omitempty"`
+	ExplicitName string   `json:"explicitName,omitempty"`
 	Mode         string   `json:"mode"`
 	Capabilities []string `json:"capabilities,omitempty"`
 	Root         string   `json:"root,omitempty"`
@@ -29,6 +31,8 @@ type Session struct {
 }
 
 func (s Session) public() Session {
+	s.Name = s.displayName()
+	s.NativeTitle, s.ExplicitName = "", ""
 	s.Credential, s.Root, s.NativeID = "", "", ""
 	return s
 }
@@ -36,9 +40,15 @@ func (s Session) public() Session {
 type Registration struct {
 	Agent        string   `json:"agent"`
 	Name         string   `json:"name"`
+	NativeTitle  *string  `json:"nativeTitle,omitempty"`
 	Root         string   `json:"root"`
 	NativeID     string   `json:"nativeId"`
 	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+type SessionNameUpdate struct {
+	Name  *string `json:"name,omitempty"`
+	Clear bool    `json:"clear,omitempty"`
 }
 
 type File struct {

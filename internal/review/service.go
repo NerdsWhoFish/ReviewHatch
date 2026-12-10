@@ -27,15 +27,16 @@ var (
 )
 
 type Operations struct {
-	DefaultMode   string
-	AuthorizeRoot func(string) (string, error)
-	Check         func(context.Context, Session, Review) ([]Finding, error)
-	Baseline      func(Session, Review) error
-	Render        func(Session, Review, Delivery) (string, error)
-	Navigate      func(context.Context, Session, Review, Navigation) (any, error)
-	ReadSource    func(context.Context, Session, Review, string, string) (string, error)
-	Logger        *slog.Logger
-	Tracer        trace.Tracer
+	DefaultMode      string
+	AuthorizeRoot    func(string) (string, error)
+	LookupCodexTitle func(context.Context, Session) (string, error)
+	Check            func(context.Context, Session, Review) ([]Finding, error)
+	Baseline         func(Session, Review) error
+	Render           func(Session, Review, Delivery) (string, error)
+	Navigate         func(context.Context, Session, Review, Navigation) (any, error)
+	ReadSource       func(context.Context, Session, Review, string, string) (string, error)
+	Logger           *slog.Logger
+	Tracer           trace.Tracer
 }
 
 type Navigation struct {
@@ -54,11 +55,13 @@ type storedReview struct {
 }
 
 type Service struct {
-	db      *bolt.DB
-	ops     Operations
-	mu      sync.Mutex
-	waiters map[string]bool
-	events  chan struct{}
+	db           *bolt.DB
+	ops          Operations
+	mu           sync.Mutex
+	waiters      map[string]bool
+	events       chan struct{}
+	titleQueue   chan Session
+	titlePending map[string]bool
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -76,6 +79,10 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 		ops.DefaultMode = Blocking
 	}
 	s := &Service{db: db, ops: ops, waiters: map[string]bool{}, events: make(chan struct{})}
+	if ops.LookupCodexTitle != nil {
+		s.titleQueue = make(chan Session, 32)
+		s.titlePending = make(map[string]bool)
+	}
 	if err := s.recover(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -133,6 +140,10 @@ func validLabel(value string, max int) bool {
 }
 
 func (s *Service) Register(token string, data Registration) (Session, error) {
+	return s.register(context.Background(), token, data)
+}
+
+func (s *Service) register(ctx context.Context, token string, data Registration) (Session, error) {
 	if len(token) < 32 || len(token) > 128 || !validLabel(data.Agent, 48) || !validLabel(data.Name, 160) ||
 		!validLabel(data.NativeID, 180) || len(data.Capabilities) > 32 || s.ops.AuthorizeRoot == nil {
 		return Session{}, ErrInvalid
@@ -142,6 +153,14 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 			return Session{}, ErrInvalid
 		}
 	}
+	var title string
+	if data.NativeTitle != nil && *data.NativeTitle != "" {
+		var err error
+		title, err = NormalizeSessionName(*data.NativeTitle)
+		if err != nil {
+			return Session{}, err
+		}
+	}
 	root, err := s.ops.AuthorizeRoot(data.Root)
 	if err != nil {
 		return Session{}, ErrForbidden
@@ -149,7 +168,7 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 	digest := tokenDigest(token)
 	key := tokenDigest(data.Agent + "\x00" + data.NativeID + "\x00" + root)
 	var session Session
-	isNew := false
+	visibleChange := false
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		id, found := get[string](tx, sessionKeys, key)
 		if found == nil {
@@ -160,6 +179,12 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 			if session.Credential != digest {
 				return ErrForbidden
 			}
+			if data.NativeTitle != nil && session.NativeTitle != title {
+				before := session.displayName()
+				session.NativeTitle = title
+				visibleChange = before != session.displayName()
+				return put(tx, sessions, id, session)
+			}
 			return nil
 		}
 		if !errors.Is(found, errMissing) {
@@ -168,7 +193,7 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 		if _, err := get[string](tx, credentials, digest); !errors.Is(err, errMissing) {
 			return ErrConflict
 		}
-		session = Session{ID: rand.Text(), Agent: data.Agent, Name: data.Name, Mode: s.ops.DefaultMode,
+		session = Session{ID: rand.Text(), Agent: data.Agent, Name: data.Name, NativeTitle: title, Mode: s.ops.DefaultMode,
 			Root: root, NativeID: data.NativeID, Credential: digest, Capabilities: data.Capabilities}
 		if err := put(tx, sessions, session.ID, session); err != nil {
 			return err
@@ -176,13 +201,24 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 		if err := put(tx, sessionKeys, key, session.ID); err != nil {
 			return err
 		}
-		isNew = true
+		visibleChange = true
 		return put(tx, credentials, digest, session.ID)
 	})
-	if err == nil && isNew {
+	if data.NativeTitle != nil {
+		_, span := s.ops.Tracer.Start(ctx, "review.session.report_title")
+		recordNameOutcome(span, visibleChange, err)
+		span.End()
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	if visibleChange {
 		s.changed()
 	}
-	return session.public(), err
+	if data.NativeTitle == nil && session.Agent == "codex" && slices.Contains(session.Capabilities, "wake") {
+		s.scheduleTitleRefresh(session)
+	}
+	return session.public(), nil
 }
 
 func (s *Service) Agent(token string) (Session, error) {

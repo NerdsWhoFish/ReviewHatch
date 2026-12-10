@@ -126,10 +126,17 @@ func (s *Service) AgentAPI() http.Handler {
 	mux.HandleFunc("POST /agent/v1/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var input Registration
 		if decode(w, r, &input) {
-			value, err := s.Register(bearer(r), input)
+			value, err := s.register(r.Context(), bearer(r), input)
 			reply(w, value, err)
 		}
 	})
+	mux.HandleFunc("POST /agent/v1/session/name", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input SessionNameUpdate
+		if decode(w, r, &input) {
+			value, err := s.SetSessionName(r.Context(), session, input)
+			reply(w, value, err)
+		}
+	}))
 	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
 		var input Proposal
 		if decode(w, r, &input) {

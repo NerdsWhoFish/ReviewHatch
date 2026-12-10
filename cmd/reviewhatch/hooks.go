@@ -258,7 +258,25 @@ func registerHook(ctx context.Context, client agentClient, event agenthook.Event
 	}
 	name := kind + " " + event.SessionID[max(0, len(event.SessionID)-8):]
 	return client.send(ctx, "sessions", review.Registration{Agent: kind, Name: name,
-		Root: root, NativeID: event.SessionID, Capabilities: capabilities}, nil)
+		Root: root, NativeID: event.SessionID, Capabilities: capabilities, NativeTitle: claudeTitle(event)}, nil)
+}
+
+func claudeTitle(event agenthook.Event) *string {
+	if event.Host != agenthook.Claude || (event.Name != agenthook.SessionStart && event.Name != agenthook.UserPromptSubmit) {
+		return nil
+	}
+	var title *string
+	if json.Unmarshal(event.SessionTitle, &title) != nil || title == nil {
+		return nil
+	}
+	if *title == "" {
+		return title
+	}
+	name, err := review.NormalizeSessionName(*title)
+	if err != nil {
+		return nil
+	}
+	return &name
 }
 
 func waitClaudeFeedback(ctx context.Context, cfg config.Config, event agenthook.Event, output io.Writer) error {

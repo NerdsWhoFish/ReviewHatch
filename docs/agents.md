@@ -23,6 +23,8 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
 
 ReviewHatch previews native `apply_patch` input. Denials and lint findings can reach a waiting tool call. Later feedback can be picked up at hook boundaries or sent through the app server to the matching native thread. Delivered means the agent hook acknowledged receipt or the app server accepted the rendered feedback.
 
+ReviewHatch checks the native thread title in the background after Codex hooks register the session. It uses the same app-server socket and workspace check as idle feedback. If the daemon or thread is unavailable, the last known title stays in the Inbox.
+
 ## Claude Code
 
 Merge these entries into the trusted project's `.claude/settings.json`. Use Claude Code 2.1.295 or newer for `onFailure`. The asynchronous hooks wait in the original running session. When feedback becomes available, they return the rendered prompt using Claude's `asyncRewake` mechanism. The next `Stop` re-arms the listener. Claude CLI authentication is required to verify live turns.
@@ -51,6 +53,19 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
 
 The structured file tools are supported. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
 
+ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
+
+## Name a session
+
+An agent can set its own Inbox name or clear it from its trusted project. Use the same credential as other agent commands.
+
+```sh
+reviewhatch agent name "Inbox layout"
+reviewhatch agent name --clear
+```
+
+The Inbox uses an explicit ReviewHatch name first, then the current native title, then the original registration name. Names are single-line text up to 160 UTF-8 bytes after trimming spaces. Changing a name updates the Inbox immediately without requiring approval or moving any reviews.
+
 ## Annotations and Markdown
 
 Run the CLI from the same trusted project as the originating agent. From a Codex tool call, the CLI can use `CODEX_THREAD_ID`. For other native callers, pass `--host claude --session <native-session-id>` after the subcommand name. The JSON is read from stdin.
@@ -69,7 +84,8 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 
 | POST route under `/agent/v1` | JSON data |
 | --- | --- |
-| `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, and `capabilities` |
+| `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
+| `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
 | `/reviews` | Unique `requestId`, `title`, `kind` (`edit` or `markdown`), `files` or `markdown`, and optional `comments` |
 | `/reviews/{id}/applied` | `revision` and Boolean `applied` |
 | `/reviews/{id}/annotations` | `revision` and `comments` |
@@ -77,5 +93,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | `/feedback/{id}/ack` | `state` (`delivered`, `uncertain`, or `failed`) |
 
 Each file has a project-relative `path` and `before` and `after` contents. Use null for the absent side of a new or removed file. An edit submission waits for the verdict. Apply only if the original caller receives `released: true` for the returned `revision`, then report the result. Cancel a waiting request by closing its connection. Repeating a request ID observes its disposition without releasing the operation again. Changing its payload returns HTTP 409.
+
+On repeat registration, omit `nativeTitle` if the host did not report its current title. Send an empty string when the host confirms the session has no native title. The initial `name` remains the fallback.
 
 Claim feedback in the originating session. A claim returns `id` and the rendered `text`. Acknowledge only after handing off the text to that session. Keep the acknowledgement ID for retries. A lost confirmation is shown as uncertain and requires reconciliation. An adapter without a wake capability can claim at its supported lifecycle callbacks.

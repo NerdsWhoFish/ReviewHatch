@@ -55,6 +55,9 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	}()
 	ops := reviewOperations(cfg)
 	ops.Logger, ops.Tracer = diagnostics.Logger(), diagnostics.Tracer()
+	ops.LookupCodexTitle = func(ctx context.Context, session review.Session) (string, error) {
+		return codexTitle(ctx, cfg.Agent.CodexSocket, session)
+	}
 	service, err := review.OpenService(cfg.DataDir, ops)
 	if err != nil {
 		return err
@@ -99,6 +102,10 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	}
 	start(loopback, service.Browser(frontend, nil))
 	start(agent, service.AgentAPI())
+	group.Go(func() error {
+		service.RefreshNativeTitles(run)
+		return nil
+	})
 	group.Go(func() error {
 		service.Deliver(run, func(ctx context.Context, session review.Session, feedback review.Feedback) string {
 			return wakeAgent(ctx, cfg.Agent.CodexSocket, session, feedback)

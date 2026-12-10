@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Ref } from 'react'
 import type { Item, Mode, Session } from './review-api'
 import { errorMessage, post, statusTitle } from './review-api'
+import codexMark from './provider-marks/codex.svg'
 
 const reviewTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -12,18 +13,52 @@ export function inboxLink(session?: string | null, review?: string | null): stri
   return params.size ? '#' + params : '#inbox'
 }
 
-function sessionName(session: Session) {
-  return session.name || session.agent
+interface SessionLabel {
+  name: string
+  suffix?: string
+}
+
+export function sessionLabels(sessions: Session[]): ReadonlyMap<string, SessionLabel> {
+  const groups = new Map<string, Session[]>()
+  for (const session of sessions) {
+    const name = session.name || session.agent
+    const group = groups.get(name) ?? []
+    group.push(session)
+    groups.set(name, group)
+  }
+  const labels = new Map<string, SessionLabel>()
+  for (const [name, group] of groups) {
+    let length = 5
+    if (group.length > 1) {
+      while (new Set(group.map(session => session.id.slice(-length))).size < group.length) length++
+    }
+    for (const session of group) {
+      labels.set(session.id, { name, suffix: group.length > 1 ? session.id.slice(-length) : undefined })
+    }
+  }
+  return labels
+}
+
+export function formatSessionLabel(label: SessionLabel | undefined): string | undefined {
+  if (!label) return undefined
+  return label.suffix ? label.name + ' · ' + label.suffix : label.name
+}
+
+function ProviderMark({ agent }: { agent: string }) {
+  if (agent === 'codex') return <img className="rail-icon provider-mark" src={codexMark} alt="Codex" />
+  const provider = agent === 'claude' ? 'Claude Code' : agent
+  return <span className="rail-icon session-icon" role="img" aria-label={provider} title={provider} />
 }
 
 interface InboxNavigation {
   sessions: Session[]
+  labels: ReadonlyMap<string, SessionLabel>
   waiting: ReadonlyMap<string, number>
   activeSession: Session | undefined
   totalWaiting: number
 }
 
-export function InboxSidebar({ sessions, activeSession, waiting, totalWaiting }: InboxNavigation) {
+export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWaiting }: InboxNavigation) {
   return (
     <nav className="inbox-rail" aria-label="Review inbox">
       <div className="rail-home">
@@ -37,13 +72,14 @@ export function InboxSidebar({ sessions, activeSession, waiting, totalWaiting }:
         <h2>Agent sessions</h2>
         <ul className="rail-list">
           {sessions.map(session => {
-            const name = sessionName(session)
+            const label = labels.get(session.id)
             const count = waiting.get(session.id) ?? 0
             return <li key={session.id}>
               <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
-                href={inboxLink(session.id)}>
-                <span className="rail-icon session-icon" aria-hidden="true" />
-                <span className="rail-name" title={name}>{name}</span>
+                href={inboxLink(session.id)} title={formatSessionLabel(label)}>
+                <ProviderMark agent={session.agent} />
+                <span className="rail-name">{label?.name}</span>
+                {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
                 {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
               </a>
             </li>
@@ -54,7 +90,7 @@ export function InboxSidebar({ sessions, activeSession, waiting, totalWaiting }:
   )
 }
 
-export function MobileInboxNavigation({ sessions, activeSession, waiting }: InboxNavigation) {
+export function MobileInboxNavigation({ sessions, labels, activeSession, waiting }: InboxNavigation) {
   if (!sessions.length) return null
   return (
     <label className="mobile-inbox-nav">
@@ -63,7 +99,10 @@ export function MobileInboxNavigation({ sessions, activeSession, waiting }: Inbo
         <option value="">All sessions</option>
         {sessions.map(session => {
           const count = waiting.get(session.id) ?? 0
-          return <option key={session.id} value={session.id}>{sessionName(session)}{count > 0 ? ` (${count} waiting)` : ''}</option>
+          const label = labels.get(session.id)
+          return <option key={session.id} value={session.id}>
+            {label?.suffix && label.suffix + ' · '}{label?.name}{count > 0 ? ` (${count} waiting)` : ''}
+          </option>
         })}
       </select>
     </label>
@@ -108,10 +147,10 @@ function SessionMode({ session, onRefresh }: { session: Session; onRefresh: () =
   )
 }
 
-function ReviewGroup({ title, items, sessionNames, scope }: {
+function ReviewGroup({ title, items, labels, scope }: {
   title: string
   items: Item[]
-  sessionNames: ReadonlyMap<string, string>
+  labels: ReadonlyMap<string, SessionLabel>
   scope?: string
 }) {
   if (items.length === 0) return null
@@ -121,12 +160,13 @@ function ReviewGroup({ title, items, sessionNames, scope }: {
       <ul>
         {items.map(item => {
           const date = new Date(item.updatedAt)
+          const name = scope ? undefined : formatSessionLabel(labels.get(item.sessionId))
           return <li key={item.id}>
             <a className="queue-item" href={inboxLink(scope, item.id)}>
               <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{item.kind === 'markdown' ? '≡' : '±'}</span>
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
-                <span>{!scope && sessionNames.has(item.sessionId) && <>{sessionNames.get(item.sessionId)} <span aria-hidden="true">·</span> </>}
+                <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
                   {item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
               </span>
               <span className="status-badge" data-status={item.status}>{statusTitle(item.status)}</span>
@@ -145,19 +185,18 @@ export function InboxQueue({ navigation, reviews, heading, onRefresh }: {
   heading: Ref<HTMLHeadingElement>
   onRefresh: () => void
 }) {
-  const { activeSession, sessions } = navigation
+  const { activeSession, labels } = navigation
   const items = activeSession ? reviews.filter(item => item.sessionId === activeSession.id) : reviews
-  const names = new Map(sessions.map(session => [session.id, sessionName(session)]))
 
   return (
     <section className="queue" aria-label="Review queue">
       <header className="queue-header">
-        <h2 ref={heading} tabIndex={-1}>{activeSession ? sessionName(activeSession) : 'Inbox'}</h2>
+        <h2 ref={heading} tabIndex={-1}>{activeSession ? formatSessionLabel(labels.get(activeSession.id)) : 'Inbox'}</h2>
         <MobileInboxNavigation {...navigation} />
         {activeSession && <SessionMode key={activeSession.id} session={activeSession} onRefresh={onRefresh} />}
       </header>
-      <ReviewGroup title="Needs review" items={items.filter(item => item.status === 'pending')} sessionNames={names} scope={activeSession?.id} />
-      <ReviewGroup title="Recent activity" items={items.filter(item => item.status !== 'pending')} sessionNames={names} scope={activeSession?.id} />
+      <ReviewGroup title="Needs review" items={items.filter(item => item.status === 'pending')} labels={labels} scope={activeSession?.id} />
+      <ReviewGroup title="Recent activity" items={items.filter(item => item.status !== 'pending')} labels={labels} scope={activeSession?.id} />
       {items.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews for this session yet.' : 'Agent edits and annotations will appear here.'}</p>}
     </section>
   )

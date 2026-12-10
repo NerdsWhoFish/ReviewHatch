@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { InboxQueue, InboxSidebar, inboxLink } from './inbox'
+import { formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
 import type { InboxData, Review } from './review-api'
 import { errorMessage, request, reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
@@ -84,7 +84,8 @@ function App() {
     totalWaiting++
   }
   const activeSession = sessions.find(session => session.id === sessionID)
-  const navigation = { sessions, activeSession, waiting, totalWaiting }
+  const labels = sessionLabels(sessions)
+  const navigation = { sessions, labels, activeSession, waiting, totalWaiting }
   const current = review?.data?.id === reviewID ? review?.data : undefined
   const backTo = inboxLink(sessionID)
 
@@ -109,7 +110,7 @@ function App() {
             <StatusNotice error={review.error} onRetry={reload} />
           </div>}
           {current && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
-            session={sessions.find(session => session.id === current.sessionId)} backTo={backTo} onRefresh={reload} />}
+            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo} onRefresh={reload} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">Opening review…</p>

@@ -75,12 +75,21 @@ func wakeAgent(ctx context.Context, socket string, session review.Session, feedb
 	}
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	client, err := connectCodex(deadline, socket)
+	if err != nil {
+		return "pending"
+	}
+	defer func() { _ = client.conn.CloseNow() }()
+	return queueCodexFeedback(client, session, feedback)
+}
+
+func connectCodex(ctx context.Context, socket string) (*codexRPC, error) {
 	if socket == "" {
 		base := os.Getenv("CODEX_HOME")
 		if base == "" {
 			home, err := os.UserHomeDir()
 			if err != nil {
-				return "failed"
+				return nil, err
 			}
 			base = filepath.Join(home, ".codex")
 		}
@@ -94,40 +103,82 @@ func wakeAgent(ctx context.Context, socket string, session review.Session, feedb
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	conn, _, err := websocket.Dial(deadline, "ws://localhost/", &websocket.DialOptions{HTTPClient: client})
+	conn, _, err := websocket.Dial(ctx, "ws://localhost/", &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
-		return "pending"
+		return nil, err
 	}
-	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(2 << 20)
-	return queueCodexFeedback(&codexRPC{ctx: deadline, conn: conn}, session, feedback)
-}
-
-func queueCodexFeedback(client *codexRPC, session review.Session, feedback review.Feedback) string {
+	rpc := &codexRPC{ctx: ctx, conn: conn}
 	hello := map[string]any{
 		"clientInfo":   map[string]string{"name": "reviewhatch", "version": appVersion()},
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}
-	if client.call("initialize", hello, nil) != nil || client.notify("initialized") != nil {
-		return "pending"
+	if err := rpc.call("initialize", hello, nil); err != nil {
+		_ = conn.CloseNow()
+		return nil, err
 	}
+	if err := rpc.notify("initialized"); err != nil {
+		_ = conn.CloseNow()
+		return nil, err
+	}
+	return rpc, nil
+}
+
+var errCodexThreadMismatch = errors.New("codex app server returned a different thread or workspace")
+
+type codexThread struct {
+	ID     string          `json:"id"`
+	CWD    string          `json:"cwd"`
+	Name   json.RawMessage `json:"name"`
+	Status struct {
+		Type string `json:"type"`
+	} `json:"status"`
+}
+
+func (c *codexRPC) readThread(session review.Session) (codexThread, error) {
 	var lookup struct {
-		Thread struct {
-			ID     string `json:"id"`
-			CWD    string `json:"cwd"`
-			Status struct {
-				Type string `json:"type"`
-			} `json:"status"`
-		} `json:"thread"`
+		Thread codexThread `json:"thread"`
 	}
-	err := client.call("thread/read", map[string]any{"threadId": session.NativeID, "includeTurns": false}, &lookup)
+	err := c.call("thread/read", map[string]any{"threadId": session.NativeID, "includeTurns": false}, &lookup)
 	if err != nil {
-		return "pending"
+		return codexThread{}, err
 	}
 	root, err := filepath.EvalSymlinks(lookup.Thread.CWD)
 	relative, relErr := filepath.Rel(session.Root, root)
-	if err != nil || relErr != nil || !filepath.IsLocal(relative) || lookup.Thread.ID != session.NativeID {
+	if err != nil || relErr != nil || !filepath.IsLocal(relative) || !filepath.IsAbs(lookup.Thread.CWD) || lookup.Thread.ID != session.NativeID {
+		return codexThread{}, errCodexThreadMismatch
+	}
+	return lookup.Thread, nil
+}
+
+func codexTitle(ctx context.Context, socket string, session review.Session) (string, error) {
+	client, err := connectCodex(ctx, socket)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = client.conn.CloseNow() }()
+	thread, err := client.readThread(session)
+	if err != nil {
+		return "", err
+	}
+	// An absent field can come from an older app server. A null title is unnamed.
+	if len(thread.Name) == 0 {
+		return "", errors.New("codex app server did not report a thread name")
+	}
+	var name string
+	if err := json.Unmarshal(thread.Name, &name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+func queueCodexFeedback(client *codexRPC, session review.Session, feedback review.Feedback) string {
+	thread, err := client.readThread(session)
+	if errors.Is(err, errCodexThreadMismatch) {
 		return "failed"
+	}
+	if err != nil {
+		return "pending"
 	}
 	request := map[string]any{
 		"threadId": session.NativeID, "clientUserMessageId": feedback.ID,
@@ -149,7 +200,7 @@ func queueCodexFeedback(client *codexRPC, session review.Session, feedback revie
 	if queued.Submission.ID == "" || queued.Submission.ClientMessageID != feedback.ID {
 		return "uncertain"
 	}
-	if lookup.Thread.Status.Type == "notLoaded" {
+	if thread.Status.Type == "notLoaded" {
 		if client.call("thread/resume", map[string]any{"threadId": session.NativeID, "excludeTurns": true}, nil) != nil {
 			return "uncertain"
 		}

@@ -91,6 +91,7 @@ h1, h2, h3, p { margin: 0; }
 .rail-link[aria-current] { color: var(--accent); background: var(--selected); border-color: #3a5140; }
 .rail-link:focus-visible { outline-offset: -2px; }
 .rail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .84rem; }
+.rail-suffix { flex: none; color: var(--muted); font: .66rem/1 var(--mono); }
 .rail-home .rail-name { font-weight: 680; }
 .rail-count {
   margin-left: auto;
@@ -103,6 +104,7 @@ h1, h2, h3, p { margin: 0; }
   font: .7rem/1.25 var(--mono);
 }
 .rail-icon { position: relative; display: block; flex: 0 0 .85rem; width: .85rem; height: .72rem; }
+.provider-mark { height: .85rem; object-fit: contain; filter: invert(1); }
 .inbox-icon { border: 1px solid currentColor; border-radius: .18rem; }
 .inbox-icon::after { content: ''; position: absolute; inset: 0 .15rem .24rem; border-bottom: 1px solid currentColor; }
 .session-icon { border: 1px solid currentColor; border-radius: .15rem; opacity: .8; }

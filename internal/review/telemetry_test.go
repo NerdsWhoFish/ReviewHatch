@@ -3,6 +3,7 @@ package review
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -48,22 +49,60 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 			return []Finding{{Linter: "fixture", Blocking: true, Message: "private-fixture"}}, nil
 		},
 		Render: func(Session, Review, Delivery) (string, error) { return "private-fixture", nil },
+		LookupCodexTitle: func(context.Context, Session) (string, error) {
+			return "", errors.New("private-fixture socket failure")
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	newTestAgent(t, s, "a")
+	token := strings.Repeat("b", 32)
+	registration := Registration{
+		Agent: "codex", Name: "Fallback", Root: "/private-fixture/root", NativeID: "private-fixture-native-id",
+		Capabilities: []string{"wake"},
+	}
+	if _, err := s.Register(token, registration); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Agent(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.refreshNativeTitle(t.Context(), session)
+	stored, err := s.Agent(token)
+	if err != nil || stored.displayName() != "Fallback" {
+		t.Fatal("title lookup failure changed the fallback")
+	}
+	title := "private-fixture native title"
+	registration.NativeTitle = &title
+	if _, err := s.Register(token, registration); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/agent/v1/session/name", strings.NewReader(`{"name":"private-fixture explicit name"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rename := httptest.NewRecorder()
+	diag.Handler(s.AgentAPI()).ServeHTTP(rename, req)
+	if rename.Code != http.StatusOK {
+		t.Fatalf("rename status %d", rename.Code)
+	}
 	request := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews?private-fixture", strings.NewReader(
 		`{"requestId":"r","title":"private-fixture","kind":"edit","files":[{"path":"private-fixture.txt","after":"private-fixture"}]}`))
-	request.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("traceparent", "00-11111111111111111111111111111111-2222222222222222-01")
 	response := httptest.NewRecorder()
 	diag.Handler(s.AgentAPI()).ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("submit: %d %s", response.Code, response.Body)
 	}
-	s.deliverNext(t.Context(), func(context.Context, Session, Feedback) string { return deliveryAcknowledged })
+	var deliveredTo string
+	s.deliverNext(t.Context(), func(_ context.Context, recipient Session, _ Feedback) string {
+		deliveredTo = recipient.ID
+		return deliveryAcknowledged
+	})
+	if deliveredTo != session.ID {
+		t.Fatal("title lookup failure prevented feedback delivery")
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := diag.Shutdown(ctx); err != nil {
@@ -91,7 +130,10 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake"} {
+	for _, name := range []string{
+		"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake",
+		"POST /agent/v1/session/name", "review.session.name", "review.session.lookup_title", "review.session.report_title",
+	} {
 		if !found[name] {
 			t.Errorf("missing span %s", name)
 		}
