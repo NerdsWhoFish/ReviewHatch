@@ -1,0 +1,120 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadDefaults(t *testing.T) {
+	t.Setenv("REVIEWHATCH_PORT", "")
+	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "")
+	dir := t.TempDir()
+	cfg, err := Load(filepath.Join(dir, "local.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen.Port != "41871" || cfg.Agent.DefaultMode != "blocking" || cfg.Remote.Socket != "" {
+		t.Fatalf("unexpected config defaults: %+v", cfg)
+	}
+	if cfg.Agent.Socket != filepath.Join(dir, "data", "agent.sock") || cfg.PromptsDir != filepath.Join(dir, "prompts") {
+		t.Fatalf("unexpected runtime paths: %+v", cfg)
+	}
+}
+
+func TestLoadProfilesAndEnvironmentOverrides(t *testing.T) {
+	t.Setenv("REVIEWHATCH_PORT", "34567")
+	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+	dir := t.TempDir()
+	path := filepath.Join(dir, fileName)
+	writeConfig(t, path, `listen:
+  port: 77
+telemetry:
+  endpoint: https://other.example/v1
+agent:
+  default_mode: non-blocking
+remote:
+  origin: https://review.lan:8443/
+linters:
+  - name: example
+    command: [/usr/bin/true]
+    files: ["**/*.go"]
+language_servers:
+  - name: go
+    languageId: go
+    command: [/usr/bin/true]
+    files: ["**/*.go"]
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen.Port != "34567" || cfg.Telemetry.Endpoint != "http://127.0.0.1:4318" ||
+		cfg.Agent.DefaultMode != "non-blocking" || cfg.Remote.Origin != "https://review.lan:8443" ||
+		cfg.Remote.Socket != filepath.Join(dir, "data", "browser.sock") ||
+		len(cfg.Linters) != 1 || cfg.Linters[0].Name != "example" ||
+		len(cfg.LanguageServers) != 1 || cfg.LanguageServers[0].LanguageID != "go" {
+		t.Fatalf("config did not apply preferences: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidConfigWithoutEchoingValues(t *testing.T) {
+	t.Setenv("REVIEWHATCH_PORT", "")
+	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "")
+	cases := map[string]struct {
+		body     string
+		location string
+	}{
+		"unknown":   {"listen:\n  private-secret: text\n", "line 2"},
+		"duplicate": {"listen:\n  port: 42\n  port: 88\n", "line 3"},
+		"value":     {"listen:\n  port: [private-secret]\n", "line 2"},
+		"port":      {"listen:\n  port: private-secret\n", "listen.port"},
+		"origin":    {"remote:\n  origin: https://private-secret@host/\n", "remote.origin"},
+		"profile":   {"linters:\n  - name: lint\n    command: [private-secret]\n    files: ['*.go']\n", "linters"},
+		"document":  {"listen: {}\n---\nlisten: {}\n", "one YAML document"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), fileName)
+			writeConfig(t, path, tc.body)
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), tc.location) || strings.Contains(err.Error(), "private-secret") {
+				t.Fatalf("configuration error did not identify the entry safely: %v", err)
+			}
+		})
+	}
+}
+
+func TestAuthorizedRootRequiresExactCanonicalMatch(t *testing.T) {
+	t.Setenv("REVIEWHATCH_PORT", "")
+	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "")
+	project := t.TempDir()
+	worktree := filepath.Join(project, "another")
+	if err := os.Mkdir(worktree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), fileName)
+	writeConfig(t, path, "trusted_projects:\n  - "+project+"\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(project, link); err != nil {
+		t.Fatal(err)
+	}
+	if root, err := cfg.AuthorizedRoot(link); err != nil || root != cfg.TrustedProjects[0] {
+		t.Fatalf("approved root alias returned %q, %v", root, err)
+	}
+	if _, err := cfg.AuthorizedRoot(worktree); err == nil {
+		t.Fatal("an unrelated nested project was implicitly trusted")
+	}
+}
+
+func writeConfig(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
