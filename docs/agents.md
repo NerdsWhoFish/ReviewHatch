@@ -121,6 +121,8 @@ reviewhatch agent note --patch-file /path/to/change.patch --line 42-44 src/file.
 
 Send the same patch through the native tool. The notes attach when its review opens. The patch and file baseline must still match. Use `--side old` for a removed line. To add a review-level note, provide only the note text and omit the file and `--line`. Repeat the command to add another note for the same patch. The patch file defaults to stdin, and queued notes expire after 30 minutes.
 
+Queued agent notes stay in the review UI. Verdict feedback carries reviewer comments and lint findings.
+
 ```sh
 reviewhatch agent submit <<'JSON'
 {"requestId":"plan-1","kind":"markdown","title":"Proposed plan","markdown":"# Plan\nCheck the boundary first.","comments":[{"path":"document.md","side":"new","line":2,"body":"This is the part I would like reviewed."}]}
