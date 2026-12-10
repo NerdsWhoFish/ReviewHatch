@@ -1,0 +1,139 @@
+package agenthook
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"path/filepath"
+	"unicode/utf8"
+)
+
+type Host string
+
+const (
+	Codex  Host = "codex"
+	Claude Host = "claude"
+
+	SessionStart       = "SessionStart"
+	SessionEnd         = "SessionEnd"
+	UserPromptSubmit   = "UserPromptSubmit"
+	PreToolUse         = "PreToolUse"
+	PostToolUse        = "PostToolUse"
+	PostToolUseFailure = "PostToolUseFailure"
+	Stop               = "Stop"
+	Interrupt          = "Interrupt"
+
+	maxEventBytes = 16 << 20
+)
+
+type Event struct {
+	Host           Host            `json:"-"`
+	Name           string          `json:"hook_event_name"`
+	SessionID      string          `json:"session_id"`
+	TurnID         string          `json:"turn_id"`
+	ToolUseID      string          `json:"tool_use_id"`
+	CWD            string          `json:"cwd"`
+	ToolName       string          `json:"tool_name"`
+	ToolInput      json.RawMessage `json:"tool_input"`
+	StopHookActive bool            `json:"stop_hook_active"`
+}
+
+func Decode(host Host, input io.Reader) (Event, error) {
+	if host != Codex && host != Claude {
+		return Event{}, errors.New("unsupported agent hook host")
+	}
+	data, err := io.ReadAll(io.LimitReader(input, maxEventBytes+1))
+	if err != nil || len(data) > maxEventBytes || !utf8.Valid(data) {
+		return Event{}, errors.New("could not read native hook input within the size or encoding limit")
+	}
+	event := Event{Host: host}
+	if json.Unmarshal(data, &event) != nil {
+		return Event{}, errors.New("invalid native hook JSON")
+	}
+	if event.Name == "" || event.SessionID == "" || !filepath.IsAbs(event.CWD) {
+		return Event{}, errors.New("native hook input needs an event, session ID, and absolute working directory")
+	}
+	return event, nil
+}
+
+func (event Event) IsEdit() bool {
+	switch event.Name {
+	case PreToolUse, PostToolUse, PostToolUseFailure:
+	default:
+		return false
+	}
+	switch event.Host {
+	case Codex:
+		return event.ToolName == "apply_patch"
+	case Claude:
+		return event.ToolName == "Edit" || event.ToolName == "Write" || event.ToolName == "MultiEdit"
+	default:
+		return false
+	}
+}
+
+// EditKey stays stable between the pre- and post-tool hooks.
+func (event Event) EditKey() string {
+	if !event.IsEdit() || event.SessionID == "" || event.ToolUseID == "" {
+		return ""
+	}
+	identity, _ := json.Marshal([]string{string(event.Host), event.SessionID, event.TurnID, event.ToolUseID})
+	sum := sha256.Sum256(identity)
+	return hex.EncodeToString(sum[:])
+}
+
+// CanDeliver reports whether Respond can add context at this hook boundary.
+func (event Event) CanDeliver() bool {
+	switch event.Name {
+	case PreToolUse, PostToolUse, SessionStart, UserPromptSubmit:
+		return true
+	case PostToolUseFailure:
+		return event.Host == Claude
+	case Stop:
+		return !event.StopHookActive
+	default:
+		return false
+	}
+}
+
+type Response struct {
+	Deny     bool
+	Feedback string
+}
+
+type hookOutput struct {
+	Specific *specificOutput `json:"hookSpecificOutput,omitempty"`
+	Decision string          `json:"decision,omitempty"`
+	Reason   string          `json:"reason,omitempty"`
+}
+
+type specificOutput struct {
+	EventName                string `json:"hookEventName"`
+	PermissionDecision       string `json:"permissionDecision,omitempty"`
+	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
+	AdditionalContext        string `json:"additionalContext,omitempty"`
+}
+
+func Respond(w io.Writer, event Event, response Response) error {
+	output := hookOutput{}
+	switch {
+	case response.Deny:
+		if event.Name != PreToolUse {
+			return errors.New("only a pre-tool hook can deny a tool call")
+		}
+		output.Specific = &specificOutput{
+			EventName: event.Name, PermissionDecision: "deny", PermissionDecisionReason: response.Feedback,
+		}
+	case response.Feedback == "":
+	case !event.CanDeliver():
+		return errors.New("native hook does not accept feedback at this boundary")
+	case event.Name == Stop:
+		output.Decision, output.Reason = "block", response.Feedback
+	default:
+		// A permission override would bypass host approvals or require updatedInput.
+		output.Specific = &specificOutput{EventName: event.Name, AdditionalContext: response.Feedback}
+	}
+	return json.NewEncoder(w).Encode(output)
+}
