@@ -22,6 +22,15 @@ func TestClaudePreview(t *testing.T) {
 		{tool: "Write", args: map[string]any{"file_path": filepath.Join(root, "new.txt"), "content": ""}, want: File{Path: "new.txt", After: new("")}, valid: true},
 		{tool: "Write", args: map[string]any{"file_path": "file.txt", "content": "replacement"}, want: File{Path: "file.txt", Before: new("a\r\na\r\n"), After: new("replacement")}, valid: true},
 		{tool: "Edit", args: map[string]any{"file_path": "file.txt", "old_string": "a", "new_string": "b", "replace_all": true}, want: File{Path: "file.txt", Before: new("a\r\na\r\n"), After: new("b\r\nb\r\n")}, valid: true},
+		{
+			tool: "MultiEdit",
+			args: map[string]any{"file_path": "file.txt", "edits": []map[string]any{
+				{"old_string": "a", "new_string": "b", "replace_all": true},
+				{"old_string": "b\r\nb", "new_string": "c"},
+			}},
+			want:  File{Path: "file.txt", Before: new("a\r\na\r\n"), After: new("c\r\n")},
+			valid: true,
+		},
 		{tool: "Edit", args: map[string]any{"file_path": "file.txt", "old_string": "a", "new_string": "b"}},
 		{tool: "Edit", args: map[string]any{"file_path": "missing", "old_string": "a", "new_string": "b"}},
 		{tool: "Write", args: map[string]any{"file_path": "new.txt"}},
