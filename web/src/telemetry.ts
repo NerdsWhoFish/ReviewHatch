@@ -4,6 +4,8 @@ type Operation =
   | 'review.load'
   | 'review.decision'
   | 'session.mode'
+  | 'session.close'
+  | 'syntax.highlight'
   | 'navigation.inspect'
   | 'source.load'
 
@@ -17,6 +19,7 @@ const path = '/api/telemetry'
 const operations: Operation[] = [
   'app.render', 'inbox.load', 'review.load', 'review.decision',
   'session.mode', 'navigation.inspect', 'source.load',
+  'session.close', 'syntax.highlight',
 ]
 let telemetry: { captureError(error: unknown, operation?: string): void } | undefined
 
@@ -48,6 +51,7 @@ export function captureRequestError(url: string, error: unknown) {
   const operation: Operation = pathname === '/api/inbox' ? 'inbox.load'
     : pathname.endsWith('/decision') ? 'review.decision'
       : pathname.endsWith('/mode') ? 'session.mode'
+        : pathname.endsWith('/close') ? 'session.close'
         : pathname.endsWith('/navigate') ? 'navigation.inspect'
           : pathname.endsWith('/source') ? 'source.load'
             : 'review.load'

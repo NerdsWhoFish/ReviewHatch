@@ -1,10 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import type { Item, Mode, Session } from './review-api'
 import { errorMessage, post, statusTitle } from './review-api'
 import codexMark from './provider-marks/codex.svg'
 
 const reviewTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const nameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+export function compareSessions(a: Session, b: Session) {
+  return nameOrder.compare(a.name || a.agent, b.name || b.agent) || a.id.localeCompare(b.id)
+}
 
 export function inboxLink(session?: string | null, review?: string | null): string {
   const params = new URLSearchParams()
@@ -56,9 +61,10 @@ interface InboxNavigation {
   waiting: ReadonlyMap<string, number>
   activeSession: Session | undefined
   totalWaiting: number
+  onCloseSession: (session: Session) => void
 }
 
-export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWaiting }: InboxNavigation) {
+export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWaiting, onCloseSession }: InboxNavigation) {
   return (
     <nav className="inbox-rail" aria-label="Review inbox">
       <div className="rail-home">
@@ -74,7 +80,7 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWa
           {sessions.map(session => {
             const label = labels.get(session.id)
             const count = waiting.get(session.id) ?? 0
-            return <li key={session.id}>
+            return <li className="rail-session-row" key={session.id}>
               <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
                 href={inboxLink(session.id)} title={formatSessionLabel(label)}>
                 <ProviderMark agent={session.agent} />
@@ -82,11 +88,63 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWa
                 {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
                 {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
               </a>
+              <button type="button" className="rail-close" aria-label={'Close session ' + formatSessionLabel(label)}
+                title="Close session" onClick={() => onCloseSession(session)}>×</button>
             </li>
           })}
         </ul>
       </div>
     </nav>
+  )
+}
+
+export function ConfirmCloseSession({ session, label, onDismiss, onClosed }: {
+  session: Session
+  label: string
+  onDismiss: () => void
+  onClosed: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const panel = dialog.current
+    if (panel && !panel.open) panel.showModal()
+  }, [])
+
+  function dismiss() {
+    dialog.current?.close()
+    onDismiss()
+  }
+
+  async function closeSession() {
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await post('/api/sessions/' + encodeURIComponent(session.id) + '/close', {})
+      dialog.current?.close()
+      onClosed()
+    } catch (cause) {
+      setError(errorMessage(cause))
+      setSaving(false)
+    }
+  }
+
+  return (
+    <dialog className="session-dialog" ref={dialog} aria-labelledby="close-session-title"
+      onCancel={event => { event.preventDefault(); if (!saving) dismiss() }}>
+      <h2 id="close-session-title">Close {label}?</h2>
+      <p>The session will return when the agent submits another review. Any review already waiting stays in the Inbox.</p>
+      {error && <p className="notice" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button className="quiet-button" type="button" autoFocus disabled={saving} onClick={dismiss}>Cancel</button>
+        <button className="button" type="button" disabled={saving} onClick={() => void closeSession()}>
+          {saving ? 'Closing…' : 'Close session'}
+        </button>
+      </div>
+    </dialog>
   )
 }
 
@@ -97,6 +155,7 @@ export function MobileInboxNavigation({ sessions, labels, activeSession, waiting
       <span>Show reviews for</span>
       <select value={activeSession?.id ?? ''} onChange={event => { window.location.hash = inboxLink(event.target.value) }}>
         <option value="">All sessions</option>
+        {activeSession?.hidden && <option value={activeSession.id}>{formatSessionLabel(labels.get(activeSession.id))}</option>}
         {sessions.map(session => {
           const count = waiting.get(session.id) ?? 0
           const label = labels.get(session.id)
@@ -169,7 +228,7 @@ function ReviewGroup({ title, items, labels, scope }: {
                 <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
                   {item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
               </span>
-              <span className="status-badge" data-status={item.status}>{statusTitle(item.status)}</span>
+              <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check)}</span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}
             </a>
           </li>
@@ -179,25 +238,39 @@ function ReviewGroup({ title, items, labels, scope }: {
   )
 }
 
-export function InboxQueue({ navigation, reviews, heading, onRefresh }: {
+function isAutomaticCheck(item: Item) {
+  return item.status === 'linting' || item.status === 'check_failed' || Boolean(item.check)
+}
+
+export function InboxQueue({ navigation, reviews, recentLimit, heading, onRefresh, message }: {
   navigation: InboxNavigation
   reviews: Item[]
+  recentLimit: number
   heading: Ref<HTMLHeadingElement>
   onRefresh: () => void
+  message: string
 }) {
   const { activeSession, labels } = navigation
   const items = activeSession ? reviews.filter(item => item.sessionId === activeSession.id) : reviews
+  const waiting = items.filter(item => item.status === 'pending')
+  const recent = items.filter(item => item.status !== 'pending' && item.status !== 'linting').slice(0, recentLimit)
+  const checks = [...items.filter(item => item.status === 'linting'), ...recent.filter(isAutomaticCheck)]
 
   return (
     <section className="queue" aria-label="Review queue">
       <header className="queue-header">
         <h2 ref={heading} tabIndex={-1}>{activeSession ? formatSessionLabel(labels.get(activeSession.id)) : 'Inbox'}</h2>
-        <MobileInboxNavigation {...navigation} />
+        <div className="mobile-session-controls">
+          <MobileInboxNavigation {...navigation} />
+          {activeSession && !activeSession.hidden && <button className="quiet-button" type="button" onClick={() => navigation.onCloseSession(activeSession)}>Close session</button>}
+        </div>
         {activeSession && <SessionMode key={activeSession.id} session={activeSession} onRefresh={onRefresh} />}
       </header>
-      <ReviewGroup title="Needs review" items={items.filter(item => item.status === 'pending')} labels={labels} scope={activeSession?.id} />
-      <ReviewGroup title="Recent activity" items={items.filter(item => item.status !== 'pending')} labels={labels} scope={activeSession?.id} />
-      {items.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews for this session yet.' : 'Agent edits and annotations will appear here.'}</p>}
+      {message && <p className="confirmation" role="status">{message}</p>}
+      <ReviewGroup title="Needs review" items={waiting} labels={labels} scope={activeSession?.id} />
+      <ReviewGroup title="Automatic checks" items={checks} labels={labels} scope={activeSession?.id} />
+      <ReviewGroup title="Recent activity" items={recent.filter(item => !isAutomaticCheck(item))} labels={labels} scope={activeSession?.id} />
+      {waiting.length === 0 && checks.length === 0 && recent.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
     </section>
   )
 }

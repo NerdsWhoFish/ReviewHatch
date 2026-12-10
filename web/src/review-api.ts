@@ -9,6 +9,7 @@ export interface Session {
   agent: string
   name: string
   mode: Mode
+  hidden?: boolean
   capabilities?: string[]
 }
 
@@ -34,6 +35,7 @@ export interface Item {
   title: string
   kind: 'edit' | 'markdown'
   status: Status
+  check?: 'rejected' | 'failed'
   deliveryStatus?: string
   updatedAt: string
 }
@@ -41,6 +43,7 @@ export interface Item {
 export interface InboxData {
   sessions: Session[]
   reviews: Item[]
+  recentActivityLimit: number
 }
 
 export interface FileDiff {
@@ -92,7 +95,9 @@ export interface Navigation {
   result?: unknown
 }
 
-export function statusTitle(status: Status): string {
+export function statusTitle(status: Status, check?: Item['check']): string {
+  if (check === 'rejected') return 'Lint rejected'
+  if (check === 'failed') return 'Check failed'
   return statuses[status] ?? status.replaceAll('_', ' ')
 }
 

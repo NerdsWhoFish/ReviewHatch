@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
-import type { InboxData, Review } from './review-api'
+import { compareSessions, ConfirmCloseSession, formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
+import type { Decision, InboxData, Review, Session } from './review-api'
 import { errorMessage, request, reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
 import { captureError, startTelemetry } from './telemetry'
@@ -44,6 +44,8 @@ function App() {
   const [route, setRoute] = useState(readRoute)
   const { reviewID, sessionID } = route
   const [version, setVersion] = useState(0)
+  const [closingSession, setClosingSession] = useState<Session | null>(null)
+  const [notice, setNotice] = useState({ hash: '', message: '' })
   const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
   const inboxHeading = useRef<HTMLHeadingElement>(null)
   const mainPane = useRef<HTMLElement>(null)
@@ -66,15 +68,55 @@ function App() {
   }, [route])
 
   useEffect(() => {
-    const events = new EventSource('/api/events')
-    const changed = () => setVersion(previous => previous + 1)
-    events.addEventListener('changed', changed)
-    events.onopen = () => { setConnection('live'); changed() }
-    events.onerror = () => setConnection('reconnecting')
-    return () => events.close()
+    let stream: EventSource | undefined
+    let lastSignal = 0
+    const refresh = () => setVersion(previous => previous + 1)
+
+    function connect() {
+      stream?.close()
+      lastSignal = Date.now()
+      const events = new EventSource('/api/events')
+      stream = events
+      function alive() {
+        lastSignal = Date.now()
+        setConnection('live')
+      }
+      function changed() {
+        alive()
+        refresh()
+      }
+      events.addEventListener('changed', changed)
+      events.addEventListener('heartbeat', alive)
+      events.onopen = changed
+      events.onerror = () => { setConnection('reconnecting') }
+    }
+
+    function resume() {
+      if (document.visibilityState === 'hidden') return
+      refresh()
+      if (stream?.readyState !== EventSource.OPEN) connect()
+    }
+
+    connect()
+    const monitor = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return
+      if (stream?.readyState !== EventSource.CLOSED && Date.now() - lastSignal < 25_000) return
+      setConnection('reconnecting')
+      refresh()
+      connect()
+    }, 2_000)
+    window.addEventListener('focus', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.clearInterval(monitor)
+      window.removeEventListener('focus', resume)
+      document.removeEventListener('visibilitychange', resume)
+      stream?.close()
+    }
   }, [])
 
-  const sessions = inbox?.data?.sessions ?? []
+  const allSessions = inbox?.data?.sessions ?? []
+  const sessions = allSessions.filter(session => !session.hidden).sort(compareSessions)
   const reviews = inbox?.data?.reviews ?? []
   const waiting = new Map<string, number>()
   let totalWaiting = 0
@@ -83,11 +125,24 @@ function App() {
     waiting.set(item.sessionId, (waiting.get(item.sessionId) ?? 0) + 1)
     totalWaiting++
   }
-  const activeSession = sessions.find(session => session.id === sessionID)
-  const labels = sessionLabels(sessions)
-  const navigation = { sessions, labels, activeSession, waiting, totalWaiting }
+  const activeSession = allSessions.find(session => session.id === sessionID)
+  const labels = sessionLabels(allSessions)
+  const navigation = { sessions, labels, activeSession, waiting, totalWaiting, onCloseSession: setClosingSession }
   const current = review?.data?.id === reviewID ? review?.data : undefined
   const backTo = inboxLink(sessionID)
+
+  function completeReview(session: string, action: Decision) {
+    const hash = inboxLink(session)
+    const message = action === 'approve' ? 'Approval submitted.' : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.'
+    setNotice({ hash, message })
+    window.location.hash = hash
+  }
+
+  function closeSession() {
+    if (closingSession?.id === sessionID && !reviewID) window.location.hash = inboxLink()
+    setClosingSession(null)
+    reload()
+  }
 
   return (
     <>
@@ -102,7 +157,8 @@ function App() {
         <main className="review-area" ref={mainPane}>
           {!reviewID && <>
             {inbox?.error && <div className="review-error"><StatusNotice error={inbox.error} onRetry={reload} /></div>}
-            {inbox?.data && <InboxQueue navigation={navigation} reviews={reviews} heading={inboxHeading} onRefresh={reload} />}
+            {inbox?.data && <InboxQueue navigation={navigation} reviews={reviews} heading={inboxHeading} onRefresh={reload}
+              recentLimit={inbox.data.recentActivityLimit ?? 10} message={notice.hash === window.location.hash ? notice.message : ''} />}
             {!inbox?.data && !inbox?.error && <div className="empty-review"><p role="status">Loading inbox…</p></div>}
           </>}
           {reviewID && review?.error && <div className="review-error">
@@ -110,13 +166,17 @@ function App() {
             <StatusNotice error={review.error} onRetry={reload} />
           </div>}
           {current && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
-            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo} onRefresh={reload} />}
+            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo}
+            onRefresh={reload} onComplete={action => completeReview(current.sessionId, action)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">Opening review…</p>
           </div>}
         </main>
       </div>
+      {closingSession && <ConfirmCloseSession session={closingSession}
+        label={formatSessionLabel(labels.get(closingSession.id)) ?? closingSession.name}
+        onDismiss={() => setClosingSession(null)} onClosed={closeSession} />}
     </>
   )
 }

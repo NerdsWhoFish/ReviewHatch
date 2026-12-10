@@ -75,6 +75,15 @@ h1, h2, h3, p { margin: 0; }
 .rail-sessions h2 { padding: 0 .6rem; margin-bottom: .4rem; color: var(--muted); font-size: .72rem; font-weight: 650; }
 .rail-list, .queue-group ul { list-style: none; padding: 0; margin: 0; }
 .rail-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .18rem; }
+.rail-session-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.rail-close { width: 1.75rem; height: 2.1rem; padding: 0; border: 0; border-radius: .35rem; color: var(--muted); background: transparent; font-size: 1.1rem; cursor: pointer; }
+.rail-close:hover, .rail-close:focus-visible { color: var(--ink); background: var(--raised); }
+.session-dialog { width: min(calc(100% - 2rem), 26rem); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--line); border-radius: .65rem; color: var(--ink); background: var(--paper); }
+.session-dialog::backdrop { background: rgb(0 0 0 / .65); }
+.session-dialog h2 { font-size: 1.12rem; overflow-wrap: anywhere; }
+.session-dialog p { margin-block: .65rem; color: var(--muted); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.mobile-session-controls { display: none; }
 .rail-link {
   min-width: 0;
   display: flex;
@@ -280,6 +289,7 @@ button.line-number:hover, .inspect-line:hover { color: var(--ink); background: v
 }
 
 @media (max-width: 47.99rem) {
+  .mobile-session-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .45rem; min-width: 0; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .inbox-rail { display: none; }
   .review-area { scrollbar-gutter: auto; }

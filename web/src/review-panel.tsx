@@ -4,6 +4,9 @@ import { errorMessage, post, request, reviewURL, statusTitle } from './review-ap
 import { hunksForDiff, lineCount, linesForDiff } from './diff'
 import type { Hunk, Line } from './diff'
 import { CodeNavigation } from './code-navigation'
+import { ReviewFileTree } from './review-file-tree'
+import { SyntaxText, useSyntax } from './syntax'
+import type { SyntaxLines, SyntaxToken } from './syntax-language'
 
 interface Draft extends Comment {
   id: string
@@ -24,6 +27,23 @@ interface DraftState {
 const emptyDraft: DraftState = { comments: [], editor: null }
 const markdownPath = 'document.md'
 const linesPerPage = 140
+const desktopFiles = '(min-width: 48rem)'
+
+function useDesktopFiles() {
+  const [desktop, setDesktop] = useState(() => window.matchMedia(desktopFiles).matches)
+  useEffect(() => {
+    const media = window.matchMedia(desktopFiles)
+    const update = () => setDesktop(media.matches)
+    media.addEventListener('change', update)
+    update()
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return desktop
+}
+
+function fileHeadingID(path: string): string {
+  return 'review-file:' + encodeURIComponent(path)
+}
 
 function readDraft(key: string): DraftState {
   try {
@@ -64,13 +84,14 @@ function AnnotationCard({ annotation }: { annotation: Annotation }) {
   )
 }
 
-function LineRow({ line, path, comments, onComment, onInspect, selected }: {
+function LineRow({ line, path, comments, onComment, onInspect, selected, tokens }: {
   line: Line
   path: string
   comments: Annotation[]
   onComment?: (location: Location) => void
   onInspect: (location: Location) => void
   selected: Location | null
+  tokens?: readonly SyntaxToken[]
 }) {
   const side: Side = line.new === undefined ? 'old' : 'new'
   const number = line.new ?? line.old
@@ -102,7 +123,7 @@ function LineRow({ line, path, comments, onComment, onInspect, selected }: {
             : <span className="line-number">{after?.line}</span>}
         </div>
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
-        <code onDoubleClick={inspectSelection}>{line.text || ' '}</code>
+        <code onDoubleClick={inspectSelection}><SyntaxText text={line.text || ' '} tokens={tokens} /></code>
         <button className="inspect-line" type="button" aria-label={`Inspect ${side === 'old' ? 'before' : 'after'} line ${number}`} title="Inspect line" onClick={() => onInspect(target)}>↗</button>
       </div>
       {(line.noNewline || line.crlf && line.kind !== 'context') && (
@@ -113,7 +134,7 @@ function LineRow({ line, path, comments, onComment, onInspect, selected }: {
   )
 }
 
-function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destination }: {
+function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destination, syntax }: {
   hunk: Hunk
   path: string
   comments: Annotation[]
@@ -121,6 +142,7 @@ function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destin
   onInspect: (location: Location) => void
   selected: Location | null
   destination: Location | null
+  syntax: Record<Side, SyntaxLines | undefined>
 }) {
   const [view, setView] = useState({ page: 0, destination: null as Location | null })
   const jumpIndex = destination?.path === path && destination !== view.destination
@@ -134,23 +156,28 @@ function LineHunk({ hunk, path, comments, onComment, onInspect, selected, destin
       {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page - 1 })}>Show preceding lines</button>}
       {hunk.lines.slice(start, end).map((line, index) => (
         <LineRow key={hunk.key + start + index} line={line} path={path} comments={comments} selected={selected}
-          onComment={onComment} onInspect={onInspect} />
+          onComment={onComment} onInspect={onInspect}
+          tokens={line.new === undefined ? syntax.old?.[(line.old ?? 1) - 1] : syntax.new?.[line.new - 1]} />
       ))}
       {page < lastPage && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page + 1 })}>Show following lines</button>}
     </div>
   )
 }
 
-function FileReview({ file, comments, onComment, onInspect, selected, destination }: {
+interface FileReviewProps {
   file: FileDiff
   comments: Annotation[]
   onComment?: (location: Location) => void
   onInspect: (location: Location) => void
   selected: Location | null
   destination: Location | null
-}) {
+}
+
+function FileReview({ file, comments, onComment, onInspect, selected, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
+  const oldSyntax = useSyntax(file.path, file.before)
+  const newSyntax = useSyntax(file.path, file.after)
   const anchors = new Set(comments.filter(comment => comment.line !== undefined).map(comment => `${comment.side}:${comment.line}`))
   for (const location of [selected, destination]) {
     if (location?.path === file.path) anchors.add(`${location.side}:${location.line}`)
@@ -166,20 +193,48 @@ function FileReview({ file, comments, onComment, onInspect, selected, destinatio
   }, [file.path, destination])
 
   return (
-    <div className="diff-frame">
-      <div className="file-label"><code>{file.path}</code></div>
-      <div className="diff-content" ref={visible}>
-        {hunks.length === 0 && <p className="diff-empty">{file.after === null ? 'Empty file removed.' : 'Empty file.'}</p>}
-        {hunks.map(hunk => (
-          hunk.omitted && !expanded.has(hunk.key)
-            ? <button className="hunk-gap" type="button" key={hunk.key} onClick={() => setExpanded(previous => new Set([...previous, hunk.key]))}>
-              Show {hunk.lines.length} unchanged {hunk.lines.length === 1 ? 'line' : 'lines'}
-            </button>
-            : <LineHunk key={hunk.key} hunk={hunk} path={file.path} comments={comments} selected={selected}
-              onComment={onComment} onInspect={onInspect} destination={destination} />
-        ))}
-      </div>
+    <div className="diff-content" ref={visible}>
+      {hunks.length === 0 && <p className="diff-empty">{file.after === null ? 'Empty file removed.' : 'Empty file.'}</p>}
+      {hunks.map(hunk => (
+        hunk.omitted && !expanded.has(hunk.key)
+          ? <button className="hunk-gap" type="button" key={hunk.key} onClick={() => setExpanded(previous => new Set([...previous, hunk.key]))}>
+            Show {hunk.lines.length} unchanged {hunk.lines.length === 1 ? 'line' : 'lines'}
+          </button>
+          : <LineHunk key={hunk.key} hunk={hunk} path={file.path} comments={comments} selected={selected}
+            onComment={onComment} onInspect={onInspect} destination={destination} syntax={{ old: oldSyntax, new: newSyntax }} />
+      ))}
     </div>
+  )
+}
+
+function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boolean }) {
+  const [visited, setVisited] = useState(active)
+  const section = useRef<HTMLElement>(null)
+  const ready = active || visited || typeof IntersectionObserver === 'undefined'
+  const heading = fileHeadingID(props.file.path)
+
+  useEffect(() => {
+    if (active) {
+      setVisited(true)
+      return
+    }
+    if (ready || !section.current) return
+    const viewport = section.current.closest('.review-area')
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisited(true)
+        observer.disconnect()
+      }
+    }, { root: viewport, rootMargin: '-20px 0px 260px' })
+    observer.observe(section.current)
+    return () => observer.disconnect()
+  }, [active, ready])
+
+  return (
+    <section ref={section} className="diff-frame review-file-section" aria-labelledby={heading}>
+      <h3 className="file-label" id={heading} tabIndex={-1}><code>{props.file.path}</code></h3>
+      {ready && <FileReview {...props} />}
+    </section>
   )
 }
 
@@ -190,6 +245,7 @@ function MarkdownReview({ text, annotations, onComment }: {
 }) {
   const [page, setPage] = useState(0)
   const lines = useMemo(() => documentLines(text), [text])
+  const syntax = useSyntax(markdownPath, text)
   const start = page * linesPerPage
   return (
     <div className="diff-frame">
@@ -205,7 +261,7 @@ function MarkdownReview({ text, annotations, onComment }: {
                   ? <button className="line-number" type="button" aria-label={`Comment on document line ${line}`}
                     onClick={() => onComment({ path: markdownPath, side: 'new', line, column: 1 })}>{line}</button>
                   : <span className="line-number">{line}</span>}
-                <code>{body || ' '}</code>
+                <code><SyntaxText text={body || ' '} tokens={syntax?.[line - 1]} /></code>
               </div>
               {annotations.filter(annotation => annotation.line === line).map(annotation => <AnnotationCard key={annotation.id} annotation={annotation} />)}
             </div>
@@ -225,6 +281,7 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
 }) {
   const { path, side, line } = location
   const [content, setContent] = useState<string>()
+  const syntax = useSyntax(path, content)
   const [error, setError] = useState('')
   const selection = useRef<HTMLDivElement>(null)
   const url = reviewURL(review.id) + '/source?' + new URLSearchParams({ revision: review.revision, path, side })
@@ -259,7 +316,7 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
             <div key={number} className="markdown-line source-line" ref={number === line ? selection : null}
               tabIndex={number === line ? -1 : undefined} data-selected={number === line || undefined}>
               <span className="line-number">{number}</span>
-              <code>{body || ' '}</code>
+              <code><SyntaxText text={body || ' '} tokens={syntax?.[number - 1]} /></code>
               <button type="button" className="inspect-line" aria-label={`Inspect snapshot line ${number}`}
                 onClick={() => onInspect({ path, side, line: number, column: 1 })}>↗</button>
             </div>
@@ -288,24 +345,26 @@ function Findings({ findings, onJump }: { findings: Finding[]; onJump: (location
   )
 }
 
-export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
+export function ReviewPanel({ review, sessionLabel, backTo, onRefresh, onComplete }: {
   review: Review
   sessionLabel: string | undefined
   backTo: string
   onRefresh: () => void
+  onComplete: (action: Decision) => void
 }) {
   const storageKey = `reviewhatch:draft:${JSON.stringify([review.id, review.revision])}`
   const [draft, setDraft] = useState(() => readDraft(storageKey))
   const files = review.files ?? []
   const annotations = review.annotations ?? []
   const [path, setPath] = useState(() => files[0]?.path)
+  const desktop = useDesktopFiles()
+  const [fileJump, setFileJump] = useState<{ path: string; focus: boolean } | null>(null)
   const [selection, setSelection] = useState<Location | null>(null)
   const [destination, setDestination] = useState<Location | null>(null)
   const [snapshot, setSnapshot] = useState<Location | null>(null)
   const [inspector, setInspector] = useState<Location | null>(null)
   const [busy, setBusy] = useState<Decision | null>(null)
   const [error, setError] = useState('')
-  const [confirmation, setConfirmation] = useState('')
   const notes = useRef<HTMLElement>(null)
   const editorField = useRef<HTMLTextAreaElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -331,6 +390,43 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
     if (editing) editorField.current?.focus()
   }, [editing])
 
+  useEffect(() => {
+    if (!fileJump) return
+    const heading = document.getElementById(fileHeadingID(fileJump.path))
+    const section = heading?.closest('section')
+    if (!section) return
+    if (fileJump.focus) heading?.focus({ preventScroll: true })
+    const align = () => section.scrollIntoView({ block: 'start' })
+    align()
+    if (!desktop || typeof ResizeObserver === 'undefined' || !section.parentElement) return
+    // A nearby diff opening during the jump can move the target.
+    const observer = new ResizeObserver(align)
+    const viewport = section.closest('.review-area')
+    const manual = new AbortController()
+    const stop = () => {
+      observer.disconnect()
+      manual.abort()
+    }
+    for (const type of ['wheel', 'pointerdown', 'keydown']) {
+      viewport?.addEventListener(type, stop, { signal: manual.signal })
+    }
+    observer.observe(section.parentElement)
+    const timer = window.setTimeout(stop, 350)
+    return () => {
+      window.clearTimeout(timer)
+      stop()
+    }
+  }, [desktop, fileJump])
+
+  function selectFile(next: string, focus: boolean) {
+    setPath(next)
+    setSelection(null)
+    setDestination(null)
+    setSnapshot(null)
+    setInspector(null)
+    setFileJump({ path: next, focus })
+  }
+
   function edit(next: Editor) {
     if (editor?.body.trim()) {
       editorField.current?.focus()
@@ -343,7 +439,6 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
 
   function commentOn(target: Location | null) {
     if (!canComment) return
-    setConfirmation('')
     if (target) setSelection(target)
     edit({ target, body: editor?.body ?? '' })
   }
@@ -390,7 +485,6 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
   async function submit(action: Decision) {
     if (busy || editing) return
     setError('')
-    setConfirmation('')
     setBusy(action)
     try {
       await post(reviewURL(review.id) + '/decision', {
@@ -398,9 +492,14 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
         action,
         comments: draft.comments.map(({ path, side, line, endLine, body }) => ({ path, side, line, endLine, body })),
       })
+      try {
+        sessionStorage.removeItem(storageKey)
+      } catch {
+        // Browser storage is optional.
+      }
       setDraft(emptyDraft)
-      setConfirmation(action === 'approve' ? 'Approval submitted.' : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.')
       onRefresh()
+      onComplete(action)
     } catch (cause) {
       setError(errorMessage(cause))
       onRefresh()
@@ -429,7 +528,16 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
         {review.reason && <p className="review-reason">{review.reason}</p>}
       </header>
 
-      <div className="review-layout">
+      <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'}>
+        {file && (desktop
+          ? <ReviewFileTree files={files} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
+          : <div className="file-picker review-file-picker">
+            <label htmlFor="review-file">Files changed <span>{files.length}</span></label>
+            <select id="review-file" value={snapshot ? '' : file.path} onChange={event => selectFile(event.target.value, false)}>
+              {snapshot && <option value="" disabled>Snapshot source</option>}
+              {files.map(candidate => <option key={candidate.path}>{candidate.path}</option>)}
+            </select>
+          </div>)}
         <div className="review-source">
           <Findings findings={review.findings ?? []} onJump={jump} />
           {snapshot
@@ -438,16 +546,12 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
             : review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
               onComment={canComment ? commentOn : undefined} />
-            : file && <>
-              <div className="file-picker">
-                <label htmlFor="review-file">Files changed <span>{files.length}</span></label>
-                <select id="review-file" value={file.path} onChange={event => { setPath(event.target.value); setSelection(null); setInspector(null) }}>
-                  {files.map(candidate => <option key={candidate.path}>{candidate.path}</option>)}
-                </select>
-              </div>
-              <FileReview key={file.path} file={file} comments={annotations.filter(comment => comment.path === file.path)}
+            : file && (desktop ? files : [file]).map(candidate => (
+              <ReviewFileSection key={candidate.path} file={candidate}
+                active={candidate.path === file.path || candidate.path === destination?.path}
+                comments={annotations.filter(comment => comment.path === candidate.path)}
                 onComment={canComment ? commentOn : undefined} onInspect={inspect} selected={selection} destination={destination} />
-            </>}
+            ))}
         </div>
 
         <aside className="review-side">
@@ -494,7 +598,6 @@ export function ReviewPanel({ review, sessionLabel, backTo, onRefresh }: {
           )}
           {canComment && !editor && draft.comments.length === 0 && annotations.length === 0 && <p className="review-hint">Select a line number to leave an inline note.</p>}
           {error && <p className="notice" role="alert">{error}</p>}
-          {confirmation && <p className="confirmation" role="status">{confirmation}</p>}
           {canComment && <div className="review-actions" aria-label="Submit review">
             {pending
               ? <>
