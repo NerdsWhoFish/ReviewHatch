@@ -1,0 +1,123 @@
+export type Side = 'old' | 'new'
+export type Mode = 'blocking' | 'non-blocking'
+export type Decision = 'approve' | 'request_changes' | 'feedback'
+
+export interface Session {
+  id: string
+  agent: string
+  name: string
+  mode: Mode
+  capabilities?: string[]
+}
+
+const statuses = {
+  linting: 'Linting',
+  pending: 'Needs review',
+  released: 'Released',
+  applied: 'Applied',
+  denied: 'Denied',
+  stale: 'Stale',
+  cancelled: 'Cancelled',
+  check_failed: 'Check failed',
+  open: 'Open',
+  apply_failed: 'Apply failed',
+} as const
+
+export type Status = keyof typeof statuses
+
+export interface Item {
+  id: string
+  sessionId: string
+  revision: string
+  title: string
+  kind: 'edit' | 'markdown'
+  status: Status
+  deliveryStatus?: string
+  updatedAt: string
+}
+
+export interface InboxData {
+  sessions: Session[]
+  reviews: Item[]
+}
+
+export interface FileDiff {
+  path: string
+  before: string | null
+  after: string | null
+}
+
+export interface Comment {
+  path?: string
+  side?: Side
+  line?: number
+  endLine?: number
+  body: string
+}
+
+export interface Annotation extends Comment {
+  id: string
+  author: 'agent' | 'human'
+}
+
+export interface Finding {
+  linter: string
+  path?: string
+  line?: number
+  column?: number
+  rule?: string
+  severity?: string
+  message: string
+}
+
+export interface Review extends Item {
+  files: FileDiff[]
+  markdown?: string
+  annotations: Annotation[]
+  findings: Finding[]
+  reason?: string
+}
+
+export interface Location {
+  path: string
+  side: Side
+  line: number
+  column: number
+}
+
+export interface Navigation {
+  actions?: string[]
+  result?: unknown
+}
+
+export function statusTitle(status: Status): string {
+  return statuses[status] ?? status.replaceAll('_', ' ')
+}
+
+export function reviewURL(id: string): string {
+  return '/api/reviews/' + encodeURIComponent(id)
+}
+
+export async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const timeout = AbortSignal.timeout(12_000)
+  const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  const response = await fetch(url, { ...options, signal })
+  if (!response.ok) {
+    const detail: unknown = await response.json().catch(() => undefined)
+    const description = typeof detail === 'object' && detail !== null && 'error' in detail && typeof detail.error === 'string'
+      ? detail.error
+      : `Request failed (HTTP ${response.status}).`
+    throw new Error(description)
+  }
+  if (response.status === 204) return undefined as T
+  return await response.json() as T
+}
+
+export async function post<T>(url: string, data: unknown, signal?: AbortSignal): Promise<T> {
+  return request<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal })
+}
+
+export function errorMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.name !== 'TypeError') return cause.message
+  return 'Could not reach ReviewHatch. Check your connection and try again.'
+}
