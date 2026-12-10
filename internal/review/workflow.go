@@ -18,7 +18,7 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	}
 	ctx, span := s.ops.Tracer.Start(ctx, "review.intake")
 	defer span.End()
-	item, isNew, err := s.begin(session, proposal)
+	item, isNew, err := s.begin(ctx, session, proposal)
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -77,13 +77,13 @@ func validProposal(p Proposal) bool {
 	return size <= 8<<20
 }
 
-func (s *Service) begin(session Session, p Proposal) (storedReview, bool, error) {
+func (s *Service) begin(ctx context.Context, session Session, p Proposal) (storedReview, bool, error) {
 	var item storedReview
 	isNew := false
 	revision := proposalDigest(p)
 	key := session.ID + ":" + p.RequestID
 	s.mu.Lock()
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		id, err := get[string](tx, requests, key)
 		if err == nil {
 			item, err = get[storedReview](tx, reviews, id)
@@ -136,7 +136,7 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		current, err := get[storedReview](tx, reviews, item.ID)
 		if err != nil {
 			return err
@@ -144,7 +144,7 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 		if current.Status != Linting {
 			return nil
 		}
-		current.Findings = findings
+		current.Findings = append([]Finding{}, findings...)
 		event := ""
 		switch {
 		case failure != nil:
@@ -172,10 +172,10 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 	return err
 }
 
-func (s *Service) Decide(id string, verdict Decision) (Review, error) {
+func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Review, error) {
 	s.mu.Lock()
 	var item storedReview
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		var err error
 		item, err = get[storedReview](tx, reviews, id)
 		if err != nil {
@@ -232,7 +232,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review) 
 		stale = s.ops.Baseline(session, current) != nil
 	}
 	result := Verdict{ID: current.ID, Revision: current.Revision}
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

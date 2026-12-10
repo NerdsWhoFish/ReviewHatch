@@ -1,3 +1,5 @@
 # ReviewHatch feedback
 
-ReviewHatch has feedback ready to pick up for delivery {{.DeliveryID}}.
+ReviewHatch is delivering feedback for {{.DeliveryID}}.
+
+{{.Feedback}}

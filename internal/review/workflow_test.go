@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 type submission struct {
@@ -108,7 +110,7 @@ func TestReviewDecisionsAndDeliveryRecovery(t *testing.T) {
 	decisions := make(chan error, 2)
 	for range 2 {
 		go func() {
-			_, err := s.Decide(one.ID, decision)
+			_, err := s.Decide(ctx, one.ID, decision)
 			decisions <- err
 		}()
 	}
@@ -129,7 +131,7 @@ func TestReviewDecisionsAndDeliveryRecovery(t *testing.T) {
 	if err := s.ReportApply(a, one.ID, one.Revision, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Decide(two.ID, Decision{Revision: two.Revision, Action: "request_changes"}); err != nil {
+	if _, err := s.Decide(ctx, two.ID, Decision{Revision: two.Revision, Action: "request_changes"}); err != nil {
 		t.Fatal(err)
 	}
 	denied := <-second
@@ -228,7 +230,7 @@ func TestCancelledReviewAndAsynchronousAnnotations(t *testing.T) {
 	if result := <-waiting; !errors.Is(result.err, context.Canceled) {
 		t.Fatalf("cancellation: %+v", result)
 	}
-	if _, err := s.Decide(item.ID, Decision{Revision: item.Revision, Action: "approve"}); !errors.Is(err, ErrConflict) {
+	if _, err := s.Decide(t.Context(), item.ID, Decision{Revision: item.Revision, Action: "approve"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("approved a cancelled review: %v", err)
 	}
 	doc, err := s.Submit(t.Context(), a, Proposal{RequestID: "markdown", Kind: "markdown", Title: "Plan",
@@ -236,9 +238,71 @@ func TestCancelledReviewAndAsynchronousAnnotations(t *testing.T) {
 	if err != nil || doc.Status != Open || doc.Released {
 		t.Fatalf("annotation blocked or changed permissions: %+v %v", doc, err)
 	}
-	updated, err := s.Decide(doc.ID, Decision{Revision: doc.Revision, Action: "feedback", Comments: []Comment{{Body: "Reviewed"}}})
+	updated, err := s.Decide(t.Context(), doc.ID, Decision{Revision: doc.Revision, Action: "feedback", Comments: []Comment{{Body: "Reviewed"}}})
 	if err != nil || updated.Status != Open || len(updated.Annotations) != 2 ||
 		updated.Annotations[0].Author != "agent" || updated.Annotations[1].Author != "human" {
 		t.Fatalf("annotation feedback: %+v %v", updated, err)
+	}
+}
+
+func TestWakeKeepsInvalidTemplatesPendingAndRecordsAnUnavailableSession(t *testing.T) {
+	renderFails := true
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot: filepath.Abs,
+		Render: func(_ Session, _ Review, item Delivery) (string, error) {
+			if renderFails {
+				return "", errors.New("template missing")
+			}
+			if item.Event == "wake" {
+				return "wake: " + item.Rendered, nil
+			}
+			return "operator template feedback", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	session := newTestAgent(t, s, "a")
+	item, err := s.Submit(t.Context(), session, Proposal{RequestID: "note", Kind: "markdown", Title: "Note", Markdown: "# Note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Decide(t.Context(), item.ID, Decision{Revision: item.Revision, Action: "feedback", Comments: []Comment{{Body: "review"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deliverNext(t.Context(), func(context.Context, Session, Feedback) string {
+		t.Fatal("wake skipped a missing event template")
+		return deliveryFailed
+	})
+	if current, _ := s.Review(item.ID); current.DeliveryStatus != deliveryPending {
+		t.Fatalf("missing template changed delivery: %+v", current)
+	}
+	renderFails = false
+	for range 6 {
+		var record Delivery
+		err = s.db.Update(func(tx *bolt.Tx) error {
+			if err := each(tx, deliveries, func(value Delivery) error {
+				record = value
+				return nil
+			}); err != nil {
+				return err
+			}
+			record.ClaimedAt = time.Time{}
+			return put(tx, deliveries, record.ID, record)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.deliverNext(t.Context(), func(_ context.Context, agent Session, feedback Feedback) string {
+			if agent.ID != session.ID || feedback.ID != record.ID || feedback.Text != "wake: operator template feedback" {
+				t.Errorf("unexpected wake: %+v", feedback)
+			}
+			return deliveryPending
+		})
+	}
+	if current, _ := s.Review(item.ID); current.DeliveryStatus != deliveryFailed {
+		t.Fatalf("permanently unavailable session: %+v", current)
 	}
 }

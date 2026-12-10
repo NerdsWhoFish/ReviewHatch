@@ -1,0 +1,199 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/browsertelemetry"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/prompts"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/server"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/telemetry"
+	"github.com/NerdsWhoFish/ReviewHatch/web"
+	"golang.org/x/sync/errgroup"
+)
+
+func serveWith(logger *slog.Logger) func(context.Context, config.Config) error {
+	return func(ctx context.Context, cfg config.Config) error {
+		return serve(ctx, logger, cfg)
+	}
+}
+
+func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
+	loopback, err := server.Listen(cfg.Listen.Port)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = loopback.Close() }()
+	if _, err := os.Lstat(cfg.PromptsDir); errors.Is(err, os.ErrNotExist) {
+		if err := (prompts.Library{Dir: cfg.PromptsDir}).Seed(); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	diagnostics, err := telemetry.New(ctx, logger, cfg.Telemetry.Endpoint)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := diagnostics.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("OpenTelemetry shutdown could not flush all signals")
+		}
+	}()
+	ops := reviewOperations(cfg)
+	ops.Logger, ops.Tracer = diagnostics.Logger(), diagnostics.Tracer()
+	service, err := review.OpenService(cfg.DataDir, ops)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = service.Close() }()
+	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "snapshots"), 0700); err != nil {
+		return err
+	}
+
+	agent, err := server.ListenUnix(cfg.Agent.Socket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = agent.Close() }()
+	browserSignals, err := browsertelemetry.New(browsertelemetry.Config{
+		URL: cfg.Telemetry.BrowserEndpoint, Origin: cfg.Telemetry.BrowserOrigin, Version: appVersion(),
+		Environment: cfg.Telemetry.BrowserEnvironment, Logger: diagnostics.Logger(), Tracer: diagnostics.Tracer(),
+	})
+	if err != nil {
+		return err
+	}
+	frontend := http.NewServeMux()
+	frontend.Handle("/api/telemetry", browserSignals)
+	frontend.Handle("/", server.Handler(web.Assets()))
+	group, run := errgroup.WithContext(ctx)
+	start := func(listener net.Listener, handler http.Handler) {
+		group.Go(func() error {
+			return server.Serve(run, listener, diagnostics.Handler(handler))
+		})
+	}
+	if cfg.Remote.Origin != "" {
+		origin, err := url.Parse(cfg.Remote.Origin)
+		if err != nil {
+			return err
+		}
+		remote, err := server.ListenUnix(cfg.Remote.Socket)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = remote.Close() }()
+		start(remote, service.Browser(frontend, origin))
+	}
+	start(loopback, service.Browser(frontend, nil))
+	start(agent, service.AgentAPI())
+	group.Go(func() error {
+		service.Deliver(run, func(ctx context.Context, session review.Session, feedback review.Feedback) string {
+			return wakeAgent(ctx, cfg.Agent.CodexSocket, session, feedback)
+		})
+		return nil
+	})
+	logger.Info("ReviewHatch is listening", "url", "http://"+loopback.Addr().String())
+	return group.Wait()
+}
+
+func appVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "development"
+}
+
+func reviewOperations(cfg config.Config) review.Operations {
+	snapshotPath := func(item review.Review) string {
+		return filepath.Join(cfg.DataDir, "snapshots", item.ID)
+	}
+	return review.Operations{
+		DefaultMode:   cfg.Agent.DefaultMode,
+		AuthorizeRoot: cfg.AuthorizedRoot,
+		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				return nil, err
+			}
+			snapshot, err := reviewtools.CaptureAt(snapshotPath(item), toRevision(session, item))
+			if err != nil {
+				return nil, err
+			}
+			findings, err := reviewtools.Lint(ctx, snapshot, cfg.Linters)
+			results := make([]review.Finding, 0, len(findings))
+			for _, finding := range findings {
+				results = append(results, review.Finding(finding))
+			}
+			return results, err
+		},
+		Baseline: func(session review.Session, item review.Review) error {
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				return err
+			}
+			return reviewtools.CheckBaseline(toRevision(session, item))
+		},
+		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
+			return renderFeedback(cfg.PromptsDir, session, item, delivery)
+		},
+		Navigate: func(ctx context.Context, session review.Session, item review.Review, input review.Navigation) (any, error) {
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				return nil, review.ErrForbidden
+			}
+			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
+			if err != nil {
+				return nil, review.ErrNotFound
+			}
+			return reviewtools.Navigate(ctx, snapshot, cfg.LanguageServers, reviewtools.NavigationRequest{
+				Path: input.Path, Side: input.Side, Line: input.Line, Column: input.Column, Action: input.Action, NewName: input.NewName,
+			})
+		},
+		ReadSource: func(_ context.Context, session review.Session, item review.Review, side, path string) (string, error) {
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				return "", review.ErrForbidden
+			}
+			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
+			if err != nil {
+				return "", review.ErrNotFound
+			}
+			source, err := snapshot.ReadFile(side, path)
+			if err != nil {
+				return "", review.ErrNotFound
+			}
+			return string(source), nil
+		},
+	}
+}
+
+func toRevision(session review.Session, item review.Review) reviewtools.Revision {
+	revision := reviewtools.Revision{Root: session.Root, Files: make([]reviewtools.File, 0, len(item.Files))}
+	for _, file := range item.Files {
+		revision.Files = append(revision.Files, reviewtools.File(file))
+	}
+	return revision
+}
+
+func renderFeedback(dir string, session review.Session, item review.Review, delivery review.Delivery) (string, error) {
+	vars := prompts.Variables{SessionID: session.ID, ReviewID: item.ID, Revision: item.Revision,
+		DeliveryID: delivery.ID, Message: item.Reason, Feedback: delivery.Rendered}
+	for _, comment := range delivery.Comments {
+		vars.Comments = append(vars.Comments, prompts.Comment{Path: comment.Path, Side: comment.Side,
+			Line: comment.Line, EndLine: comment.EndLine, Text: comment.Body})
+	}
+	for _, finding := range item.Findings {
+		vars.Findings = append(vars.Findings, prompts.Finding{Linter: finding.Linter, File: finding.Path,
+			Line: finding.Line, Column: finding.Column, Rule: finding.Rule, Severity: finding.Severity, Message: finding.Message})
+	}
+	return (prompts.Library{Dir: dir}).Render(prompts.Event(delivery.Event), vars)
+}

@@ -147,6 +147,33 @@ func TestRuntimeWithoutExportStillLogs(t *testing.T) {
 	}
 }
 
+func TestCollectorFailureDoesNotBlockApplicationRequests(t *testing.T) {
+	calls := make(chan string, 10)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case calls <- r.URL.Path:
+		default:
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer collector.Close()
+	runtime, err := New(t.Context(), slog.New(slog.DiscardHandler), collector.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	runtime.Handler(healthMux()).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("health status = %d", response.Code)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_ = runtime.Shutdown(ctx)
+	if len(calls) == 0 {
+		t.Fatal("the unavailable collector was not exercised")
+	}
+}
+
 func healthMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {

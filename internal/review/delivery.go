@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -34,7 +35,8 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 	defer span.End()
 	var selected Delivery
 	var rendered string
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	s.mu.Lock()
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -52,7 +54,8 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 			}
 		} else {
 			if err := each(tx, deliveries, func(item Delivery) error {
-				if item.SessionID == session.ID && claimable(item) && (selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
+				if item.SessionID == session.ID && !s.waiters[item.ReviewID] && claimable(item) &&
+					(selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
 					selected = item
 				}
 				return nil
@@ -74,6 +77,7 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 		selected.State, selected.ClaimedAt = deliveryClaimed, time.Now().UTC()
 		return saveDelivery(tx, selected)
 	})
+	s.mu.Unlock()
 	if err == nil {
 		s.changed()
 		return Feedback{ID: selected.ID, Text: rendered}, nil
@@ -82,8 +86,25 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 	return Feedback{}, err
 }
 
+func (s *Service) WaitFeedback(ctx context.Context, session Session, wait time.Duration) (Feedback, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		changed := s.Changed()
+		item, err := s.ClaimFeedback(ctx, session, "")
+		if !errors.Is(err, ErrNotFound) {
+			return item, err
+		}
+		select {
+		case <-ctx.Done():
+			return Feedback{}, ErrNotFound
+		case <-changed:
+		}
+	}
+}
+
 func claimable(d Delivery) bool {
-	return d.State == deliveryPending || d.State == deliveryNotified || d.State == deliveryWaking
+	return d.State == deliveryPending || d.State == deliveryNotified
 }
 
 func (s *Service) AckFeedback(session Session, id, state string) error {
@@ -143,7 +164,7 @@ func (s *Service) Deliver(ctx context.Context, wake WakeFunc) {
 func (s *Service) deliverNext(ctx context.Context, wake WakeFunc) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.feedback.wake")
 	defer span.End()
-	session, delivery, body, err := s.reserveWake()
+	session, delivery, body, err := s.reserveWake(ctx)
 	if err != nil {
 		s.ops.Logger.WarnContext(ctx, "Could not reserve review feedback")
 		return
@@ -153,11 +174,14 @@ func (s *Service) deliverNext(ctx context.Context, wake WakeFunc) {
 	}
 	state := wake(ctx, session, Feedback{ID: delivery.ID, Text: body})
 	switch state {
-	case deliveryNotified, deliveryFailed, deliveryUncertain, deliveryPending:
+	case deliveryAcknowledged, deliveryNotified, deliveryFailed, deliveryUncertain, deliveryPending:
 	default:
 		state = deliveryUncertain
 	}
-	if err := s.db.Update(func(tx *bolt.Tx) error {
+	if state == deliveryFailed || state == deliveryUncertain {
+		span.SetStatus(codes.Error, "")
+	}
+	if err := s.write(ctx, func(tx *bolt.Tx) error {
 		current, err := get[Delivery](tx, deliveries, delivery.ID)
 		if err != nil {
 			return err
@@ -176,7 +200,7 @@ func (s *Service) deliverNext(ctx context.Context, wake WakeFunc) {
 	s.changed()
 }
 
-func (s *Service) reserveWake() (Session, Delivery, string, error) {
+func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, error) {
 	var session Session
 	var chosen Delivery
 	var body string
@@ -185,7 +209,7 @@ func (s *Service) reserveWake() (Session, Delivery, string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		now := time.Now()
 		if err := each(tx, deliveries, func(item Delivery) error {
 			if item.State != deliveryPending || s.waiters[item.ReviewID] || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
@@ -217,9 +241,12 @@ func (s *Service) reserveWake() (Session, Delivery, string, error) {
 		}
 		event := chosen
 		event.Event = "wake"
-		body, err = s.ops.Render(session, review.Review, event)
+		event.Rendered, err = s.ops.Render(session, review.Review, chosen)
+		if err == nil {
+			body, err = s.ops.Render(session, review.Review, event)
+		}
 		if err != nil {
-			chosen.ClaimedAt = now.UTC()
+			chosen.ClaimedAt = now.UTC().Add(5 * time.Second)
 			chosen.Attempt = max(chosen.Attempt, 1)
 			if err := put(tx, deliveries, chosen.ID, chosen); err != nil {
 				return err

@@ -55,7 +55,7 @@ func (event Event) Prepare(approvedRoot string) ([]File, error) {
 			Command string `json:"command"`
 		}
 		if json.Unmarshal(event.ToolInput, &input) != nil || input.Command == "" {
-			return nil, errors.New("Codex edit requires an apply_patch command")
+			return nil, errors.New("codex edit requires an apply_patch command")
 		}
 		return workspace.previewPatch(input.Command)
 	}
@@ -160,19 +160,19 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 	}
 	if tool == "Write" {
 		if input.Content == nil || len(*input.Content) > remaining || strings.ContainsRune(*input.Content, 0) {
-			return nil, errors.New("Claude Write needs text content within the preview size limit")
+			return nil, errors.New("write tool needs text content within the preview size limit")
 		}
 		return []File{{Path: path, Before: before, After: input.Content}}, nil
 	}
 	if before == nil {
-		return nil, errors.New("Claude Edit requires an existing text file")
+		return nil, errors.New("edit tool requires an existing text file")
 	}
 	edits := input.Edits
 	if tool == "Edit" {
 		edits = []claudeReplacement{input.claudeReplacement}
 	}
 	if len(edits) == 0 || len(edits) > maxFiles {
-		return nil, errors.New("Claude Edit needs replacement text")
+		return nil, errors.New("edit tool needs replacement text")
 	}
 	after := *before
 	for _, replacement := range edits {
@@ -186,14 +186,14 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 
 func (r claudeReplacement) apply(before string, limit int) (string, error) {
 	if r.Old == nil || *r.Old == "" || r.New == nil || strings.ContainsRune(*r.New, 0) {
-		return "", errors.New("Claude Edit requires a nonempty exact match and replacement text")
+		return "", errors.New("edit tool requires a nonempty exact match and replacement text")
 	}
 	matches := strings.Count(before, *r.Old)
 	if matches == 0 || (!r.All && matches != 1) {
-		return "", errors.New("Claude Edit text does not match the file unambiguously")
+		return "", errors.New("edit tool text does not match the file unambiguously")
 	}
 	if int64(len(before))+int64(matches)*int64(len(*r.New)-len(*r.Old)) > int64(limit) {
-		return "", errors.New("Claude Edit exceeds the preview size limit")
+		return "", errors.New("edit tool exceeds the preview size limit")
 	}
 	return strings.ReplaceAll(before, *r.Old, *r.New), nil
 }

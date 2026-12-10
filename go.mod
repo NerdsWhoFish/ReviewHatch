@@ -3,6 +3,7 @@ module github.com/NerdsWhoFish/ReviewHatch
 go 1.27.5
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/urfave/cli/v3 v3.14.0
 	go.etcd.io/bbolt v1.5.1
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.1
@@ -17,6 +18,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.opentelemetry.io/proto/otlp v1.11.0
 	go.yaml.in/yaml/v3 v3.0.6
+	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.12
 )
 

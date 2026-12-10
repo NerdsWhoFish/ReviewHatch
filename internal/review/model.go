@@ -127,6 +127,7 @@ type Delivery struct {
 	CreatedAt time.Time `json:"createdAt"`
 	ClaimedAt time.Time `json:"claimedAt,omitempty"`
 	Attempt   int       `json:"attempt"`
+	Rendered  string    `json:"-"`
 }
 
 type Feedback struct {

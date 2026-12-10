@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,18 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	"go.opentelemetry.io/otel/codes"
 )
+
+func (s *Service) write(ctx context.Context, mutate func(*bolt.Tx) error) error {
+	_, span := s.ops.Tracer.Start(ctx, "review.storage.write")
+	defer span.End()
+	err := s.db.Update(mutate)
+	if err != nil {
+		span.SetStatus(codes.Error, "")
+	}
+	return err
+}
 
 var (
 	errMissing  = errors.New("record not found")

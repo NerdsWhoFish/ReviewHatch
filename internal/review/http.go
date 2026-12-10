@@ -26,7 +26,7 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 		if !decode(w, r, &decision) {
 			return
 		}
-		item, err := s.Decide(r.PathValue("id"), decision)
+		item, err := s.Decide(r.Context(), r.PathValue("id"), decision)
 		reply(w, item, err)
 	})
 	mux.HandleFunc("POST /api/sessions/{id}/mode", func(w http.ResponseWriter, r *http.Request) {
@@ -157,9 +157,19 @@ func (s *Service) AgentAPI() http.Handler {
 	}))
 	mux.HandleFunc("POST /agent/v1/feedback/claim", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
 		var input struct {
-			ID string `json:"id"`
+			ID          string `json:"id"`
+			WaitSeconds int    `json:"waitSeconds"`
 		}
 		if decode(w, r, &input) {
+			if input.WaitSeconds < 0 || input.WaitSeconds > 30 || (input.WaitSeconds > 0 && input.ID != "") {
+				reply(w, nil, ErrInvalid)
+				return
+			}
+			if input.WaitSeconds > 0 {
+				value, err := s.WaitFeedback(r.Context(), session, time.Duration(input.WaitSeconds)*time.Second)
+				reply(w, value, err)
+				return
+			}
 			value, err := s.ClaimFeedback(r.Context(), session, input.ID)
 			reply(w, value, err)
 		}

@@ -18,6 +18,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -92,6 +93,14 @@ func newExporters(ctx context.Context, base *url.URL) (sdktrace.SpanExporter, sd
 
 func (r *Runtime) Handler(next http.Handler) http.Handler {
 	return observeHTTP(next, r.logger, r.traces.Tracer(serviceName), r.duration)
+}
+
+func (r *Runtime) Tracer() trace.Tracer {
+	return r.traces.Tracer(serviceName)
+}
+
+func (r *Runtime) Logger() *slog.Logger {
+	return r.logger
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {

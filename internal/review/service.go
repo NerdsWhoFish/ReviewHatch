@@ -149,6 +149,7 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 	digest := tokenDigest(token)
 	key := tokenDigest(data.Agent + "\x00" + data.NativeID + "\x00" + root)
 	var session Session
+	isNew := false
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		id, found := get[string](tx, sessionKeys, key)
 		if found == nil {
@@ -175,9 +176,10 @@ func (s *Service) Register(token string, data Registration) (Session, error) {
 		if err := put(tx, sessionKeys, key, session.ID); err != nil {
 			return err
 		}
+		isNew = true
 		return put(tx, credentials, digest, session.ID)
 	})
-	if err == nil {
+	if err == nil && isNew {
 		s.changed()
 	}
 	return session.public(), err

@@ -5,10 +5,14 @@ listen:
 # Set endpoint to enable OTLP export, or use REVIEWHATCH_OTLP_ENDPOINT.
 telemetry:
   endpoint: ""
+  # browser_endpoint: https://approved-collector.example/collect/reviewhatch
+  # browser_origin: https://remote-agents.lan
+  # browser_environment: local
 
 agent:
   default_mode: blocking
   # socket: /absolute/path/to/agent.sock
+  # codex_socket: /absolute/path/to/codex-app-server.sock
 
 # List exact, existing project roots for agent registration and tool execution.
 trusted_projects: []

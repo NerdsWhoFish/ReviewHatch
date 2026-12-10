@@ -52,6 +52,7 @@ type Variables struct {
 	Comments   []Comment
 	Findings   []Finding
 	Message    string
+	Feedback   string
 }
 
 type identifiers struct {
@@ -80,6 +81,7 @@ type operationalVariables struct {
 
 type wakeVariables struct {
 	DeliveryID string
+	Feedback   string
 }
 
 type Library struct {
@@ -168,6 +170,9 @@ func (library Library) Render(event Event, vars Variables) (string, error) {
 	if rendered == "" {
 		return "", promptError(event, name, "prompt is empty")
 	}
+	if event == Wake && vars.Feedback != "" && !strings.Contains(rendered, vars.Feedback) {
+		return "", promptError(event, name, "wake template must include the rendered feedback")
+	}
 	return rendered, nil
 }
 
@@ -186,7 +191,7 @@ func prompt(event Event, vars Variables) (string, any) {
 	case OperationalMessage:
 		return "operational-message.md", operationalVariables{identifiers: ids, Message: vars.Message}
 	case Wake:
-		return "wake.md", wakeVariables{DeliveryID: vars.DeliveryID}
+		return "wake.md", wakeVariables{DeliveryID: vars.DeliveryID, Feedback: vars.Feedback}
 	default:
 		return "", nil
 	}

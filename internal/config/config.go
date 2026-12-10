@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/NerdsWhoFish/ReviewHatch/internal/browsertelemetry"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 	"go.yaml.in/yaml/v3"
 )
@@ -28,12 +29,16 @@ type Listen struct {
 }
 
 type Telemetry struct {
-	Endpoint string `yaml:"endpoint"`
+	Endpoint           string `yaml:"endpoint"`
+	BrowserEndpoint    string `yaml:"browser_endpoint"`
+	BrowserOrigin      string `yaml:"browser_origin"`
+	BrowserEnvironment string `yaml:"browser_environment"`
 }
 
 type Agent struct {
 	Socket      string `yaml:"socket"`
 	DefaultMode string `yaml:"default_mode"`
+	CodexSocket string `yaml:"codex_socket"`
 }
 
 type Remote struct {
@@ -189,6 +194,12 @@ func (cfg *Config) validate() error {
 	}
 	if cfg.Telemetry.Endpoint != "" && !validURL(cfg.Telemetry.Endpoint, false) {
 		return errors.New("telemetry.endpoint: expected an HTTP or HTTPS URL without credentials, query, or fragment")
+	}
+	if _, err := browsertelemetry.New(browsertelemetry.Config{URL: cfg.Telemetry.BrowserEndpoint, Origin: cfg.Telemetry.BrowserOrigin}); err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	if cfg.Agent.CodexSocket != "" && !absolutePath(cfg.Agent.CodexSocket) {
+		return errors.New("agent.codex_socket: expected an absolute socket path")
 	}
 	if cfg.Agent.DefaultMode != "blocking" && cfg.Agent.DefaultMode != "non-blocking" {
 		return errors.New("agent.default_mode: expected blocking or non-blocking")

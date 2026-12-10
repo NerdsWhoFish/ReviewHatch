@@ -42,13 +42,14 @@ func TestRenderLintFindingFields(t *testing.T) {
 	}
 }
 
-func TestRenderWakeOnlyExposesDeliveryID(t *testing.T) {
+func TestRenderWakeExposesOnlyItsDeliveryAndRenderedFeedback(t *testing.T) {
 	library := Library{Dir: t.TempDir()}
 	if err := library.Seed(); err != nil {
 		t.Fatal(err)
 	}
 	input := Variables{
 		DeliveryID: "delivery-1",
+		Feedback:   "Rendered review.",
 		SessionID:  "session-private",
 		ReviewID:   "review-private",
 		Revision:   "revision-private",
@@ -56,7 +57,8 @@ func TestRenderWakeOnlyExposesDeliveryID(t *testing.T) {
 		Findings:   []Finding{{Message: "finding-private"}},
 		Message:    "message-private",
 	}
-	if got, err := library.Render(Wake, input); err != nil || !strings.Contains(got, "delivery-1") || strings.Contains(got, "private") {
+	if got, err := library.Render(Wake, input); err != nil || !strings.Contains(got, "delivery-1") ||
+		!strings.Contains(got, input.Feedback) || strings.Contains(got, "private") {
 		t.Fatalf("default wake rendered %q, %v", got, err)
 	}
 	if got, err := library.Render(Wake, Variables{}); err == nil || got != "" {
@@ -64,8 +66,12 @@ func TestRenderWakeOnlyExposesDeliveryID(t *testing.T) {
 	}
 	path := filepath.Join(library.Dir, "wake.md")
 	writePrompt(t, path, `{{printf "%+v" .}}`)
-	if got, err := library.Render(Wake, input); err != nil || got != "{DeliveryID:delivery-1}" {
+	if got, err := library.Render(Wake, input); err != nil || got != "{DeliveryID:delivery-1 Feedback:Rendered review.}" {
 		t.Fatalf("wake exposed unexpected variables: %q, %v", got, err)
+	}
+	writePrompt(t, path, "{{.DeliveryID}}")
+	if got, err := library.Render(Wake, input); err == nil || got != "" {
+		t.Fatalf("wake omitted feedback: %q, %v", got, err)
 	}
 }
 

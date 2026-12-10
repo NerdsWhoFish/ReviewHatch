@@ -1,0 +1,93 @@
+package review
+
+import (
+	"bufio"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestBrowserAndAgentTrustBoundaries(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	session := newTestAgent(t, s, "a")
+	origin, _ := url.Parse("https://review.example.test")
+	browser := s.Browser(http.NotFoundHandler(), origin)
+	modePath := "/api/sessions/" + session.ID + "/mode"
+	for _, tc := range []struct {
+		method, path, host, identity, origin string
+		status                               int
+	}{
+		{"GET", "/", origin.Host, "", "", 401},
+		{"GET", "/api/inbox", origin.Host, "", "", 401},
+		{"GET", "/api/events", origin.Host, "", "", 401},
+		{"GET", "/api/inbox", "wrong.example.test", "reviewer", "", 401},
+		{"GET", "/api/inbox", origin.Host, "reviewer", "", 200},
+		{"POST", modePath, origin.Host, "reviewer", "", 403},
+		{"POST", modePath, origin.Host, "reviewer", "https://wrong.example.test", 403},
+		{"POST", modePath, origin.Host, "reviewer", origin.String(), 200},
+		{"POST", "/agent/v1/feedback/claim", origin.Host, "reviewer", origin.String(), 404},
+	} {
+		req := httptest.NewRequest(tc.method, "https://"+tc.host+tc.path, strings.NewReader(`{"mode":"non-blocking"}`))
+		req.Header.Set("X-ReviewHatch-User", tc.identity)
+		req.Header.Set("Origin", tc.origin)
+		resp := httptest.NewRecorder()
+		browser.ServeHTTP(resp, req)
+		if resp.Code != tc.status {
+			t.Errorf("%s %s: status %d, want %d", tc.method, tc.path, resp.Code, tc.status)
+		}
+	}
+	local := s.Browser(http.NotFoundHandler(), nil)
+	resp := httptest.NewRecorder()
+	local.ServeHTTP(resp, httptest.NewRequest("GET", "http://review.example.test/api/inbox", nil))
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("loopback accepted external host: %d", resp.Code)
+	}
+	agent := s.AgentAPI()
+	req := httptest.NewRequest("POST", "http://localhost/agent/v1/feedback/claim", strings.NewReader("{}"))
+	req.Header.Set("Origin", origin.String())
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 32))
+	resp = httptest.NewRecorder()
+	agent.ServeHTTP(resp, req)
+	if resp.Code != http.StatusForbidden {
+		t.Fatalf("agent endpoint accepted browser request: %d", resp.Code)
+	}
+}
+
+func TestAuthenticatedBrowserReceivesLiveEvents(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	origin, _ := url.Parse("https://review.example.test")
+	httpServer := httptest.NewTLSServer(s.Browser(http.NotFoundHandler(), origin))
+	defer httpServer.Close()
+	req, err := http.NewRequestWithContext(t.Context(), "GET", httpServer.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = origin.Host
+	req.Header.Set("X-ReviewHatch-User", "reviewer")
+	resp, err := httpServer.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	reader := bufio.NewReader(resp.Body)
+	for _, line := range []string{"event: changed\n", "data: {}\n", "\n"} {
+		if got, err := reader.ReadString('\n'); err != nil || got != line {
+			t.Fatalf("initial stream: %q %v", got, err)
+		}
+	}
+	newTestAgent(t, s, "a")
+	if got, err := reader.ReadString('\n'); err != nil || got != "event: changed\n" {
+		t.Fatalf("live stream: %q %v", got, err)
+	}
+}
