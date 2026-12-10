@@ -5,9 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "tsc --noEmit"
+    "test": "tsc --noEmit && node --test"
   },
   "dependencies": {
+    "diff": "9.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
