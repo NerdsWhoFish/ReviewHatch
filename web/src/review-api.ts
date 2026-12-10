@@ -1,3 +1,5 @@
+import { captureRequestError } from './telemetry'
+
 export type Side = 'old' | 'new'
 export type Mode = 'blocking' | 'non-blocking'
 export type Decision = 'approve' | 'request_changes' | 'feedback'
@@ -101,8 +103,12 @@ export function reviewURL(id: string): string {
 export async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const timeout = AbortSignal.timeout(12_000)
   const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout
-  const response = await fetch(url, { ...options, signal })
+  const response = await fetch(url, { ...options, signal }).catch((cause: unknown) => {
+    if (!options?.signal?.aborted) captureRequestError(url, cause)
+    throw cause
+  })
   if (!response.ok) {
+    if (response.status >= 500) captureRequestError(url, new Error('Browser API request failed'))
     const detail: unknown = await response.json().catch(() => undefined)
     const description = typeof detail === 'object' && detail !== null && 'error' in detail && typeof detail.error === 'string'
       ? detail.error
@@ -110,7 +116,10 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
     throw new Error(description)
   }
   if (response.status === 204) return undefined as T
-  return await response.json() as T
+  return await response.json().catch((cause: unknown) => {
+    captureRequestError(url, cause)
+    throw cause
+  }) as T
 }
 
 export async function post<T>(url: string, data: unknown, signal?: AbortSignal): Promise<T> {

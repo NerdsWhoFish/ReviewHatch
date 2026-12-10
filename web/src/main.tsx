@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import type { InboxData, Item, Mode, Review, Session } from './review-api'
 import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
 import { ReviewPanel } from './review-panel'
+import { captureError, startTelemetry } from './telemetry'
 import './styles.css'
 
 function selectedID(): string | null {
@@ -190,4 +191,9 @@ function App() {
 const root = document.getElementById('root')
 if (root === null) throw new Error('ReviewHatch root element is missing')
 
-createRoot(root).render(<StrictMode><App /></StrictMode>)
+void startTelemetry()
+createRoot(root, {
+  onCaughtError: error => captureError(error, 'app.render'),
+  onUncaughtError: error => captureError(error, 'app.render'),
+  onRecoverableError: error => captureError(error, 'app.render'),
+}).render(<StrictMode><App /></StrictMode>)

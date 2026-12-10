@@ -8,6 +8,7 @@
     "test": "tsc --noEmit && node --test"
   },
   "dependencies": {
+    "@nerdswhofish/browser-telemetry": "https://github.com/NerdsWhoFish/dusk/releases/download/v1.21.0/nerdswhofish-browser-telemetry-0.1.0.tgz",
     "diff": "9.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
