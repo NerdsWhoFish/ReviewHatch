@@ -15,9 +15,16 @@ import (
 
 const maxPRArchiveBytes = maxSourceBytes / 2
 
-// CapturePRSnapshot publishes two exact PR source trees for the existing review
-// tools. The caller supplies verified archives and a broker-owned destination.
-func CapturePRSnapshot(ctx context.Context, directory string, changedPaths []string,
+// PRSnapshotFiles contains independently verified Git blob text keyed by its
+// path on each side, including the previous path of a renamed file.
+type PRSnapshotFiles struct {
+	Before map[string]string
+	After  map[string]string
+}
+
+// CapturePRSnapshot uses the exact diff bytes for changed text and archives
+// for surrounding source. GitHub can expand LFS pointers in archives.
+func CapturePRSnapshot(ctx context.Context, directory string, changedPaths []string, verified PRSnapshotFiles,
 	openArchive func(context.Context, string) (io.ReadCloser, error),
 ) (*Snapshot, error) {
 	paths := make([]string, 0, len(changedPaths))
@@ -34,7 +41,12 @@ func CapturePRSnapshot(ctx context.Context, directory string, changedPaths []str
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	for _, side := range []struct{ snapshot, archive string }{{"before", "old"}, {"after", "new"}} {
+	for _, side := range []struct {
+		snapshot, archive string
+		verified          map[string]string
+	}{
+		{"before", "old", verified.Before}, {"after", "new", verified.After},
+	} {
 		root := filepath.Join(stage, side.snapshot)
 		if err := os.Mkdir(root, 0700); err != nil {
 			return nil, err
@@ -43,7 +55,7 @@ func CapturePRSnapshot(ctx context.Context, directory string, changedPaths []str
 		if err != nil {
 			return nil, err
 		}
-		err = errors.Join(extractPRArchive(ctx, archive, root), archive.Close())
+		err = errors.Join(extractPRArchive(ctx, archive, root, side.verified), archive.Close())
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +79,7 @@ func CapturePRSnapshot(ctx context.Context, directory string, changedPaths []str
 	return OpenSnapshot(directory)
 }
 
-func extractPRArchive(ctx context.Context, archive io.Reader, directory string) error {
+func extractPRArchive(ctx context.Context, archive io.Reader, directory string, verified map[string]string) error {
 	compressed := &io.LimitedReader{R: archive, N: maxPRArchiveBytes + 1}
 	reader, err := gzip.NewReader(compressed)
 	if err != nil {
@@ -82,6 +94,7 @@ func extractPRArchive(ctx context.Context, archive io.Reader, directory string) 
 	}
 	defer func() { _ = root.Close() }()
 	prefix := ""
+	remaining, files := int64(maxPRArchiveBytes), 0
 	for count := 0; ; count++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -113,12 +126,32 @@ func extractPRArchive(ctx context.Context, archive io.Reader, directory string) 
 		if !nested || !sourcePath(relative) || header.Typeflag != tar.TypeReg || header.Size > maxSourceFile {
 			continue
 		}
+		if _, present := verified[relative]; present {
+			continue
+		}
 		if err := writeArchiveSource(root, relative, tarReader, header.Size); err != nil {
 			return err
 		}
+		remaining -= header.Size
+		files++
 	}
 	if _, err := io.Copy(io.Discard, expanded); err != nil || expanded.N == 0 || compressed.N == 0 || prefix == "" {
 		return errors.New("invalid or oversized PR source archive")
+	}
+	if files+len(verified) > maxSourceFiles {
+		return errors.New("PR snapshot exceeds the source file limit")
+	}
+	for name, source := range verified {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !sourcePath(name) || len(source) > maxSourceFile || int64(len(source)) > remaining {
+			return errors.New("invalid or oversized verified PR source")
+		}
+		if err := writeArchiveSource(root, name, strings.NewReader(source), int64(len(source))); err != nil {
+			return err
+		}
+		remaining -= int64(len(source))
 	}
 	return ctx.Err()
 }

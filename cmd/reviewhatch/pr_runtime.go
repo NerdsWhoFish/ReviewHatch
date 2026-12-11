@@ -9,7 +9,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +50,7 @@ func githubToken(ctx context.Context) (string, error) {
 }
 
 func prSnapshotDirectory(cfg config.Config, key string) string {
-	return filepath.Join(cfg.DataDir, "snapshots", "pr-"+key)
+	return filepath.Join(cfg.DataDir, "snapshots", "pr-source-"+key)
 }
 
 func prSnapshotPath(item review.Review, side, path string) string {
@@ -71,10 +70,21 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 	key := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s:%s", revision.RepositoryID, revision.Ref.Number, revision.MergeBase, revision.Head)))
 	directory := prSnapshotDirectory(cfg, hex.EncodeToString(key[:]))
 	paths := make([]string, 0, len(revision.Files))
+	verified := reviewtools.PRSnapshotFiles{Before: make(map[string]string), After: make(map[string]string)}
 	for _, file := range revision.Files {
 		paths = append(paths, file.Path)
+		if file.Before != nil {
+			path := file.Path
+			if file.PreviousPath != "" {
+				path = file.PreviousPath
+			}
+			verified.Before[path] = *file.Before
+		}
+		if file.After != nil {
+			verified.After[file.Path] = *file.After
+		}
 	}
-	snapshot, err := reviewtools.CapturePRSnapshot(ctx, directory, paths, func(ctx context.Context, side string) (io.ReadCloser, error) {
+	snapshot, err := reviewtools.CapturePRSnapshot(ctx, directory, paths, verified, func(ctx context.Context, side string) (io.ReadCloser, error) {
 		return client.Archive(ctx, revision, side)
 	})
 	if err != nil {
@@ -83,17 +93,14 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 		return
 	}
 	report("", review.PRToolsResult{NavigationReady: true})
-	if len(cfg.Linters) == 0 {
-		return
-	}
 	findings, reasons := runPRLinters(ctx, snapshot, cfg.Linters, paths)
-	for _, path := range paths {
-		items := append(slices.Clone(findings[path]), findings[""]...)
-		report(path, review.PRToolsResult{NavigationReady: true, Findings: items})
-	}
 	if len(reasons) != 0 {
 		span.SetStatus(codes.Error, "lint check unsuccessful")
-		report("", review.PRToolsResult{NavigationReady: true, Reason: strings.Join(reasons, " ")})
+	}
+	reason := strings.Join(reasons, " ")
+	for _, path := range paths {
+		items := append(append([]review.Finding{}, findings[path]...), findings[""]...)
+		report(path, review.PRToolsResult{NavigationReady: true, Findings: items, Reason: reason})
 	}
 }
 
