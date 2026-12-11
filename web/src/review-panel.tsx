@@ -394,14 +394,55 @@ function SnapshotSource({ review, location, onInspect }: {
   )
 }
 
-export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete }: {
+function githubDiscussionNotice(status: NonNullable<Review['pullRequest']>['discussionStatus']) {
+  switch (status) {
+    case 'loading': return 'Loading GitHub discussion…'
+    case 'stale': return 'GitHub discussion could not be refreshed. Showing previously loaded comments.'
+    case 'unavailable': return 'GitHub discussion is unavailable.'
+    default: return undefined
+  }
+}
+
+function GitHubDiscussion({ review, sessionLabel, backTo }: { review: Review; sessionLabel?: string; backTo: string }) {
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+  const pr = review.pullRequest
+  const url = githubSourceURL(pr?.url)
+  const notice = githubDiscussionNotice(pr?.discussionStatus)
+  return (
+    <article className="review" aria-label="GitHub discussion">
+      <header className="review-header">
+        <div className="review-links"><a className="back-link" href={backTo}>← Inbox</a></div>
+        <div className="review-meta">
+          {sessionLabel && <span>{sessionLabel}</span>}
+          {pr && <span>Head <code title={pr.head}>{pr.head.slice(0, 12)}</code></span>}
+          {url && <a className="review-github-link" href={url} target="_blank" rel="noreferrer">View pull request</a>}
+        </div>
+        <h2 ref={title} tabIndex={-1}>{review.title}</h2>
+      </header>
+      <section className="review-notes review-discussion" aria-label="Imported GitHub comments">
+        {notice && <p className="review-hint" role="status">{notice}</p>}
+        <PostedNotes annotations={review.annotations} />
+        {!notice && review.annotations.length === 0 && <p className="review-hint">No unresolved threads or PR-wide comments.</p>}
+      </section>
+    </article>
+  )
+}
+
+type ReviewPanelProps = {
   review: Review
   sessionLabel: string | undefined
   sessionAgent?: string
   backTo: string
   onRefresh: () => void
   onComplete: (action: Decision) => void
-}) {
+}
+
+export function ReviewPanel(props: ReviewPanelProps) {
+  return props.review.pullRequest?.discussionOnly ? <GitHubDiscussion {...props} /> : <FileReviewPanel {...props} />
+}
+
+function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete }: ReviewPanelProps) {
   const storageKey = `reviewhatch:draft:${JSON.stringify([review.id, review.revision])}`
   const [draft, setDraft] = useState(() => readDraft(storageKey))
   const tree = useMemo(() => buildReviewFileTree(review.files ?? []), [review.files])
@@ -445,12 +486,11 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const pending = (review.kind === 'edit' || isPullRequest) && review.status === 'pending'
   const approveLabel = isPullRequest ? 'Mark reviewed'
     : review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
-  const canSendFeedback = isPullRequest ? ['approved', 'denied'].includes(review.status)
+  const canSendFeedback = isPullRequest ? pullRequest?.feedbackAllowed === true
     : ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
+  const historical = isPullRequest && ['approved', 'denied'].includes(review.status) && !canSendFeedback
   const advisoryFailure = pullRequest?.toolError ?? (isPullRequest && review.check === 'failed' ? review.reason : undefined)
-  const discussionNotice = pullRequest?.discussionStatus === 'loading' ? 'Loading GitHub discussion…'
-    : pullRequest?.discussionStatus === 'stale' ? 'GitHub discussion could not be refreshed. Showing previously loaded comments.'
-    : pullRequest?.discussionStatus === 'unavailable' ? 'GitHub discussion is unavailable.' : undefined
+  const discussionNotice = githubDiscussionNotice(pullRequest?.discussionStatus)
   const canComment = pending || canSendFeedback
   const drag = useCommentDrag(lastLine, finishCommentDrag)
 
@@ -840,6 +880,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
             {canComment && <button type="button" className="quiet-button" onClick={() => commentOn(null)}>Add note</button>}
           </div>
           <div className="review-notes-body" role="region" aria-label="Notes and drafts" tabIndex={0}>
+            {historical && <p className="review-hint" role="status">Feedback is closed for this historical review.</p>}
             {discussionNotice && <p className="review-hint" role="status">{discussionNotice}</p>}
             <PostedNotes annotations={annotations.filter(note => !note.line)} sessionAgent={sessionAgent} />
             {draft.comments.filter(note => commentLocation(note) === null && note.id !== editor?.id)

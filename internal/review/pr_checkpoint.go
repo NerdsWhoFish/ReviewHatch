@@ -29,6 +29,7 @@ type prState struct {
 	MergeBase    string             `json:"mergeBase"`
 	Snapshot     string             `json:"snapshot"`
 	Discussion   string             `json:"discussionGeneration"`
+	DiscussionID string             `json:"discussionId,omitempty"`
 	Files        map[string]prEntry `json:"files"`
 }
 

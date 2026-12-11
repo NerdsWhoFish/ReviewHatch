@@ -40,6 +40,7 @@ Each file item SHALL represent the exact before and after sides of a PR revision
 - **AND** completed decisions for identical file changes carry forward without another review item
 - **AND** old links, decisions, and annotations remain readable against their original revisions
 - **AND** an attempted new decision on an old revision conflicts without discarding the reviewer's draft
+- **AND** historical file reviews show that new feedback is unavailable before a reviewer starts drafting
 
 #### Scenario: Open unsupported content
 
@@ -92,6 +93,12 @@ ReviewHatch SHALL display unresolved review threads and their replies, PR conver
 - **WHEN** the agent reopens the PR after a comment is edited or a thread is resolved
 - **THEN** ReviewHatch refreshes imported annotations without duplicates or changes to local drafts and decisions
 - **AND** an incomplete refresh shows that discussion is unavailable or stale and the file review remains usable
+
+#### Scenario: Refresh when no file needs another review
+
+- **WHEN** all completed file decisions carry forward after a refresh
+- **THEN** the requesting agent's Inbox shows a read-only discussion item for the refreshed revision
+- **AND** old file reviews keep their original diffs and discussion
 
 ### Requirement: Shared Inbox and review tools
 

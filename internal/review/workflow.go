@@ -473,7 +473,7 @@ func (s *Service) Annotate(session Session, id, revision string, comments []Comm
 		if !s.prReviewAllowed(item.Review) {
 			return ErrForbidden
 		}
-		if item.Revision != revision {
+		if item.Revision != revision || (item.PullRequest != nil && item.PullRequest.DiscussionOnly) {
 			return ErrConflict
 		}
 		if err := addAnnotations(&item.Review, "agent", comments); err != nil {

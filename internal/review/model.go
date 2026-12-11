@@ -139,6 +139,8 @@ type PullRequest struct {
 	PreviousPath     string `json:"previousPath,omitempty"`
 	Limitation       string `json:"limitation,omitempty"`
 	DiscussionStatus string `json:"discussionStatus,omitempty"`
+	DiscussionOnly   bool   `json:"discussionOnly,omitempty"`
+	FeedbackAllowed  bool   `json:"feedbackAllowed,omitempty"`
 	ToolError        string `json:"toolError,omitempty"`
 	SnapshotKey      string `json:"snapshotKey"`
 	NavigationReady  bool   `json:"navigationReady,omitempty"`

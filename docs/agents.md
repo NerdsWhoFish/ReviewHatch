@@ -167,6 +167,7 @@ JSON
 
 The response identifies the `head` and `mergeBase`. Each entry in `files` includes the file's `path`, review `id`, `revision`, and `status`. Entries in `carried` identify completed reviews for identical changes. Open the PR again from a new agent session to continue with unfinished or changed files.
 Use the active review items for new feedback. Historical items preserve earlier decisions and notes for reference.
+When all file decisions carry forward, the response includes a `discussionId`. Open the **GitHub discussion** item in the requesting agent's Inbox to read the refreshed comments.
 
 1. Read the pinned diff and the imported unresolved threads and PR-wide comments. GitHub comments keep their original author and source link. ReviewHatch reads the PR and discussion and prepares code tools in the background. Lint findings are advisory.
 2. Run `reviewhatch agent annotate <review-id>` with the returned file revision and the existing comment format to explain a range or leave a general note. Wait for reviewer decisions or claim local feedback from the originating session as appropriate.

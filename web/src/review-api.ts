@@ -106,6 +106,8 @@ export interface Review extends Item {
     previousPath?: string
     limitation?: string
     discussionStatus?: 'loading' | 'ready' | 'stale' | 'unavailable'
+    discussionOnly?: boolean
+    feedbackAllowed?: boolean
     toolError?: string
   }
   navigationPaths?: string[]

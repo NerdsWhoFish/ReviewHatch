@@ -33,10 +33,11 @@ type PRFileReview struct {
 }
 
 type PRSubmission struct {
-	Head      string         `json:"head"`
-	MergeBase string         `json:"mergeBase"`
-	Files     []PRFileReview `json:"files"`
-	Carried   []PRFileReview `json:"carried"`
+	Head         string         `json:"head"`
+	MergeBase    string         `json:"mergeBase"`
+	Files        []PRFileReview `json:"files"`
+	Carried      []PRFileReview `json:"carried"`
+	DiscussionID string         `json:"discussionId,omitempty"`
 }
 
 func validPRSegment(name string) bool {
@@ -104,7 +105,8 @@ func (s *Service) SubmitPR(ctx context.Context, session Session, proposal Propos
 		return result, nil
 	}
 	span.SetAttributes(attribute.Int("reviewhatch.pr.files", len(result.Files)),
-		attribute.Int("reviewhatch.pr.carried", len(result.Carried)))
+		attribute.Int("reviewhatch.pr.carried", len(result.Carried)),
+		attribute.Bool("reviewhatch.pr.discussion_only", result.DiscussionID != ""))
 	s.syncPRCheckpoint(ctx, key)
 	s.changed()
 	if newReviews {
@@ -197,7 +199,14 @@ func (s *Service) openPR(ctx context.Context, session Session, key string, reque
 				return err
 			}
 		}
-		if len(result.Files) != 0 && owner.Hidden {
+		if len(result.Files) == 0 {
+			result.DiscussionID, err = openPRDiscussion(tx, owner, state, previous, revision)
+			if err != nil {
+				return err
+			}
+			state.DiscussionID = result.DiscussionID
+		}
+		if owner.Hidden {
 			owner.Hidden = false
 			if err := put(tx, sessions, owner.ID, owner); err != nil {
 				return err
@@ -259,6 +268,28 @@ func openPRFile(tx *bolt.Tx, owner Session, state, previous prState, old prEntry
 	return item, false, saveReview(tx, item)
 }
 
+func openPRDiscussion(tx *bolt.Tx, owner Session, state, previous prState, revision prsource.Revision) (string, error) {
+	if previous.DiscussionID != "" && previous.Snapshot == state.Snapshot && previous.SessionID == owner.ID {
+		item, err := get[storedReview](tx, reviews, previous.DiscussionID)
+		if err != nil {
+			return "", err
+		}
+		// Bring the refreshed discussion back to the top of recent activity.
+		return item.ID, saveReview(tx, item)
+	}
+	pr := prSource(revision)
+	pr.URL = fmt.Sprintf("https://github.com/%s/%s/pull/%d", state.Owner, state.Repo, state.Number)
+	pr.Head, pr.MergeBase, pr.SnapshotKey = state.Head, state.MergeBase, state.Snapshot
+	pr.DiscussionOnly = true
+	item := storedReview{Review: Review{
+		Summary: Summary{ID: rand.Text(), SessionID: owner.ID, Revision: state.Snapshot,
+			Title: fmt.Sprintf("%s/%s#%d · GitHub discussion", state.Owner, state.Repo, state.Number),
+			Kind:  GitHubPR, Status: Open, Mode: NonBlocking},
+		PullRequest: &pr, Files: []File{}, Annotations: []Annotation{}, Findings: []Finding{},
+	}}
+	return item.ID, saveReview(tx, item)
+}
+
 func (s *Service) prReviewAllowed(item Review) bool {
 	if pr := item.PullRequest; pr != nil {
 		allow := s.ops.AuthorizePrivatePR
@@ -270,6 +301,13 @@ func (s *Service) prReviewAllowed(item Review) bool {
 		}
 	}
 	return true
+}
+
+func (state prState) allowsFeedback(item Review) bool {
+	pr := item.PullRequest
+	return !pr.DiscussionOnly && (item.Status == Approved || item.Status == Denied) &&
+		state.Files[pr.Path].ID == item.ID && pr.SnapshotKey == state.Snapshot &&
+		(state.SessionID == "" || state.SessionID == item.SessionID)
 }
 
 func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error) {
@@ -296,7 +334,7 @@ func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error
 		if (item.Status != Approved && item.Status != Denied) || len(decision.Comments) == 0 {
 			return "", ErrInvalid
 		}
-		if pr.SnapshotKey != state.Snapshot || (state.SessionID != "" && state.SessionID != item.SessionID) {
+		if !state.allowsFeedback(item.Review) {
 			return "", errPRStaleFeedback
 		}
 	default:

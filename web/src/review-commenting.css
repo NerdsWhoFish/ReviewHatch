@@ -18,6 +18,12 @@
   scrollbar-gutter: stable;
 }
 
+.review-notes.review-discussion {
+  margin-block-start: 1.25rem;
+  max-block-size: none;
+  max-inline-size: 56rem;
+}
+
 .review-github-link, .annotation[data-author='github'] .annotation-author a {
   color: var(--accent);
   text-underline-offset: .15em;
