@@ -30,6 +30,7 @@ archives:
     files:
       - README.md
       - docs/*.md
+      - .agents/skills/reviewhatch/SKILL.md
 
 checksum:
   name_template: checksums.txt

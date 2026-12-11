@@ -1,0 +1,34 @@
+---
+name: reviewhatch
+description: Use ReviewHatch to send native agent questions, publish a live Codex checklist, queue inline agent notes, or work through lint and review feedback on a proposed edit.
+---
+
+# ReviewHatch
+
+ReviewHatch routes work to the Inbox for the current agent session. Use the configured native file tools for edits so the broker can preview, check, and route them.
+
+## Questions and tasks
+
+- In a Codex thread with the integration enabled, call the native `request_user_input` tool when a decision genuinely needs the user. Give the question a clear prompt and concise choices. The Inbox shows the same native question and a reply from either surface resolves it. Send sensitive questions through Codex's native secret input.
+- Publish a short checklist through Codex's native `update_plan` tool. Each call replaces the list in the Inbox. Mark the current step in progress, update the checklist as work changes, and mark verified work complete.
+- Questions and checklists require the corresponding Codex hooks. Default-mode questions may need `features.default_mode_request_user_input`, and checklists may need `tools.update_plan.enabled`. Codex reads those settings when it opens the thread. Check the integration guide if the tool is unavailable.
+
+## Explain a change before review
+
+Queue notes for the exact planned Codex patch from the same working directory and agent session. Put the patch in a temporary file outside the checkout or supply it on stdin. Pin notes to the resulting file line numbers.
+
+```sh
+reviewhatch agent note --patch-file /path/to/change.patch --line 42-44 src/file.go \
+  "Keep the original value until the replacement is available."
+```
+
+Use `--side old` to anchor to removed lines. Omit the file and line for a note about the whole review. Queue additional notes with the same patch input, then submit that patch through native `apply_patch`. ReviewHatch matches it against the session and file baseline and attaches the notes when the review opens. A shifted baseline requires preparing and queuing notes for the updated patch.
+
+For an existing review, use `reviewhatch agent annotate REVIEW_ID` with the current revision and structured comments. Use `reviewhatch agent submit` for a Markdown attachment or an integration proposal. In a connected Codex session the CLI uses `CODEX_THREAD_ID`. Other native adapters use their own session identity.
+
+## Respond to the review
+
+- The native edit may wait for lint and a human decision. Follow the tool's verdict. Approval releases the held edit. In non-blocking mode, a successful required lint check releases the edit and a reviewer can leave feedback later.
+- Fix blocking findings or address the reviewer's comments, then submit a fresh edit. Refresh your understanding of the files if the baseline changed while you waited. Agent notes are visible to the reviewer, and verdict feedback carries reviewer comments and lint findings.
+
+See the [agent integration guide](https://github.com/NerdsWhoFish/ReviewHatch/blob/main/docs/agents.md) for hook configuration, command examples, and the local integration contract.
