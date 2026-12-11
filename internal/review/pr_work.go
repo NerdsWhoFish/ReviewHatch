@@ -128,8 +128,16 @@ func (s *Service) refreshPRDiscussion(ctx context.Context, key string, state prS
 	}
 }
 
-func showPRDiscussion(tx *bolt.Tx, item *Review) error {
+func showPRDetails(tx *bolt.Tx, item *Review) error {
 	pr := item.PullRequest
+	if item.Status == Approved || item.Status == Denied {
+		key := pullRequestKey(pr.RepositoryID, pr.Number)
+		state, err := get[prState](tx, prProgress, key)
+		if err != nil && !errors.Is(err, errMissing) {
+			return err
+		}
+		pr.FeedbackAllowed = state.allowsFeedback(*item)
+	}
 	discussion, err := get[prDiscussion](tx, prDiscussions, pr.SnapshotKey)
 	if errors.Is(err, errMissing) {
 		pr.DiscussionStatus = "unavailable"
@@ -142,7 +150,7 @@ func showPRDiscussion(tx *bolt.Tx, item *Review) error {
 	seen := make(map[string]bool, len(discussion.Notes))
 	for _, note := range discussion.Notes {
 		path := discussion.Paths[note.Path]
-		if (path != "" && path != pr.Path) || seen[note.ID] || note.ID == "" || note.Body == "" {
+		if (!pr.DiscussionOnly && path != "" && path != pr.Path) || seen[note.ID] || note.ID == "" || note.Body == "" {
 			continue
 		}
 		seen[note.ID] = true
@@ -150,7 +158,7 @@ func showPRDiscussion(tx *bolt.Tx, item *Review) error {
 			ID: "github:" + note.ID, Author: "github", Username: note.Author, ThreadID: note.ThreadID,
 			SourceURL: githubAnnotationURL(note.URL), Comment: Comment{Body: note.Body},
 		}
-		if path != "" && !note.Outdated {
+		if !pr.DiscussionOnly && path != "" && !note.Outdated {
 			anchor := Comment{Path: pr.Path, Side: note.Side, Line: note.Line, EndLine: note.EndLine, Body: note.Body}
 			if validAnchor(*item, anchor) {
 				annotation.Comment = anchor
