@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,7 @@ func configurePullRequests(cfg config.Config, ops *review.Operations) {
 	}
 	ops.PRProgressDir = filepath.Join(filepath.Dir(cfg.DataDir), "github")
 	ops.AnalyzePR = func(ctx context.Context, revision prsource.Revision, report func(string, review.PRToolsResult)) {
-		analyzePullRequest(ctx, cfg, client, revision, ops.Tracer, report)
+		analyzePullRequest(ctx, cfg, client, revision, ops.Logger, ops.Tracer, report)
 	}
 }
 
@@ -61,8 +62,8 @@ func prSnapshotPath(item review.Review, side, path string) string {
 	return path
 }
 
-func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource.Client,
-	revision prsource.Revision, tracer trace.Tracer, report func(string, review.PRToolsResult),
+func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource.Client, revision prsource.Revision,
+	logger *slog.Logger, tracer trace.Tracer, report func(string, review.PRToolsResult),
 ) {
 	ctx, span := tracer.Start(ctx, "review.github.analyze")
 	defer span.End()
@@ -89,7 +90,11 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 	})
 	if err != nil {
 		span.SetStatus(codes.Error, "snapshot unavailable")
-		report("", review.PRToolsResult{Reason: "GitHub snapshots are unavailable for lint and code navigation."})
+		reason := "GitHub snapshots are unavailable for lint and code navigation."
+		if errors.Is(err, reviewtools.ErrPRArchiveLimit) || errors.Is(err, prsource.ErrArchiveLimit) {
+			reason = "The GitHub source archive exceeds the per-revision limit for lint and code navigation."
+		}
+		report("", review.PRToolsResult{Reason: reason})
 		return
 	}
 	report("", review.PRToolsResult{NavigationReady: true})
@@ -102,6 +107,11 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 		items := append(append([]review.Finding{}, findings[path]...), findings[""]...)
 		report(path, review.PRToolsResult{NavigationReady: true, Findings: items, Reason: reason})
 	}
+	total := 0
+	for _, items := range findings {
+		total += len(items)
+	}
+	logger.InfoContext(ctx, "Finished GitHub PR advisory lint", "findings", total, "failures", len(reasons))
 }
 
 func runPRLinters(ctx context.Context, snapshot *reviewtools.Snapshot, profiles []reviewtools.LintProfile,
@@ -124,12 +134,12 @@ func runPRLinters(ctx context.Context, snapshot *reviewtools.Snapshot, profiles 
 			reasons = append(reasons, fmt.Sprintf("Lint check %s could not finish.", profile.Name))
 		}
 		for _, finding := range findings {
+			if finding.Path != "" && !knownPaths[finding.Path] {
+				continue
+			}
 			if total >= maxFindings {
 				reasons = append(reasons, "Some lint findings exceed the display limit.")
 				return byPath, reasons
-			}
-			if !knownPaths[finding.Path] {
-				finding.Path, finding.Line, finding.Column = "", 0, 0
 			}
 			finding.Blocking = false
 			byPath[finding.Path] = append(byPath[finding.Path], review.Finding(finding))

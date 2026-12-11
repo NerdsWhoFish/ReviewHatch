@@ -74,6 +74,8 @@ Private and internal repositories are matched by owner and name without regard t
 
 Local per-file review progress is checkpointed to `~/.config/reviewhatch/github/{org}/{repo}/{pr}.JSON` by default. A custom configuration keeps the `github` directory beside that configuration file. Reopening an identical file change keeps its completed decision across agent sessions. The checkpoint records revision, file identity, and disposition. The private review database retains decisions and comments.
 
+PR navigation and linting use separately bounded source snapshots for the merge base and head. Each archive can be up to 128 MiB compressed and 256 MiB expanded. Lint findings on reviewed files appear inline when they include a line and remain advisory.
+
 ## Linters and language servers
 
 Each binary path is absolute. Configure one profile per tool and give it the narrow runtime paths it needs. ReviewHatch runs tools against frozen revisions with a restricted network and filesystem. It blocks edits when a matching required lint profile cannot run. The macOS runner uses Sandbox, and the Linux runner requires Bubblewrap.

@@ -12,6 +12,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+var ErrArchiveLimit = errors.New("GitHub source archive exceeds the compressed size limit")
+
 // Archive opens an immutable, bounded tar.gz stream. The caller closes it.
 func (c *Client) Archive(ctx context.Context, revision Revision, side string) (_ io.ReadCloser, err error) {
 	ctx, span := c.tracer.Start(ctx, "reviewhatch.github.archive")
@@ -59,7 +61,7 @@ func (c *Client) Archive(ctx context.Context, revision Revision, side string) (_
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxArchive {
 		_ = resp.Body.Close()
 		if resp.ContentLength > maxArchive {
-			return nil, errTooLarge
+			return nil, ErrArchiveLimit
 		}
 		return nil, responseStatus(resp.StatusCode)
 	}
@@ -85,7 +87,7 @@ type archiveStream struct {
 
 func (s *archiveStream) Read(p []byte) (int, error) {
 	if s.remaining < 0 {
-		return 0, errTooLarge
+		return 0, ErrArchiveLimit
 	}
 	if int64(len(p)) > s.remaining+1 {
 		p = p[:s.remaining+1]
@@ -94,7 +96,7 @@ func (s *archiveStream) Read(p []byte) (int, error) {
 	s.remaining -= int64(n)
 	if s.remaining < 0 {
 		s.span.SetStatus(codes.Error, "github_archive_limit")
-		return 0, errTooLarge
+		return 0, ErrArchiveLimit
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		s.span.SetStatus(codes.Error, "github_archive_read_failed")

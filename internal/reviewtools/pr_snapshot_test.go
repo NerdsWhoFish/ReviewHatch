@@ -66,10 +66,36 @@ func TestPRSnapshotRejectsTraversal(t *testing.T) {
 	}
 }
 
+func TestPRSnapshotReadsLargeArchiveWithoutCopyingOversizedFiles(t *testing.T) {
+	root := t.TempDir()
+	archive := prArchiveFixture(t, []prArchiveEntry{
+		{name: "release-abc/large.bin", size: maxSourceBytes / 2},
+		{name: "release-abc/main.go", body: "package main\n"},
+	})
+	if err := extractPRArchive(t.Context(), bytes.NewReader(archive), root, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "main.go"))
+	if err != nil || string(data) != "package main\n" {
+		t.Fatalf("source after large archive entry was not captured: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "large.bin")); !os.IsNotExist(err) {
+		t.Fatalf("oversized archive entry reached the snapshot: %v", err)
+	}
+}
+
 type prArchiveEntry struct {
 	name string
 	body string
 	link string
+	size int64
+}
+
+type zeroArchiveReader struct{}
+
+func (zeroArchiveReader) Read(data []byte) (int, error) {
+	clear(data)
+	return len(data), nil
 }
 
 func prArchiveFixture(t *testing.T, entries []prArchiveEntry) []byte {
@@ -79,13 +105,18 @@ func prArchiveFixture(t *testing.T, entries []prArchiveEntry) []byte {
 	tarWriter := tar.NewWriter(gzipWriter)
 	for _, entry := range entries {
 		header := &tar.Header{Name: entry.name, Mode: 0600, Typeflag: tar.TypeReg, Size: int64(len(entry.body))}
+		var content io.Reader = bytes.NewBufferString(entry.body)
+		if entry.size != 0 {
+			header.Size = entry.size
+			content = zeroArchiveReader{}
+		}
 		if entry.link != "" {
 			header.Typeflag, header.Linkname = tar.TypeSymlink, entry.link
 		}
 		if err := tarWriter.WriteHeader(header); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := io.WriteString(tarWriter, entry.body); err != nil {
+		if _, err := io.CopyN(tarWriter, content, header.Size); err != nil {
 			t.Fatal(err)
 		}
 	}
