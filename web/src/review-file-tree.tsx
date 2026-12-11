@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties } from 'react'
 import { useEffect, useRef } from 'react'
 import type { ReviewFileNode } from './review-file-order'
 import './review-file-tree.css'
@@ -11,12 +11,11 @@ function FileName({ name }: { name: string }) {
   </span>
 }
 
-export function ReviewFileTree({ tree, count, selectedPath, onSelect, children }: {
+export function ReviewFileTree({ tree, count, selectedPath, onSelect }: {
   tree: ReviewFileNode[]
   count: number
   selectedPath: string
   onSelect: (path: string) => void
-  children?: ReactNode
 }) {
   const rail = useRef<HTMLElement>(null)
 
@@ -63,7 +62,6 @@ export function ReviewFileTree({ tree, count, selectedPath, onSelect, children }
     <nav className="review-file-tree" aria-label="Changed files" ref={rail}>
       <h3>Changed files <span>{count}</span></h3>
       <ul>{renderNodes(tree)}</ul>
-      {children}
     </nav>
   )
 }

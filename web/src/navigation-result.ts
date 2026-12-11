@@ -29,18 +29,35 @@ export function locations(value: unknown, side: Side): Location[] {
 }
 
 export function outline(value: unknown, path: string, side: Side) {
-  const rows: { name: string; detail: string; location: Location; depth: number }[] = []
+  const rows: { name: string; detail: string; kind: number; location: Location; depth: number }[] = []
   function visit(items: unknown, depth: number) {
     if (!Array.isArray(items)) return
     for (const item of items.map(record)) {
       if (!item || typeof item.name !== 'string') continue
       const [location] = locations(item.location ?? { uri: path, range: item.selectionRange ?? item.range }, side)
-      if (location) rows.push({ name: item.name, detail: String(item.detail ?? item.containerName ?? ''), location, depth })
+      if (location) rows.push({ name: item.name, detail: String(item.detail ?? item.containerName ?? ''),
+        kind: typeof item.kind === 'number' ? item.kind : 0, location, depth })
       visit(item.children, depth + 1)
     }
   }
   visit(value, 0)
   return rows
+}
+
+// Indices match the language server protocol's SymbolKind values.
+const symbolKinds = [
+  ['Symbol', '·', ''], ['File', 'F', ''], ['Module', 'M', 'type'], ['Namespace', 'N', 'type'],
+  ['Package', 'P', 'type'], ['Class', 'C', 'type'], ['Method', 'm', 'call'], ['Property', 'p', 'field'],
+  ['Field', 'f', 'field'], ['Constructor', '+', 'call'], ['Enum', 'E', 'type'], ['Interface', 'I', 'type'],
+  ['Function', 'ƒ', 'call'], ['Variable', 'v', 'field'], ['Constant', 'c', 'value'], ['String', 's', 'value'],
+  ['Number', '#', 'value'], ['Boolean', 'b', 'value'], ['Array', '[]', 'type'], ['Object', '{}', 'type'],
+  ['Key', 'k', 'field'], ['Null', '∅', 'value'], ['Enum member', 'e', 'value'], ['Struct', 'S', 'type'],
+  ['Event', '!', 'call'], ['Operator', '±', 'call'], ['Type parameter', 'T', 'type'],
+]
+
+export function outlineKind(value: number) {
+  const [label, mark, tone] = symbolKinds[value] ?? symbolKinds[0]
+  return { label, mark, tone }
 }
 
 export interface PreviewEdit { start: Position; end: Position; text: string }

@@ -704,8 +704,6 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     drafts: draft.comments, editor, canComment, sessionAgent, add: commentOn, edit: editComment, remove: removeComment, form, drag,
   }
   const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
-  const fileOutline = file && navigationPaths.has(file.path) && <FileOutline key={file.path} id={review.id}
-    revision={review.revision} path={file.path} side={file.after === null ? 'old' : 'new'} onJump={jump} />
   return (
     <article className="review" aria-label="Selected review" style={{ '--gutter-digits': gutterDigits } as React.CSSProperties}>
       <LineCodeActions container={source} id={review.id} revision={review.revision} inspect={inspect} />
@@ -725,15 +723,17 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
       </header>
 
       <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
-        {file && (desktop
-          ? <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)}>{fileOutline}</ReviewFileTree>
+        {file && <div className="review-file-navigator">
+          {desktop ? <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
           : !snapshot && <div className="file-picker review-file-picker">
             <label htmlFor="review-file">Files changed <span>{files.length}</span></label>
             <select id="review-file" value={file.path} onChange={event => selectFile(event.target.value, false)}>
               {files.map(candidate => <option key={candidate.path}>{candidate.path}</option>)}
             </select>
-            {fileOutline}
-          </div>)}
+          </div>}
+          <FileOutline id={review.id} revision={review.revision} path={file.path} side={file.after === null ? 'old' : 'new'}
+            visible={!snapshot && navigationPaths.has(file.path)} selection={selection} onJump={jump} />
+        </div>}
         <div className="review-source" ref={source}>
           <ReviewSourceTabs tabs={sourceTabs} selected={activeSource} onSelect={viewSource} onPin={pinSource} onClose={closeSource} />
           {sourceTabs.length > 0 && <div id="review-snapshot-view" role="tabpanel" hidden={!snapshot}
