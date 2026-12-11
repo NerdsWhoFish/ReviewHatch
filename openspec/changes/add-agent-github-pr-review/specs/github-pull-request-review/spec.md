@@ -74,7 +74,7 @@ Agents SHALL use the existing `reviewhatch agent annotate` command to add attrib
 
 ### Requirement: Shared Inbox and review tools
 
-ReviewHatch SHALL present PR file items through the existing Inbox and diff review controls on desktop and mobile. Available source and configured tools SHALL support existing syntax highlighting, range comments, and read-only language-server navigation. Applicable checks SHALL show findings and named operational failures while the imported code remains reviewable.
+ReviewHatch SHALL present PR file items through the existing Inbox and diff review controls on desktop and mobile. Available source and configured tools SHALL support existing syntax highlighting, range comments, and read-only language-server navigation.
 
 #### Scenario: Follow a definition into an unchanged file
 
@@ -85,6 +85,22 @@ ReviewHatch SHALL present PR file items through the existing Inbox and diff revi
 
 - **WHEN** a pull request has more files awaiting review than the Inbox recent activity limit
 - **THEN** each pending file remains available through the same Inbox behavior used for other pending reviews
+
+### Requirement: Non-blocking analysis for pull request reviews
+
+PR files SHALL open and accept decisions as soon as their diff is available, independently of lint or language-server readiness, findings, and failures. ReviewHatch SHALL show advisory findings inline when they match a file line at the reviewed revision, and show unanchored findings and named tool failures in the existing findings area.
+
+#### Scenario: Review while tools are starting
+
+- **WHEN** the diff is available and lint or language-server preparation is still running
+- **THEN** the reviewer can open the file, leave comments, and submit a decision
+- **AND** findings that arrive later appear on the matching revision without disturbing an open draft
+
+#### Scenario: A required local check would reject the same code
+
+- **WHEN** a PR check reports an error finding or a configured tool fails to start
+- **THEN** ReviewHatch shows the finding or named failure as advisory information
+- **AND** the reviewer can still open and complete the file review
 
 ### Requirement: Local decisions and automatic feedback
 

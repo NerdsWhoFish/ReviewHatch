@@ -14,7 +14,7 @@
 ## 3. Reuse the Inbox and agent workflow
 
 - [ ] 3.1 Wire per-file PR items through normal Inbox rows, the existing diff, and the existing annotation CLI. Verify side and range anchors, attribution, mobile and desktop review controls, and pending items above the recent activity limit.
-- [ ] 3.2 Reuse the isolated snapshot and tool paths. Exercise a definition in unchanged code, the old path of a renamed file, unsupported content, and named lint failures.
+- [ ] 3.2 Run lint and language-server preparation independently of PR file review. Verify a slow or failing tool leaves the file open and its decision controls available, late findings appear at the correct revision and line without disturbing drafts, and navigation can find definitions in unchanged code.
 - [ ] 3.3 Update the existing agent skill and guide with a coworker PR walkthrough. Demonstrate opening the review, adding annotations, receiving feedback, proposing inline and overall GitHub feedback, checking the head again, and posting the approved review with `gh`.
 
 ## 4. Verify the full workflow
