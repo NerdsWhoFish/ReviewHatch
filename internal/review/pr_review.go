@@ -17,10 +17,12 @@ import (
 const GitHubPR = "github-pr"
 
 var (
-	errPRLoad    = errors.New("GitHub pull request could not be loaded")
-	errPRChanged = errors.New("GitHub pull request changed while loading. Open it again to review the latest revision")
-	prSHA        = regexp.MustCompile(`^[a-f0-9]{40}$`)
-	prSegment    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+	errPRLoad          = errors.New("GitHub pull request could not be loaded")
+	errPRChanged       = errors.New("GitHub pull request changed while loading. Open it again to review the latest revision")
+	errPRRequestUsed   = errors.New("use a fresh request ID to open or refresh this pull request")
+	errPRStaleFeedback = errors.New("this review belongs to an earlier PR revision or agent session")
+	prSHA              = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	prSegment          = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 )
 
 type PRFileReview struct {
@@ -55,13 +57,29 @@ func (s *Service) SubmitPR(ctx context.Context, session Session, proposal Propos
 	hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%s#%d", ref.Owner, ref.Repo, ref.Number)))
 	lock := &s.prImportMu[int(hash[0])%len(s.prImportMu)]
 	lock.Lock()
+	defer lock.Unlock()
 	if err := ctx.Err(); err != nil {
-		lock.Unlock()
 		return PRSubmission{}, err
+	}
+	var receipt *PRSubmission
+	err = s.db.View(func(tx *bolt.Tx) error {
+		if _, err := s.prRequestOwner(tx, session); err != nil {
+			return err
+		}
+		var err error
+		receipt, err = s.replayPRReceipt(tx, session.ID, ref, proposal.RequestID)
+		return err
+	})
+	if err != nil {
+		recordChangeOutcome(span, false, err)
+		return PRSubmission{}, err
+	}
+	if receipt != nil {
+		span.SetAttributes(attribute.Bool("reviewhatch.pr.request_replayed", true))
+		return *receipt, nil
 	}
 	revision, err := s.ops.LoadPR(ctx, proposal.URL)
 	if err != nil {
-		lock.Unlock()
 		if errors.Is(err, prsource.ErrPrivate) {
 			return PRSubmission{}, ErrForbidden
 		}
@@ -72,16 +90,18 @@ func (s *Service) SubmitPR(ctx context.Context, session Session, proposal Propos
 		return PRSubmission{}, errPRLoad
 	}
 	if !validPRRevision(ref, revision) {
-		lock.Unlock()
 		recordChangeOutcome(span, false, ErrInvalid)
 		return PRSubmission{}, errPRLoad
 	}
 	key := pullRequestKey(revision.RepositoryID, revision.Ref.Number)
-	state, result, newReviews, err := s.openPR(ctx, session, key, proposal.RequestID, revision)
-	lock.Unlock()
+	state, result, newReviews, err := s.openPR(ctx, session, key, ref, proposal.RequestID, revision)
 	recordChangeOutcome(span, newReviews, err)
 	if err != nil {
 		return PRSubmission{}, err
+	}
+	if state == nil {
+		span.SetAttributes(attribute.Bool("reviewhatch.pr.request_replayed", true))
+		return result, nil
 	}
 	span.SetAttributes(attribute.Int("reviewhatch.pr.files", len(result.Files)),
 		attribute.Int("reviewhatch.pr.carried", len(result.Carried)))
@@ -90,7 +110,7 @@ func (s *Service) SubmitPR(ctx context.Context, session Session, proposal Propos
 	if newReviews {
 		s.notifyInbox(ctx)
 	}
-	s.startPRWork(ctx, key, state, revision, len(result.Files) != 0)
+	s.startPRWork(ctx, key, *state, revision, len(result.Files) != 0)
 	return result, nil
 }
 
@@ -113,7 +133,7 @@ func validPRRevision(ref prsource.Ref, revision prsource.Revision) bool {
 	return true
 }
 
-func (s *Service) openPR(ctx context.Context, session Session, key, requestID string, revision prsource.Revision) (prState, PRSubmission, bool, error) {
+func (s *Service) openPR(ctx context.Context, session Session, key string, requestRef prsource.Ref, requestID string, revision prsource.Revision) (*prState, PRSubmission, bool, error) {
 	ref := revision.Ref
 	state := prState{
 		Version: 1, Owner: ref.Owner, Repo: ref.Repo, RepositoryID: revision.RepositoryID,
@@ -121,28 +141,22 @@ func (s *Service) openPR(ctx context.Context, session Session, key, requestID st
 		Snapshot:   revision.SnapshotKey(),
 		Discussion: rand.Text(), Files: make(map[string]prEntry, len(revision.Files)),
 	}
+	state.SessionID = session.ID
 	result := PRSubmission{Head: state.Head, MergeBase: state.MergeBase, Files: []PRFileReview{}, Carried: []PRFileReview{}}
 	var created bool
+	var replayed bool
 	err := s.write(ctx, func(tx *bolt.Tx) error {
-		owner, err := get[Session](tx, sessions, session.ID)
+		owner, err := s.prRequestOwner(tx, session)
 		if err != nil {
 			return err
 		}
-		if owner.Credential == "" || owner.Credential != session.Credential || !s.sessionAuthorized(owner) {
-			return ErrForbidden
-		}
-		requestKey := "pr:" + owner.ID + ":" + requestID
-		bound, err := get[string](tx, requests, requestKey)
-		if err != nil && !errors.Is(err, errMissing) {
+		receipt, err := s.replayPRReceipt(tx, owner.ID, requestRef, requestID)
+		if err != nil {
 			return err
 		}
-		if bound != "" && bound != key {
-			return ErrConflict
-		}
-		if bound == "" {
-			if err := put(tx, requests, requestKey, key); err != nil {
-				return err
-			}
+		if receipt != nil {
+			result, replayed = *receipt, true
+			return nil
 		}
 		previous, err := get[prState](tx, prProgress, key)
 		if err != nil && !errors.Is(err, errMissing) {
@@ -191,9 +205,17 @@ func (s *Service) openPR(ctx context.Context, session Session, key, requestID st
 		if err := put(tx, prDiscussions, state.Snapshot, discussion); err != nil {
 			return err
 		}
-		return put(tx, prProgress, key, state)
+		if err := put(tx, prProgress, key, state); err != nil {
+			return err
+		}
+		return put(tx, requests, prReceiptKey(owner.ID, requestID), prReceipt{
+			Ref: requestRef, Source: prSource(revision), Response: result,
+		})
 	})
-	return state, result, created, err
+	if replayed {
+		return nil, result, false, err
+	}
+	return &state, result, created, err
 }
 
 func openPRFile(tx *bolt.Tx, owner Session, state, previous prState, old prEntry,
@@ -268,6 +290,9 @@ func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error
 	case "feedback":
 		if (item.Status != Approved && item.Status != Denied) || len(decision.Comments) == 0 {
 			return "", ErrInvalid
+		}
+		if pr.SnapshotKey != state.Snapshot || (state.SessionID != "" && state.SessionID != item.SessionID) {
+			return "", errPRStaleFeedback
 		}
 	default:
 		return "", ErrInvalid

@@ -17,6 +17,29 @@ type prDiscussion struct {
 	Paths  map[string]string `json:"paths,omitempty"`
 }
 
+func recoverPRDiscussions(tx *bolt.Tx) error {
+	interrupted := make(map[string]prDiscussion)
+	if err := tx.Bucket(prDiscussions).ForEach(func(key, _ []byte) error {
+		discussion, err := get[prDiscussion](tx, prDiscussions, string(key))
+		if err == nil && discussion.Status == "loading" {
+			interrupted[string(key)] = discussion
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	for key, discussion := range interrupted {
+		discussion.Status = "unavailable"
+		if discussion.Paths != nil {
+			discussion.Status = "stale"
+		}
+		if err := put(tx, prDiscussions, key, discussion); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) startPRWork(ctx context.Context, key string, state prState, revision prsource.Revision, hasFiles bool) {
 	s.prWorkMu.Lock()
 	if s.prContext.Err() != nil {
