@@ -32,6 +32,9 @@ func TestFrozenRevision(t *testing.T) {
 	if err := os.Symlink(filepath.Join(privateRoot, "outside.txt"), filepath.Join(root, "escape.go")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Link(filepath.Join(privateRoot, "outside.txt"), filepath.Join(root, "linked.go")); err != nil {
+		t.Fatal(err)
+	}
 	revision := Revision{Root: root, Files: []File{
 		{Path: "pkg/change.go", Before: new("old"), After: new("new")},
 		{Path: "pkg/deleted.go", Before: new("deleted")},
@@ -58,7 +61,7 @@ func TestFrozenRevision(t *testing.T) {
 	}
 	for _, test := range []struct{ side, path string }{
 		{"before", "pkg/created.go"}, {"after", "pkg/deleted.go"}, {"after", "../outside.txt"},
-		{"after", ".env"}, {"after", "escape.go"}, {"other", "pkg/unchanged.go"},
+		{"after", ".env"}, {"after", "escape.go"}, {"after", "linked.go"}, {"other", "pkg/unchanged.go"},
 	} {
 		if _, err := snapshot.ReadFile(test.side, test.path); err == nil {
 			t.Errorf("unexpectedly read %s %s", test.side, test.path)

@@ -3,7 +3,9 @@ package reviewtools
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNativeLanguageServers(t *testing.T) {
@@ -33,8 +36,9 @@ func TestNativeLanguageServers(t *testing.T) {
 	goRoot := strings.TrimSpace(string(goEnv))
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.com/review\n\ngo 1.25\n")
-	const goBefore = "package review\nfunc value() int { return 1 }\nvar Use = value()\n"
+	const goBefore = "package review\nfunc value() int { return 1 }\nvar Use = value()\nvar selected Target\nvar _ Interface = Target{}\n"
 	writeFixture(t, root, "main.go", goBefore)
+	writeFixture(t, root, "types.go", "package review\ntype Interface interface{ Run() }\ntype Target struct{}\nfunc (Target) Run() {}\n")
 	writeFixture(t, root, "main.tf", "locals { n = 1 }\noutput \"n\" { value = local.n }\n")
 	snapshot, err := Capture(Revision{Root: root, Files: []File{{Path: "main.go", Before: new(goBefore), After: new(strings.Replace(goBefore, "return 1", "return 2", 1))}}})
 	if err != nil {
@@ -49,14 +53,22 @@ func TestNativeLanguageServers(t *testing.T) {
 		},
 		{Name: "tofu-ls", Command: []string{tofuLS, "serve"}, Files: []string{"**/*.tf"}, LanguageID: "terraform"},
 	}
-	for _, request := range []NavigationRequest{
-		{Path: "main.go", Side: "after", Action: "definition", Line: 3, Column: 12},
-		{Path: "main.tf", Side: "after", Action: "documentSymbol"},
+	for _, test := range []struct {
+		request NavigationRequest
+		want    string
+	}{
+		{NavigationRequest{Path: "main.go", Side: "after", Action: "definition", Line: 3, Column: 12}, "main.go"},
+		{NavigationRequest{Path: "main.go", Side: "after", Action: "typeDefinition", Line: 4, Column: 5}, "types.go"},
+		{NavigationRequest{Path: "main.go", Side: "after", Action: "implementation", Line: 5, Column: 7}, "types.go"},
+		{NavigationRequest{Path: "main.go", Side: "after", Action: "hover", Line: 4, Column: 5}, "Target"},
+		{NavigationRequest{Path: "main.tf", Side: "after", Action: "documentSymbol"}, "output"},
 	} {
-		result, err := Navigate(t.Context(), snapshot, profiles, request)
-		if err != nil || !bytes.Contains(result.Result, []byte("\"")) {
-			t.Errorf("%s %s = %s, %v (available: %v)", request.Path, request.Action, result.Result, err, result.Actions)
-		}
+		t.Run(test.request.Action, func(t *testing.T) {
+			result, err := Navigate(t.Context(), snapshot, profiles, test.request)
+			if err != nil || !bytes.Contains(result.Result, []byte(test.want)) {
+				t.Errorf("%s = %s, %v (available: %v)", test.request.Path, result.Result, err, result.Actions)
+			}
+		})
 	}
 }
 
@@ -157,10 +169,20 @@ func TestNavigationOnFrozenRevision(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result.Actions, []string{"hover"}) {
 		t.Fatalf("replaced capabilities: %v, %v", result.Actions, err)
 	}
+	noActions, err := Navigate(t.Context(), snapshot, profiles, NavigationRequest{Path: "main.go", Side: "after", Action: "codeAction", Line: 1})
+	if err != nil || len(noActions.Result) != 0 {
+		t.Fatalf("line action probe without a provider = %s, %v", noActions.Result, err)
+	}
 	profiles[0].Disabled = true
 	result, err = Navigate(t.Context(), snapshot, profiles, request)
 	if err != nil || len(result.Actions) != 0 {
 		t.Fatalf("disabled capabilities: %v, %v", result.Actions, err)
+	}
+	profiles[0].Disabled, profiles[0].Command = false, command("timeout")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := Navigate(ctx, snapshot, profiles, request); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("interrupted language server returned %v", err)
 	}
 }
 
@@ -170,6 +192,10 @@ func TestLSPFixtureProcess(t *testing.T) {
 		return
 	}
 	if variant == "lsp-fixture-broken" {
+		os.Exit(1)
+	}
+	if variant == "lsp-fixture-timeout" {
+		time.Sleep(5 * time.Second)
 		os.Exit(1)
 	}
 	input := bufio.NewReader(os.Stdin)

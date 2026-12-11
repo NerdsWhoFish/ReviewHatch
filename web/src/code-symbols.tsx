@@ -6,6 +6,7 @@ import { SyntaxText } from './syntax'
 export interface SymbolAnchor {
   element: HTMLButtonElement
   name: string
+  lineActions?: Record<string, unknown>[]
 }
 
 export function CodeSymbols({ text, tokens, onInspect }: {

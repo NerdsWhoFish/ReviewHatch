@@ -137,7 +137,8 @@ func TestPreviewRejectsEscapesAndAmbiguousOperations(t *testing.T) {
 	if err := os.Link(filepath.Join(outside, "outside.txt"), filepath.Join(root, "hardlink.txt")); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"../outside.txt", "link/outside.txt", "hardlink.txt", ".git/config", filepath.Join(outside, "outside.txt")} {
+	for _, path := range []string{"../outside.txt", "link/outside.txt", "hardlink.txt", ".git/config",
+		"subdir/.env.local", ".npmrc", ".ssh/config", filepath.Join(outside, "outside.txt")} {
 		event := previewEvent(t, Claude, "Write", root, map[string]any{"file_path": path, "content": "replacement"})
 		if files, err := event.Prepare(root); err == nil || files != nil {
 			t.Errorf("unexpected preview for protected path %q: %+v, %v", path, files, err)

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 )
 
 const (
@@ -143,7 +145,7 @@ func (s *Snapshot) ReadFile(side, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	return readRegular(root, name)
+	return readRegular(root, name, false)
 }
 
 func (s *Snapshot) tree(side string) (string, error) {
@@ -196,7 +198,7 @@ func openProject(directory string, filesOnly bool) (*os.Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open project root: %w", err)
 	}
-	if !filesOnly && !FullWorkspaceAllowed(resolved) {
+	if reviewpath.Excluded(resolved) || (!filesOnly && !FullWorkspaceAllowed(resolved)) {
 		return nil, errors.New("project root is too broad")
 	}
 	return os.OpenRoot(resolved)
@@ -240,7 +242,7 @@ func checkBaseline(root *os.Root, files map[string]File) error {
 		if err := noSymlinks(root, name); err != nil {
 			return fmt.Errorf("inspect proposed path %q: %w", name, err)
 		}
-		data, err := readRegular(root, name)
+		data, err := readRegular(root, name, true)
 		switch {
 		case change.Before == nil && errors.Is(err, fs.ErrNotExist):
 		case change.Before != nil && err == nil && bytes.Equal(data, []byte(*change.Before)):
@@ -269,7 +271,9 @@ func noSymlinks(root *os.Root, name string) error {
 	return nil
 }
 
-func readRegular(root *os.Root, name string) ([]byte, error) {
+var errLinkedSource = errors.New("live source has multiple hard links")
+
+func readRegular(root *os.Root, name string, live bool) ([]byte, error) {
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -281,6 +285,9 @@ func readRegular(root *os.Root, name string) ([]byte, error) {
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxSourceFile {
 		return nil, fmt.Errorf("expected a regular file of at most %d bytes", maxSourceFile)
+	}
+	if live && reviewpath.HasMultipleLinks(info) {
+		return nil, errLinkedSource
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxSourceFile+1))
 	if err == nil && len(data) > maxSourceFile {
@@ -347,7 +354,10 @@ func copyWorkspace(root *os.Root, before, after string, changes map[string]File)
 		if count > maxSourceFiles {
 			return errors.New("project exceeds snapshot file limit")
 		}
-		data, err := readRegular(root, name)
+		data, err := readRegular(root, name, true)
+		if errors.Is(err, errLinkedSource) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("snapshot project file %q: %w", name, err)
 		}
@@ -376,17 +386,5 @@ func writeSource(directory, name string, data []byte) error {
 }
 
 func sourcePath(name string) bool {
-	if !relativePath(name) || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return false
-	}
-	for _, segment := range strings.Split(strings.ToLower(name), "/") {
-		switch segment {
-		case ".git", ".hg", ".svn", "node_modules", ".venv", ".terraform", ".cache", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc":
-			return false
-		}
-		if strings.HasPrefix(segment, ".env.") || segment == ".env" {
-			return false
-		}
-	}
-	return true
+	return relativePath(name) && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) < 0 && !reviewpath.Excluded(name)
 }

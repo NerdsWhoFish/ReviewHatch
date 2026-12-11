@@ -57,7 +57,7 @@ Once the global entries are trusted, remove duplicate ReviewHatch entries from p
 Scope review to explicit paths with `trusted_projects`, or opt in to any Git worktree with `agent.review_git_worktrees: true`.
 Set `agent.trust_all_directories: true` to also review edits outside Git from the working directory the hook reports.
 ReviewHatch uses the innermost eligible root, and both automatic options default to false.
-When a native edit crosses the session's workspace boundary, ReviewHatch checks each target against the configured review scope and keeps the whole patch in the originating session. Cross-directory edits and edits from a workspace as broad as the home directory use a snapshot of the changed files only. Project-wide lint rules that require surrounding files still need their project context.
+When a native edit crosses the session's workspace boundary, ReviewHatch checks each target against the configured review scope and keeps the whole patch in the originating session. The browser snapshot contains only the changed files for cross-directory edits and edits from the home directory. Linters use separate temporary snapshots for eligible projects, including their unchanged configuration and source files. If a required check needs project context outside an eligible project, the edit stops with a check failure. Add the project to `trusted_projects` to provide that context.
 
 ReviewHatch checks the native thread title in the background after Codex hooks register the session. It uses the same app-server socket and workspace check as idle feedback. If the daemon or thread is unavailable, the last known title stays in the Inbox.
 
@@ -133,7 +133,7 @@ To comment on a diff, run `reviewhatch agent annotate <review-id>` with `{"revis
 
 ## Local integration contract
 
-Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/agent.sock`. Generate a private 32–128 character session credential and pass `Authorization: Bearer …`. For CLI use, pass that credential using `REVIEWHATCH_AGENT_TOKEN`. Retain it across reconnects and give each native session its own credential. Native hooks derive credentials from the host's private integration key. Browser access does not grant an agent credential.
+Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/agent.sock`. Generate a private 32–128 character session credential and pass `Authorization: Bearer …`. For CLI use, pass that credential using `REVIEWHATCH_AGENT_TOKEN`. Retain it across reconnects and give each integration session its own credential. Custom adapters must use their own `agent` names. The `codex` and `claude` names require native hook credentials derived from the host's private integration key.
 
 | POST route under `/agent/v1` | JSON data |
 | --- | --- |

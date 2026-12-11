@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
 import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
 import { hunksForDiff, lineCount, linesForDiff } from './diff'
 import type { Hunk, Line } from './diff'
 import { CodeNavigation } from './code-navigation'
+import { FileOutline } from './file-outline'
+import { LineCodeActions } from './line-code-actions'
 import { CodeSymbols } from './code-symbols'
 import type { SymbolAnchor } from './code-symbols'
 import { ReviewFileTree } from './review-file-tree'
 import { buildReviewFileTree, reviewFilesInTreeOrder } from './review-file-order'
+import { openSourceTab, ReviewSourceTabs, sourceTabID, sourceTabKey } from './review-source-tabs'
+import type { SourceTab } from './review-source-tabs'
 import { chooseCommentRange, validCommentRange } from './review-comment-range'
 import { groupFindings } from './review-findings'
 import type { FileFindings } from './review-findings'
@@ -103,6 +107,7 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
   return (
     <div data-comment-row="" tabIndex={highlighted ? -1 : undefined} data-line-old={line.old} data-line-new={line.new}>
       <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}
+        data-code-path={onInspect ? path : undefined} data-code-side={side} data-code-line={onInspect ? number : undefined}
         data-comment-range={rowInCommentRange(notes.drag.preview ?? notes.editor, before, after) || undefined}>
         <LineNumber target={target} label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`} notes={notes} />
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
@@ -110,6 +115,7 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
           <CodeSymbols text={line.text || ' '} tokens={tokens}
             onInspect={onInspect && ((column, symbol) => onInspect({ ...target, column }, symbol))} />
         </code>
+        {onInspect && <span data-line-actions="" />}
       </div>
       <LintFindings findings={findings} inline />
       {(line.noNewline || line.crlf && line.kind !== 'context') && (
@@ -172,7 +178,7 @@ function FileReview({ file, comments, findings, notes, onInspect, selected, dest
   for (const note of notes.drafts) {
     if (note.path === file.path && note.side && note.line) anchors.add(`${note.side}:${note.line}`)
   }
-  for (const location of [selected, destination, notes.editor?.target]) {
+  for (const location of [destination, notes.editor?.target]) {
     if (location?.path === file.path) anchors.add(`${location.side}:${location.line}`)
   }
   const hunks = hunksForDiff(lines, anchors)
@@ -282,18 +288,19 @@ function MarkdownReview({ text, annotations, findings, notes, destination }: {
   )
 }
 
-function SnapshotSource({ review, location, onInspect, onClose }: {
+function SnapshotSource({ review, location, onInspect }: {
   review: Review
   location: Location
   onInspect: InspectCode
-  onClose: () => void
 }) {
   const { path, side, line } = location
   const [source, setSource] = useState<ReviewSource>()
   const content = source?.content
   const syntax = useSyntax(path, content)
   const [error, setError] = useState('')
+  const [view, setView] = useState<{ location: Location; page: number }>()
   const selection = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLDivElement>(null)
   const url = reviewURL(review.id) + '/source?' + new URLSearchParams({ revision: review.revision, path, side })
 
   useEffect(() => {
@@ -305,32 +312,45 @@ function SnapshotSource({ review, location, onInspect, onClose }: {
   }, [url])
 
   useEffect(() => {
-    selection.current?.focus({ preventScroll: true })
-    selection.current?.scrollIntoView({ block: 'center' })
-  }, [content, line])
+    if (!error && content === undefined) return
+    const target = selection.current ?? heading.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  }, [content, error, location])
 
-  const lines = content === undefined ? [] : documentLines(content)
-  const start = Math.max(0, line - 51)
+  const lines = useMemo(() => content === undefined ? [] : documentLines(content), [content])
+  const lastPage = Math.max(0, Math.ceil(lines.length / linesPerPage) - 1)
+  const page = Math.min(lastPage, view?.location === location ? view.page : Math.floor((line - 1) / linesPerPage))
+  const start = page * linesPerPage
   return (
-    <section className="diff-frame" aria-label="Snapshot source">
-      <div className="file-label panel-bar">
-        <div><code>{path}</code><span className="source-label">{side === 'old' ? 'Before' : 'After'} snapshot</span></div>
-        <button type="button" className="quiet-button" onClick={onClose}>Back to changes</button>
+    <section className="diff-frame" aria-label="Snapshot source"
+      style={{ '--gutter-digits': String(lines.length || line).length } as React.CSSProperties}>
+      <div className="file-label snapshot-file-heading" ref={heading} tabIndex={-1}>
+        <code>{path}</code><span className="source-label">{side === 'old' ? 'Before' : 'After'} snapshot</span>
       </div>
       {error && <p className="notice" role="alert">{error}</p>}
       {!error && content === undefined && <p className="diff-empty" role="status">Loading source…</p>}
       {content !== undefined && <div className="diff-content">
-        {lines.slice(start, line + 50).map((body, index) => {
+        {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ location, page: page - 1 })}>
+          Show preceding lines
+        </button>}
+        {lines.slice(start, start + linesPerPage).map((body, index) => {
           const number = start + index + 1
           return (
             <div key={number} className="markdown-line source-line" ref={number === line ? selection : null}
-              tabIndex={number === line ? -1 : undefined} data-selected={number === line || undefined}>
+              tabIndex={number === line ? -1 : undefined} data-selected={number === line || undefined}
+              data-code-path={source?.navigationAvailable ? path : undefined} data-code-side={side}
+              data-code-line={source?.navigationAvailable ? number : undefined}>
               <span className="line-number">{number}</span>
               <code><CodeSymbols text={body || ' '} tokens={syntax?.[number - 1]}
                 onInspect={source?.navigationAvailable ? (column, symbol) => onInspect({ path, side, line: number, column }, symbol) : undefined} /></code>
+              {source?.navigationAvailable && <span data-line-actions="" />}
             </div>
           )
         })}
+        {page < lastPage && <button className="hunk-gap" type="button" onClick={() => setView({ location, page: page + 1 })}>
+          Show following lines
+        </button>}
       </div>}
     </section>
   )
@@ -363,7 +383,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const [fileJump, setFileJump] = useState<{ path: string; focus: boolean } | null>(null)
   const [selection, setSelection] = useState<Location | null>(null)
   const [destination, setDestination] = useState<Location | null>(() => draft.editor?.target ?? null)
-  const [snapshot, setSnapshot] = useState<Location | null>(null)
+  const [sourceTabs, setSourceTabs] = useState<SourceTab[]>([])
+  const [activeSource, setActiveSource] = useState<string | null>(null)
   const [inspector, setInspector] = useState<{ location: Location; symbol: SymbolAnchor } | null>(null)
   const [busy, setBusy] = useState<Decision | null>(null)
   const [error, setError] = useState('')
@@ -372,7 +393,9 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const editorField = useRef<HTMLTextAreaElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const source = useRef<HTMLDivElement>(null)
+  const changesScroll = useRef<number | null>(null)
   const clampedFileJump = useRef(false)
+  const snapshot = sourceTabs.find(tab => sourceTabKey(tab.location) === activeSource)?.location
   const file = files.find(candidate => candidate.path === path) ?? files[0]
   const editor = draft.editor
   const editing = editor !== null
@@ -391,6 +414,13 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   }, [draft, storageKey])
 
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+
+  useLayoutEffect(() => {
+    if (activeSource !== null || changesScroll.current === null) return
+    const viewport = source.current?.closest('.review-area')
+    if (viewport) viewport.scrollTop = changesScroll.current
+    changesScroll.current = null
+  }, [activeSource])
 
   useEffect(() => {
     const contents = source.current
@@ -474,7 +504,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     setPath(next)
     setSelection(null)
     setDestination(null)
-    setSnapshot(null)
+    changesScroll.current = null
+    setActiveSource(null)
     setInspector(null)
     setFileJump({ path: next, focus })
   }
@@ -523,7 +554,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   }
 
   function revealComment(target: Location) {
-    setSnapshot(null)
+    changesScroll.current = null
+    setActiveSource(null)
     if (review.kind === 'edit') {
       clampedFileJump.current = false
       setPath(target.path)
@@ -562,13 +594,34 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     clampedFileJump.current = false
     const target = files.find(candidate => candidate.path === location.path)
     if (!target || (location.side === 'old' ? target.before : target.after) === null) {
-      setSnapshot(location)
+      viewSource(sourceTabKey(location))
+      setSourceTabs(tabs => openSourceTab(tabs, location))
       return
     }
-    setSnapshot(null)
+    changesScroll.current = null
+    setActiveSource(null)
     setPath(location.path)
     setSelection(location)
     setDestination({ ...location })
+  }
+
+  function viewSource(key: string | null) {
+    if (activeSource === null && key !== null) {
+      changesScroll.current = source.current?.closest('.review-area')?.scrollTop ?? null
+    }
+    setInspector(null)
+    setActiveSource(key)
+  }
+
+  function pinSource(key: string) {
+    setSourceTabs(tabs => tabs.map(tab => sourceTabKey(tab.location) === key ? { ...tab, pinned: true } : tab))
+  }
+
+  function closeSource(key: string) {
+    viewSource(null)
+    setSourceTabs(tabs => tabs.filter(tab => sourceTabKey(tab.location) !== key))
+    if (sourceTabs.length > 1) document.getElementById(sourceTabID(null))?.focus({ preventScroll: true })
+    else title.current?.focus({ preventScroll: true })
   }
 
   function saveEditor(event: React.SubmitEvent<HTMLFormElement>) {
@@ -651,8 +704,11 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     drafts: draft.comments, editor, canComment, sessionAgent, add: commentOn, edit: editComment, remove: removeComment, form, drag,
   }
   const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
+  const fileOutline = file && navigationPaths.has(file.path) && <FileOutline key={file.path} id={review.id}
+    revision={review.revision} path={file.path} side={file.after === null ? 'old' : 'new'} onJump={jump} />
   return (
     <article className="review" aria-label="Selected review" style={{ '--gutter-digits': gutterDigits } as React.CSSProperties}>
+      <LineCodeActions container={source} id={review.id} revision={review.revision} inspect={inspect} />
       <header className="review-header">
         <div className="review-links">
           <a className="back-link" href={backTo}>← Inbox</a>
@@ -668,22 +724,26 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
         {review.reason && <p className="review-reason">{review.reason}</p>}
       </header>
 
-      <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'}>
+      <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
         {file && (desktop
-          ? <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
-          : <div className="file-picker review-file-picker">
+          ? <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)}>{fileOutline}</ReviewFileTree>
+          : !snapshot && <div className="file-picker review-file-picker">
             <label htmlFor="review-file">Files changed <span>{files.length}</span></label>
-            <select id="review-file" value={snapshot ? '' : file.path} onChange={event => selectFile(event.target.value, false)}>
-              {snapshot && <option value="" disabled>Snapshot source</option>}
+            <select id="review-file" value={file.path} onChange={event => selectFile(event.target.value, false)}>
               {files.map(candidate => <option key={candidate.path}>{candidate.path}</option>)}
             </select>
+            {fileOutline}
           </div>)}
         <div className="review-source" ref={source}>
-          <LintFindings findings={findings.unlocated} />
-          {snapshot
-            ? <SnapshotSource key={JSON.stringify([snapshot.path, snapshot.side])} review={review} location={snapshot}
-              onInspect={inspect} onClose={() => setSnapshot(null)} />
-            : review.kind === 'markdown'
+          <ReviewSourceTabs tabs={sourceTabs} selected={activeSource} onSelect={viewSource} onPin={pinSource} onClose={closeSource} />
+          {sourceTabs.length > 0 && <div id="review-snapshot-view" role="tabpanel" hidden={!snapshot}
+            aria-labelledby={snapshot ? sourceTabID(activeSource) : undefined}>
+            {snapshot && <SnapshotSource key={sourceTabKey(snapshot)} review={review} location={snapshot} onInspect={inspect} />}
+          </div>}
+          <div className="review-changes" id="review-changes-view" hidden={Boolean(snapshot)}
+            role={sourceTabs.length ? 'tabpanel' : undefined} aria-labelledby={sourceTabs.length ? sourceTabID(null) : undefined}>
+            <LintFindings findings={findings.unlocated} />
+            {review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
               findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination} />
             : file && (desktop ? files : [file]).map(candidate => (
@@ -694,6 +754,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
                 notes={noteActions} onInspect={navigationPaths.has(candidate.path) ? inspect : undefined}
                 selected={selection} destination={destination} />
             ))}
+          </div>
         </div>
 
         <aside className="review-side">

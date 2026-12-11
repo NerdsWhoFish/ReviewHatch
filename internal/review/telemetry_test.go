@@ -45,6 +45,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	}
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
 		DefaultMode: NonBlocking, AuthorizeRoot: filepath.Abs, Tracer: diag.Tracer(), Logger: diag.Logger(),
+		AuthenticateNative: func(Session) bool { return true },
 		Check: func(context.Context, Session, Review) ([]Finding, error) {
 			return []Finding{{Linter: "fixture", Blocking: true, Message: "private-fixture"}}, nil
 		},

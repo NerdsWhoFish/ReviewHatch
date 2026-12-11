@@ -6,6 +6,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 
 	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel/attribute"
@@ -21,6 +24,9 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 		return Verdict{}, ErrForbidden
 	}
 	if proposal.Scope != "" && (s.ops.AuthorizeScopedEdit == nil || !s.ops.AuthorizeScopedEdit(session, proposal.Scope, proposal.Files)) {
+		return Verdict{}, ErrForbidden
+	}
+	if proposal.Kind == "edit" && !s.pathsAllowed(session, proposal.Scope, proposal.Files) {
 		return Verdict{}, ErrForbidden
 	}
 	if proposal.Subagent != "" {
@@ -54,7 +60,7 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 			if ctx.Err() != nil {
 				return Verdict{}, ctx.Err()
 			}
-			return s.handoff(ctx, session, current)
+			return s.handoff(ctx, session, current, proposal.ReserveFeedback)
 		}
 		select {
 		case <-ctx.Done():
@@ -62,6 +68,15 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 		case <-changed:
 		}
 	}
+}
+
+func (s *Service) pathsAllowed(session Session, scope string, files []File) bool {
+	for _, file := range files {
+		if !validatePath(file.Path) || reviewpath.Excluded(file.Path) {
+			return false
+		}
+	}
+	return s.ops.ReviewPathsAllowed == nil || s.ops.ReviewPathsAllowed(session, scope, files)
 }
 
 func validProposal(p Proposal) bool {
@@ -239,7 +254,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 	var item storedReview
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		var err error
-		item, err = get[storedReview](tx, reviews, id)
+		item, err = s.visibleReview(tx, id)
 		if err != nil {
 			return err
 		}
@@ -288,7 +303,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 	return item.Review, err
 }
 
-func (s *Service) handoff(ctx context.Context, session Session, current Review) (Verdict, error) {
+func (s *Service) handoff(ctx context.Context, session Session, current Review, reserveFeedback bool) (Verdict, error) {
 	var stale bool
 	if current.Status == Released && s.ops.Baseline != nil {
 		stale = s.ops.Baseline(session, current) != nil
@@ -316,13 +331,23 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review) 
 			}
 		}
 		result.Status = item.Status
-		return each(tx, deliveries, func(delivery Delivery) error {
+		var selected Delivery
+		err = each(tx, deliveries, func(delivery Delivery) error {
 			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
 				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational") {
-				result.FeedbackID = delivery.ID
+				selected = delivery
 			}
 			return nil
 		})
+		if err != nil || selected.ID == "" {
+			return err
+		}
+		result.FeedbackID = selected.ID
+		if reserveFeedback {
+			selected.ReservedUntil = time.Now().UTC().Add(30 * time.Second)
+			return put(tx, deliveries, selected.ID, selected)
+		}
+		return nil
 	})
 	if err == nil {
 		s.changed()

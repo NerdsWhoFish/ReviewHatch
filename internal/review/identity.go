@@ -134,6 +134,9 @@ func (s *Service) RefreshNativeTitles(ctx context.Context) {
 }
 
 func (s *Service) refreshNativeTitle(ctx context.Context, session Session) {
+	if session.Agent != "codex" || !s.sessionAuthorized(session) {
+		return
+	}
 	ctx, span := s.ops.Tracer.Start(ctx, "review.session.lookup_title")
 	defer span.End()
 	lookup, cancel := context.WithTimeout(ctx, time.Second)

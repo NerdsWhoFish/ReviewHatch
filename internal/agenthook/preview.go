@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 )
 
 const (
@@ -107,6 +109,9 @@ func (w previewWorkspace) path(raw string) (string, error) {
 		path = filepath.Join(w.workingDir, rel)
 	}
 	rel, err := filepath.Rel(w.root.Name(), path)
+	if reviewpath.Excluded(path) {
+		return "", errors.New("edit path is excluded from review")
+	}
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return "", ErrOutsideRoot
 	}
@@ -136,7 +141,7 @@ func (w previewWorkspace) read(path string, limit int) (*string, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
 		return nil, errors.New("edit target must be a regular text file within the preview size limit")
 	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
+	if reviewpath.HasMultipleLinks(info) {
 		return nil, errors.New("edit target has multiple hard links")
 	}
 	// Nonblocking open prevents a concurrent FIFO replacement from stalling.

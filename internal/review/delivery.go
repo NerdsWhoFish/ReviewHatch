@@ -54,7 +54,7 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 			}
 		} else {
 			if err := each(tx, deliveries, func(item Delivery) error {
-				if item.SessionID == session.ID && !s.waiters[item.ReviewID] && claimable(item) &&
+				if item.SessionID == session.ID && !s.waiters[item.ReviewID] && claimable(item) && !item.ReservedUntil.After(time.Now()) &&
 					(selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
 					selected = item
 				}
@@ -75,6 +75,7 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 			return err
 		}
 		selected.State, selected.ClaimedAt = deliveryClaimed, time.Now().UTC()
+		selected.ReservedUntil = time.Time{}
 		return saveDelivery(tx, selected)
 	})
 	s.mu.Unlock()
@@ -212,7 +213,7 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		now := time.Now()
 		if err := each(tx, deliveries, func(item Delivery) error {
-			if item.State != deliveryPending || s.waiters[item.ReviewID] || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
+			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.waiters[item.ReviewID] || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
 				return nil
 			}
 			if now.Before(item.ClaimedAt.Add(time.Duration(item.Attempt*item.Attempt) * time.Second)) {
@@ -221,6 +222,9 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 			agent, err := get[Session](tx, sessions, item.SessionID)
 			if err != nil {
 				return err
+			}
+			if !s.sessionAuthorized(agent) {
+				return nil
 			}
 			for _, capability := range agent.Capabilities {
 				if capability == "wake" {

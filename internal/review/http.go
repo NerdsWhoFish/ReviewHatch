@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
 func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
@@ -55,7 +58,7 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 			return
 		}
 		result, err := s.Navigation(r.Context(), r.PathValue("id"), input)
-		reply(w, result, err)
+		replyNavigation(w, input.Action, result, err)
 	})
 	mux.HandleFunc("POST /api/sessions/{id}/close", s.closeSessionRequest)
 	mux.HandleFunc("GET /api/reviews/{id}/source", func(w http.ResponseWriter, r *http.Request) {
@@ -244,6 +247,36 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 		return false
 	}
 	return true
+}
+
+func replyNavigation(w http.ResponseWriter, action string, result any, err error) {
+	status := http.StatusUnprocessableEntity
+	var message string
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		status, message = http.StatusGatewayTimeout, "The language server reached its configured time limit. Retry or increase the profile timeout."
+	case errors.Is(err, context.Canceled):
+		status, message = http.StatusRequestTimeout, "Navigation was cancelled."
+	case errors.Is(err, reviewtools.ErrNavigationLocation):
+		message = "The target is outside this review snapshot."
+	case errors.Is(err, reviewtools.ErrNavigationUnsupported):
+		message = "The language server does not provide this action for this file."
+	case errors.Is(err, reviewtools.ErrNavigationRejected):
+		switch action {
+		case "implementation":
+			message = "The server could not find implementations for this selection. Select a type or method."
+		case "typeDefinition":
+			message = "The server could not resolve a type definition for this selection. Select a value or named type."
+		default:
+			message = "The language server could not answer for this selection. Try another symbol."
+		}
+	default:
+		reply(w, result, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 func reply(w http.ResponseWriter, value any, err error) {

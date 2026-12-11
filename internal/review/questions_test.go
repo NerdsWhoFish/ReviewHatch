@@ -18,7 +18,8 @@ func TestNativeQuestionInboxAndAnswer(t *testing.T) {
 	started := make(chan struct{}, 1)
 	dir := filepath.Join(t.TempDir(), "data")
 	s, err := OpenService(dir, Operations{
-		AuthorizeRoot: filepath.Abs,
+		AuthorizeRoot:      filepath.Abs,
+		AuthenticateNative: func(Session) bool { return true },
 		WatchQuestion: func(ctx context.Context, session Session, call NativeQuestionCall, publish PublishQuestion) (QuestionResolution, error) {
 			if session.NativeID != "host-thread" || call.TurnID != "native-turn" || call.ToolUseID != "native-tool" {
 				t.Error("native observer received a different thread, turn, or tool")
@@ -157,6 +158,7 @@ func TestNativeQuestionRetainsRepliesOnlyAfterForwardingWithHistoryEnabled(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
 				AuthorizeRoot:       filepath.Abs,
+				AuthenticateNative:  func(Session) bool { return true },
 				RecentActivityLimit: &tc.limit,
 				WatchQuestion: func(ctx context.Context, _ Session, _ NativeQuestionCall, publish PublishQuestion) (QuestionResolution, error) {
 					answers := publish([]QuestionPrompt{{ID: "editor", Header: "Editor", Question: "Which editor?"}})

@@ -14,7 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
+)
+
+var (
+	ErrNavigationUnsupported = errors.New("language server does not provide this action")
+	ErrNavigationLocation    = errors.New("location is outside the review snapshot")
+	ErrNavigationRejected    = errors.New("language server could not answer for this selection")
 )
 
 type NavigationRequest struct {
@@ -50,7 +57,7 @@ var lspActions = []lspAction{
 
 // Navigate runs a read-only LSP request against one side of the frozen tree.
 // Line and column are one-based UTF-16 positions, like the browser selection.
-func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile, request NavigationRequest) (NavigationResult, error) {
+func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile, request NavigationRequest) (result NavigationResult, returnErr error) {
 	empty := NavigationResult{Actions: []string{}}
 	if !sourcePath(request.Path) {
 		return empty, errors.New("invalid navigation path")
@@ -91,6 +98,11 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 
 	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
 	defer cancel()
+	defer func() {
+		if returnErr != nil && ctx.Err() != nil {
+			returnErr = ctx.Err()
+		}
+	}()
 	root := projectRoot(tree, request.Path, profile.RootMarkers)
 	client, closeServer, err := openLanguageServer(ctx, tree, root, *profile)
 	if err != nil {
@@ -115,7 +127,10 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 		return empty, nil
 	}
 	if !atSymbol && action.method == "" {
-		return empty, errors.New("language server does not advertise that action")
+		if request.Action == "codeAction" && request.Column == 0 {
+			return empty, nil
+		}
+		return empty, ErrNavigationUnsupported
 	}
 	document := map[string]any{
 		"uri":        sourceURI(filepath.Join(tree, filepath.FromSlash(request.Path))),
@@ -181,13 +196,25 @@ func navigationParams(request NavigationRequest, tree, source string) (map[strin
 		return params, nil
 	}
 	line, column := request.Line-1, request.Column-1
-	if !validPosition(source, line, column) {
+	if request.Action == "codeAction" && request.Column == 0 {
+		column = 0
+	}
+	text, found := navigationLine(source, line)
+	if !found || !validColumn(text, column) {
 		return nil, errors.New("navigation position is outside the selected file")
 	}
 	position := map[string]int{"line": line, "character": column}
 	switch request.Action {
 	case "codeAction":
-		params["range"] = map[string]any{"start": position, "end": position}
+		end := position
+		if request.Column == 0 {
+			length := 0
+			for _, r := range text {
+				length += utf16.RuneLen(r)
+			}
+			end = map[string]int{"line": line, "character": length}
+		}
+		params["range"] = map[string]any{"start": position, "end": end}
 		params["context"] = map[string]any{"diagnostics": []any{}}
 	case "rename":
 		if request.NewName == "" || len(request.NewName) > 256 || strings.IndexFunc(request.NewName, unicode.IsControl) >= 0 {
@@ -203,26 +230,24 @@ func navigationParams(request NavigationRequest, tree, source string) (map[strin
 	return params, nil
 }
 
-func validPosition(source string, line, column int) bool {
-	if line < 0 || column < 0 {
-		return false
-	}
+func navigationLine(source string, line int) (string, bool) {
 	for text := range strings.SplitSeq(source, "\n") {
 		if line == 0 {
-			for _, r := range strings.TrimSuffix(text, "\r") {
-				if column <= 0 {
-					return column == 0
-				}
-				column--
-				if r > 0xffff {
-					column--
-				}
-			}
-			return column == 0
+			return strings.TrimSuffix(text, "\r"), true
 		}
 		line--
 	}
-	return false
+	return "", false
+}
+
+func validColumn(text string, column int) bool {
+	for _, r := range text {
+		if column <= 0 {
+			break
+		}
+		column -= utf16.RuneLen(r)
+	}
+	return column == 0
 }
 
 func sourceURI(name string) string {
@@ -279,13 +304,17 @@ func (c *lspClient) initialize() (map[string]bool, error) {
 		"capabilities": map[string]any{
 			"general":   map[string]any{"positionEncodings": []string{"utf-16"}},
 			"workspace": map[string]bool{"configuration": true, "workspaceFolders": true},
-			"textDocument": map[string]any{"codeAction": map[string]any{
-				"codeActionLiteralSupport": map[string]any{"codeActionKind": map[string]any{
-					"valueSet": []string{"", "quickfix", "refactor", "source"},
-				}},
-				"dataSupport":    true,
-				"resolveSupport": map[string]any{"properties": []string{"edit"}},
-			}},
+			"textDocument": map[string]any{
+				"documentSymbol": map[string]bool{"hierarchicalDocumentSymbolSupport": true},
+				"hover":          map[string]any{"contentFormat": []string{"plaintext", "markdown"}},
+				"codeAction": map[string]any{
+					"codeActionLiteralSupport": map[string]any{"codeActionKind": map[string]any{
+						"valueSet": []string{"", "quickfix", "refactor", "source"},
+					}},
+					"dataSupport":    true,
+					"resolveSupport": map[string]any{"properties": []string{"edit"}},
+				},
+			},
 		},
 	}
 	raw, err := c.call("initialize", params)
@@ -382,7 +411,7 @@ func (c *lspClient) call(method string, params any) (json.RawMessage, error) {
 			continue
 		}
 		if len(message.Error) > 0 && string(message.Error) != "null" {
-			return nil, errors.New("language server could not complete " + method)
+			return nil, ErrNavigationRejected
 		}
 		if len(message.Result) == 0 {
 			return nil, errors.New("language server response omitted its result")
@@ -506,7 +535,7 @@ func filterLocations(tree string, value any, depth int) error {
 				}
 				file, err := toolPath(tree, tree, uri)
 				if err != nil {
-					return err
+					return ErrNavigationLocation
 				}
 				item[key] = file
 			case "changes":

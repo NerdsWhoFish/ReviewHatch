@@ -19,7 +19,7 @@ import (
 func noteTestOps() Operations {
 	return Operations{
 		AuthorizeRoot: filepath.Abs,
-		AuthenticateNativeCodex: func(session Session) bool {
+		AuthenticateNative: func(session Session) bool {
 			return session.Credential == tokenDigest(strings.Repeat("n", 32)) ||
 				session.Credential == tokenDigest(strings.Repeat("m", 32))
 		},
@@ -67,7 +67,7 @@ func TestQueuedNotesAreNativeScopedAndAttachBeforeLint(t *testing.T) {
 	token, otherToken, adapterToken := strings.Repeat("n", 32), strings.Repeat("m", 32), strings.Repeat("a", 32)
 	session := registerNoteSession(t, s, "codex", token)
 	other := registerNoteSession(t, s, "codex", otherToken)
-	adapter := registerNoteSession(t, s, "codex", adapterToken)
+	adapter := registerNoteSession(t, s, "adapter", adapterToken)
 	key := strings.Repeat("a", 64)
 	comment := Comment{Path: "one.go", Side: "new", Line: 1, Body: "Explain this edit"}
 	note := QueuedNote{PatchKey: key, Comment: comment}

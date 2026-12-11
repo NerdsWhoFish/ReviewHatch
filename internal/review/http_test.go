@@ -2,13 +2,37 @@ package review
 
 import (
 	"bufio"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
+
+func TestNavigationErrorResponses(t *testing.T) {
+	for _, tc := range []struct {
+		action string
+		err    error
+		code   int
+		text   string
+	}{
+		{"implementation", context.DeadlineExceeded, http.StatusGatewayTimeout, "configured time limit"},
+		{"implementation", reviewtools.ErrNavigationRejected, http.StatusUnprocessableEntity, "type or method"},
+		{"typeDefinition", reviewtools.ErrNavigationRejected, http.StatusUnprocessableEntity, "named type"},
+		{"definition", reviewtools.ErrNavigationLocation, http.StatusUnprocessableEntity, "outside this review snapshot"},
+		{"definition", ErrConflict, http.StatusConflict, ErrConflict.Error()},
+	} {
+		response := httptest.NewRecorder()
+		replyNavigation(response, tc.action, nil, tc.err)
+		if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.text) {
+			t.Errorf("%s: got %d %s", tc.action, response.Code, response.Body)
+		}
+	}
+}
 
 func TestBrowserAndAgentTrustBoundaries(t *testing.T) {
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})

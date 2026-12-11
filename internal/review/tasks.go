@@ -60,7 +60,7 @@ func (q *taskSnapshots) replace(sessionID string, snapshot taskSnapshot) {
 }
 
 func (s *Service) updateTasksRequest(w http.ResponseWriter, r *http.Request, session Session) {
-	if session.Agent != "codex" || s.ops.AuthenticateNativeCodex == nil || !s.ops.AuthenticateNativeCodex(session) {
+	if session.Agent != "codex" || !s.sessionAuthorized(session) {
 		reply(w, nil, ErrForbidden)
 		return
 	}

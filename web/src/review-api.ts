@@ -142,7 +142,8 @@ export function reviewURL(id: string): string {
 }
 
 export async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const timeout = AbortSignal.timeout(12_000)
+  // Navigation profiles can allow up to five minutes for a cold workspace.
+  const timeout = AbortSignal.timeout(url.endsWith('/navigate') ? 310_000 : 12_000)
   const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout
   const response = await fetch(url, { ...options, signal }).catch((cause: unknown) => {
     if (!options?.signal?.aborted) captureRequestError(url, cause)

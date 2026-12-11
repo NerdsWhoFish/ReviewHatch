@@ -114,16 +114,17 @@ type Review struct {
 }
 
 type Proposal struct {
-	RequestID     string    `json:"requestId"`
-	Title         string    `json:"title"`
-	Subagent      string    `json:"subagent,omitempty"`
-	Kind          string    `json:"kind"`
-	PayloadDigest string    `json:"payloadDigest,omitempty"`
-	NoteKey       string    `json:"noteKey,omitempty"`
-	Scope         string    `json:"scope,omitempty"`
-	Files         []File    `json:"files,omitempty"`
-	Markdown      string    `json:"markdown,omitempty"`
-	Comments      []Comment `json:"comments,omitempty"`
+	ReserveFeedback bool      `json:"reserveFeedback,omitempty"`
+	RequestID       string    `json:"requestId"`
+	Title           string    `json:"title"`
+	Subagent        string    `json:"subagent,omitempty"`
+	Kind            string    `json:"kind"`
+	PayloadDigest   string    `json:"payloadDigest,omitempty"`
+	NoteKey         string    `json:"noteKey,omitempty"`
+	Scope           string    `json:"scope,omitempty"`
+	Files           []File    `json:"files,omitempty"`
+	Markdown        string    `json:"markdown,omitempty"`
+	Comments        []Comment `json:"comments,omitempty"`
 }
 
 type Decision struct {
@@ -141,16 +142,17 @@ type Verdict struct {
 }
 
 type Delivery struct {
-	ID        string    `json:"id"`
-	SessionID string    `json:"sessionId"`
-	ReviewID  string    `json:"reviewId"`
-	Event     string    `json:"event"`
-	State     string    `json:"state"`
-	Comments  []Comment `json:"comments,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	ClaimedAt time.Time `json:"claimedAt,omitempty"`
-	Attempt   int       `json:"attempt"`
-	Rendered  string    `json:"-"`
+	ReservedUntil time.Time `json:"reservedUntil,omitzero"`
+	ID            string    `json:"id"`
+	SessionID     string    `json:"sessionId"`
+	ReviewID      string    `json:"reviewId"`
+	Event         string    `json:"event"`
+	State         string    `json:"state"`
+	Comments      []Comment `json:"comments,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	ClaimedAt     time.Time `json:"claimedAt,omitempty"`
+	Attempt       int       `json:"attempt"`
+	Rendered      string    `json:"-"`
 }
 
 type Feedback struct {

@@ -113,7 +113,7 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 		return response, errors.New("native edit has no reviewable files")
 	}
 	payload := sha256.Sum256(event.ToolInput)
-	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope,
+	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
 		NoteKey:  event.PatchNoteKey(scope, prepared),
 		Subagent: subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
 		Files:    make([]review.File, 0, len(prepared))}

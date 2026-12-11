@@ -62,6 +62,10 @@ func TestCrossDirectoryEditStaysWithNativeSession(t *testing.T) {
 	t.Cleanup(func() { _ = service.Close() })
 	registration := review.Registration{Agent: "codex", Name: "Native fixture", Root: workspace, NativeID: event.SessionID}
 	impostor := registration
+	if _, err := service.Register("ordinary-agent-credential-000000000", impostor); err != review.ErrForbidden {
+		t.Fatalf("unverified native registration: %v", err)
+	}
+	impostor.Agent = "adapter"
 	impostor.NativeID = "other-agent"
 	unscoped, err := service.Register("ordinary-agent-credential-000000000", impostor)
 	if err != nil {

@@ -32,7 +32,7 @@ type storedQueuedNote struct {
 }
 
 func (s *Service) canQueueNotes(session Session) bool {
-	return session.Agent == "codex" && s.ops.AuthenticateNativeCodex != nil && s.ops.AuthenticateNativeCodex(session)
+	return session.Agent == "codex" && s.sessionAuthorized(session)
 }
 
 func (s *Service) queueNoteRequest(w http.ResponseWriter, r *http.Request, session Session) {

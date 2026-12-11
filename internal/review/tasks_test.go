@@ -15,7 +15,7 @@ func TestNativeTasksReplaceTheOriginatingInboxSnapshot(t *testing.T) {
 	trusted, untrusted := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
 		AuthorizeRoot: filepath.Abs,
-		AuthenticateNativeCodex: func(session Session) bool {
+		AuthenticateNative: func(session Session) bool {
 			return session.Credential == tokenDigest(trusted)
 		},
 	})
@@ -28,7 +28,7 @@ func TestNativeTasksReplaceTheOriginatingInboxSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Register(untrusted, Registration{Agent: "codex", Name: "Adapter", NativeID: "adapter-thread", Root: root}); err != nil {
+	if _, err := s.Register(untrusted, Registration{Agent: "adapter", Name: "Adapter", NativeID: "adapter-thread", Root: root}); err != nil {
 		t.Fatal(err)
 	}
 	if inbox, err := s.Inbox(); err != nil || len(inbox.Sessions) != 0 {

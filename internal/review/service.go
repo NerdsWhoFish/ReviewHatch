@@ -27,24 +27,25 @@ var (
 )
 
 type Operations struct {
-	DefaultMode             string
-	RecentActivityLimit     *int
-	ReviewSound             *bool
-	Theme                   ThemeSettings
-	OpenInbox               func(context.Context) error
-	AuthorizeRoot           func(string) (string, error)
-	AuthorizeScopedEdit     func(Session, string, []File) bool
-	LookupCodexTitle        func(context.Context, Session) (string, error)
-	WatchQuestion           func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
-	AuthenticateNativeCodex func(Session) bool
-	Check                   func(context.Context, Session, Review) ([]Finding, error)
-	Baseline                func(Session, Review) error
-	Render                  func(Session, Review, Delivery) (string, error)
-	HasLanguageServer       func(string) bool
-	Navigate                func(context.Context, Session, Review, Navigation) (any, error)
-	ReadSource              func(context.Context, Session, Review, string, string) (string, error)
-	Logger                  *slog.Logger
-	Tracer                  trace.Tracer
+	DefaultMode         string
+	RecentActivityLimit *int
+	ReviewSound         *bool
+	Theme               ThemeSettings
+	OpenInbox           func(context.Context) error
+	AuthorizeRoot       func(string) (string, error)
+	AuthorizeScopedEdit func(Session, string, []File) bool
+	ReviewPathsAllowed  func(Session, string, []File) bool
+	LookupCodexTitle    func(context.Context, Session) (string, error)
+	WatchQuestion       func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
+	AuthenticateNative  func(Session) bool
+	Check               func(context.Context, Session, Review) ([]Finding, error)
+	Baseline            func(Session, Review) error
+	Render              func(Session, Review, Delivery) (string, error)
+	HasLanguageServer   func(string) bool
+	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
+	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
+	Logger              *slog.Logger
+	Tracer              trace.Tracer
 }
 
 type Navigation struct {
@@ -194,6 +195,11 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 		return Session{}, ErrForbidden
 	}
 	digest := tokenDigest(token)
+	candidate := Session{Agent: data.Agent, Name: data.Name, NativeTitle: title, Mode: s.ops.DefaultMode,
+		Root: root, NativeID: data.NativeID, Credential: digest, Capabilities: data.Capabilities}
+	if !s.sessionAuthorized(candidate) {
+		return Session{}, ErrForbidden
+	}
 	key := tokenDigest(data.Agent + "\x00" + data.NativeID + "\x00" + root)
 	var session Session
 	visibleChange := false
@@ -204,25 +210,28 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 			if err != nil {
 				return err
 			}
-			if session.Credential != digest {
+			if session.Credential == digest {
+				if data.NativeTitle != nil && session.NativeTitle != title {
+					before := session.displayName()
+					session.NativeTitle = title
+					visibleChange = before != session.displayName()
+					return put(tx, sessions, id, session)
+				}
+				return nil
+			}
+			// A pre-upgrade registration could reserve a native identity without proof.
+			// Give the verified hook a fresh session without transferring prior history.
+			if s.sessionAuthorized(session) {
 				return ErrForbidden
 			}
-			if data.NativeTitle != nil && session.NativeTitle != title {
-				before := session.displayName()
-				session.NativeTitle = title
-				visibleChange = before != session.displayName()
-				return put(tx, sessions, id, session)
-			}
-			return nil
-		}
-		if !errors.Is(found, errMissing) {
+		} else if !errors.Is(found, errMissing) {
 			return found
 		}
 		if _, err := get[string](tx, credentials, digest); !errors.Is(err, errMissing) {
 			return ErrConflict
 		}
-		session = Session{ID: rand.Text(), Agent: data.Agent, Name: data.Name, NativeTitle: title, Mode: s.ops.DefaultMode,
-			Root: root, NativeID: data.NativeID, Credential: digest, Capabilities: data.Capabilities}
+		session = candidate
+		session.ID = rand.Text()
 		if err := put(tx, sessions, session.ID, session); err != nil {
 			return err
 		}
@@ -249,6 +258,13 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 	return session.public(), nil
 }
 
+func (s *Service) sessionAuthorized(session Session) bool {
+	if session.Agent == "codex" || session.Agent == "claude" {
+		return s.ops.AuthenticateNative != nil && s.ops.AuthenticateNative(session)
+	}
+	return true
+}
+
 func (s *Service) Agent(token string) (Session, error) {
 	var session Session
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -262,6 +278,9 @@ func (s *Service) Agent(token string) (Session, error) {
 		session, err = get[Session](tx, sessions, id)
 		return err
 	})
+	if err == nil && !s.sessionAuthorized(session) {
+		return Session{}, ErrForbidden
+	}
 	return session, err
 }
 
@@ -290,11 +309,26 @@ func (s *Service) Review(id string) (Review, error) {
 	var item storedReview
 	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error
-		item, err = get[storedReview](tx, reviews, id)
+		item, err = s.visibleReview(tx, id)
 		return err
 	})
 	item.Summary = inboxSummary(item.Review)
 	return item.Review, err
+}
+
+func (s *Service) visibleReview(tx *bolt.Tx, id string) (storedReview, error) {
+	item, err := get[storedReview](tx, reviews, id)
+	if err != nil || item.Kind != "edit" {
+		return item, err
+	}
+	session, err := get[Session](tx, sessions, item.SessionID)
+	if err != nil {
+		return storedReview{}, err
+	}
+	if !s.pathsAllowed(session, item.Scope, item.Files) {
+		return storedReview{}, ErrForbidden
+	}
+	return item, nil
 }
 
 func (s *Service) Changed() <-chan struct{} {
@@ -323,6 +357,7 @@ func validatePath(path string) bool {
 func proposalDigest(value Proposal) string {
 	value.Subagent = ""
 	value.NoteKey = ""
+	value.ReserveFeedback = false
 	data, _ := json.Marshal(value)
 	return tokenDigest(string(data))
 }

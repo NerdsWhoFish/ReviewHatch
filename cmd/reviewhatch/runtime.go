@@ -70,9 +70,6 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	ops.WatchQuestion = func(ctx context.Context, session review.Session, call review.NativeQuestionCall, publish review.PublishQuestion) (review.QuestionResolution, error) {
 		return watchCodexQuestion(ctx, cfg, session, call, publish)
 	}
-	ops.AuthenticateNativeCodex = func(session review.Session) bool {
-		return authenticatedCodexHook(cfg, session)
-	}
 	service, err := review.OpenService(cfg.DataDir, ops)
 	if err != nil {
 		return err
@@ -154,8 +151,21 @@ func reviewOperations(cfg config.Config) review.Operations {
 		ReviewSound:         cfg.Inbox.ReviewSound,
 		Theme:               review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
 		AuthorizeRoot:       cfg.AuthorizedRoot,
+		AuthenticateNative:  func(session review.Session) bool { return authenticatedNativeHook(cfg, session) },
 		AuthorizeScopedEdit: func(session review.Session, scope string, files []review.File) bool {
 			return authenticatedNativeHook(cfg, session) && authorizedScopedFiles(cfg, scope, files)
+		},
+		ReviewPathsAllowed: func(session review.Session, scope string, files []review.File) bool {
+			root, err := reviewScopeRoot(session.Root, scope)
+			if err != nil {
+				return false
+			}
+			for _, file := range files {
+				if allowedReviewPath(cfg, filepath.Join(root, file.Path)) != nil {
+					return false
+				}
+			}
+			return true
 		},
 		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
 			revision, err := toRevision(cfg, session, item)
@@ -166,7 +176,12 @@ func reviewOperations(cfg config.Config) review.Operations {
 			if err != nil {
 				return nil, err
 			}
-			findings, err := reviewtools.Lint(ctx, snapshot, cfg.Linters)
+			var findings []reviewtools.Finding
+			if revision.FilesOnly && len(cfg.Linters) > 0 {
+				findings, err = lintScopedEdit(ctx, cfg, session.Root, revision)
+			} else {
+				findings, err = reviewtools.Lint(ctx, snapshot, cfg.Linters)
+			}
 			results := make([]review.Finding, 0, len(findings))
 			for _, finding := range findings {
 				results = append(results, review.Finding(finding))
