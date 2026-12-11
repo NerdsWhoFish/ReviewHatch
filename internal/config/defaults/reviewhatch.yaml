@@ -27,6 +27,10 @@ inbox:
 # List exact, existing project roots for agent registration and tool execution.
 trusted_projects: []
 
+# Opt in to private GitHub pull requests by listing exact owner/repo names.
+github:
+  trusted_repositories: []
+
 # Enable profiles with an absolute executable and its arguments.
 linters: []
 language_servers: []

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
-import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
+import { errorMessage, githubSourceURL, post, request, reviewURL, statusTitle } from './review-api'
 import { fileSelections, hunksForDiff, lineCount, linesForDiff, selectedRow } from './diff'
 import type { Hunk, Line, LineSelection } from './diff'
 import { CodeNavigation } from './code-navigation'
@@ -16,7 +16,7 @@ import { chooseCommentRange, commentDisplayLocation, validCommentRange } from '.
 import { groupFindings } from './review-findings'
 import type { FileFindings } from './review-findings'
 import { LintFindings } from './review-lint'
-import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, sameCommentStart } from './review-inline-notes'
+import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, PostedNotes, sameCommentStart } from './review-inline-notes'
 import type { Draft, Editor, NoteActions } from './review-inline-notes'
 import { useCommentDrag } from './use-comment-drag'
 import { SyntaxText, useSyntax } from './syntax'
@@ -186,6 +186,7 @@ function LineHunk({ hunk, path, comments, findings, notes, onInspect, selected, 
 
 interface FileReviewProps {
   file: FileDiff
+  previousPath?: string
   comments: Annotation[]
   findings?: FileFindings
   notes: ReviewNotes
@@ -195,10 +196,10 @@ interface FileReviewProps {
   destination: Location | null
 }
 
-function FileReview({ file, comments, findings, notes, onInspect, selected, layoutSelection, destination }: FileReviewProps) {
+function FileReview({ file, previousPath, comments, findings, notes, onInspect, selected, layoutSelection, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
-  const oldSyntax = useSyntax(file.path, file.before)
+  const oldSyntax = useSyntax(previousPath ?? file.path, file.before)
   const newSyntax = useSyntax(file.path, file.after)
   const anchors = new Set<string>()
   function anchorRange(start: Location | null | undefined, endLine?: number) {
@@ -264,6 +265,7 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
   return (
     <section ref={section} className="diff-frame review-file-section" aria-labelledby={heading} data-review-path={props.file.path}>
       <h3 className="file-label" id={heading} tabIndex={-1}><code>{props.file.path}</code></h3>
+      {props.previousPath && props.previousPath !== props.file.path && <p className="review-file-detail">Renamed from <code>{props.previousPath}</code></p>}
       <LintFindings findings={props.findings?.unlocated} />
       {ready && <FileReview {...props} />}
     </section>
@@ -437,9 +439,18 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const file = files.find(candidate => candidate.path === path) ?? files[0]
   const editor = draft.editor
   const editing = editor !== null
-  const pending = review.kind === 'edit' && review.status === 'pending'
-  const approveLabel = review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
-  const canSendFeedback = ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
+  const isPullRequest = review.kind === 'github-pr'
+  const pullRequest = isPullRequest ? review.pullRequest : undefined
+  const pullRequestURL = githubSourceURL(pullRequest?.url)
+  const pending = (review.kind === 'edit' || isPullRequest) && review.status === 'pending'
+  const approveLabel = isPullRequest ? 'Mark reviewed'
+    : review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
+  const canSendFeedback = isPullRequest ? ['approved', 'denied'].includes(review.status)
+    : ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
+  const advisoryFailure = pullRequest?.toolError ?? (isPullRequest && review.check === 'failed' ? review.reason : undefined)
+  const discussionNotice = pullRequest?.discussionStatus === 'loading' ? 'Loading GitHub discussion…'
+    : pullRequest?.discussionStatus === 'stale' ? 'GitHub discussion could not be refreshed. Showing previously loaded comments.'
+    : pullRequest?.discussionStatus === 'unavailable' ? 'GitHub discussion is unavailable.' : undefined
   const canComment = pending || canSendFeedback
   const drag = useCommentDrag(lastLine, finishCommentDrag)
 
@@ -596,7 +607,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     const target = commentDisplayLocation(start, endLine)
     changesScroll.current = null
     setActiveSource(null)
-    if (review.kind === 'edit') {
+    if (review.kind === 'edit' || isPullRequest) {
       clampedFileJump.current = false
       setPath(target.path)
     }
@@ -768,11 +779,13 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
         <div className="review-meta">
           {sessionLabel && <span>{sessionLabel}</span>}
           {review.subagent && <span>Subagent · {review.subagent}</span>}
-          <span className="status-badge" data-status={review.status}>{statusTitle(review.status)}</span>
+          <span className="status-badge" data-status={review.status}>{statusTitle(review.status, undefined, review.kind)}</span>
+          {isPullRequest && <span>Local review</span>}
+          {pullRequestURL && <a className="review-github-link" href={pullRequestURL} target="_blank" rel="noreferrer">View pull request</a>}
           {review.deliveryStatus && <span className="delivery">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
         </div>
         <h2 ref={title} tabIndex={-1}>{review.title || 'Untitled review'}</h2>
-        {review.reason && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
+        {review.reason && review.reason !== advisoryFailure && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
       </header>
 
       <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
@@ -795,13 +808,19 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
           </div>}
           <div className="review-changes" id="review-changes-view" hidden={Boolean(snapshot)}
             role={sourceTabs.length ? 'tabpanel' : undefined} aria-labelledby={sourceTabs.length ? sourceTabID(null) : undefined}>
+            {advisoryFailure && <p className="notice review-advisory" role="status">{advisoryFailure}</p>}
             <LintFindings findings={findings.unlocated} />
+            {pullRequest && !file && <section className="diff-frame review-file-section" aria-label="Changed file">
+              <h3 className="file-label"><code>{pullRequest.path}</code></h3>
+              <p className="diff-empty">{pullRequest.limitation || 'The diff is unavailable for this file.'}</p>
+            </section>}
             {review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
               findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination}
               selected={fileSelections(markdownPath, selection, drag.preview).selected} />
             : file && (desktop ? files : [file]).map(candidate => (
               <ReviewFileSection key={candidate.path} file={candidate}
+                previousPath={pullRequest?.previousPath}
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
                 findings={findings.byFile.get(candidate.path)}
@@ -821,8 +840,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
             {canComment && <button type="button" className="quiet-button" onClick={() => commentOn(null)}>Add note</button>}
           </div>
           <div className="review-notes-body" role="region" aria-label="Notes and drafts" tabIndex={0}>
-            {annotations.filter(note => !note.line)
-              .map(note => <AnnotationCard key={note.id} note={note} sessionAgent={sessionAgent} />)}
+            {discussionNotice && <p className="review-hint" role="status">{discussionNotice}</p>}
+            <PostedNotes annotations={annotations.filter(note => !note.line)} sessionAgent={sessionAgent} />
             {draft.comments.filter(note => commentLocation(note) === null && note.id !== editor?.id)
               .map(note => <DraftNote key={note.id} draft={note} notes={noteActions} />)}
             {inlineDrafts.length > 0 && <ul className="draft-list">
@@ -833,9 +852,13 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
                 }}>{anchorText(note)}</button>
               </li>)}
             </ul>}
-            {editor && (editor.target
+            {canComment && editor && (editor.target
               ? <button className="text-button" type="button" onClick={() => { if (editor.target) revealComment(editor.target, editor.endLine) }}>Return to open comment</button>
               : form())}
+            {isPullRequest && !canComment && editor?.body && <AnnotationCard draft select={revealComment} note={{
+              author: 'human', body: editor.body, path: editor.target?.path, side: editor.target?.side,
+              line: editor.target?.line, endLine: editor.endLine,
+            }} />}
             {canComment && !editor && draft.comments.length === 0 && annotations.length === 0
               && <p className="review-hint">Select a line number to leave an inline note.</p>}
           </div>
@@ -843,7 +866,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
           {canComment && <div className="review-actions" aria-label="Submit review">
             {pending
               ? <>
-                <button className="button" type="button" onClick={() => void submit('approve')} disabled={busy !== null || editing}>{busy === 'approve' ? 'Approving…' : approveLabel}</button>
+                <button className="button" type="button" onClick={() => void submit('approve')} disabled={busy !== null || editing}>{busy === 'approve' ? (isPullRequest ? 'Saving…' : 'Approving…') : approveLabel}</button>
                 <button className="button button-outline" type="button" onClick={() => void submit('request_changes')} disabled={busy !== null || editing}>{busy === 'request_changes' ? 'Sending…' : 'Request changes'}</button>
               </>
               : <button className="button" type="button" onClick={() => void submit('feedback')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'feedback' ? 'Sending…' : 'Send feedback'}</button>}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/agenthook"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/cli"
@@ -63,7 +64,18 @@ func (client agentClient) send(ctx context.Context, path string, input, output a
 	}
 	defer func() { _ = result.Body.Close() }()
 	if result.StatusCode != http.StatusOK {
-		return agentStatus(result.StatusCode)
+		status := agentStatus(result.StatusCode)
+		if input, ok := input.(json.RawMessage); ok && path == "reviews" {
+			var proposal struct{ Kind string }
+			if json.Unmarshal(input, &proposal) == nil && proposal.Kind == "github-pr" {
+				var detail struct{ Error string }
+				decoder := json.NewDecoder(io.LimitReader(result.Body, 2048))
+				if decoder.Decode(&detail) == nil && detail.Error != "" && strings.IndexFunc(detail.Error, unicode.IsControl) < 0 {
+					return fmt.Errorf("%w: %s", status, detail.Error)
+				}
+			}
+		}
+		return status
 	}
 	if output == nil {
 		return nil
@@ -100,7 +112,7 @@ func agentCommands() *urfavecli.Command {
 		agentNameCommand(),
 		agentModeCommand(),
 		agentNoteCommand(),
-		agentRequest("submit", "Submit an edit proposal or asynchronous Markdown from JSON", "reviews", false),
+		agentRequest("submit", "Submit an edit, Markdown, or GitHub pull request from JSON", "reviews", false),
 		agentRequest("applied", "Report whether a released edit was applied", "reviews/%s/applied", true),
 		agentRequest("annotate", "Attach agent annotations to a review revision", "reviews/%s/annotations", true),
 		agentRequest("claim", "Claim queued feedback for this session", "feedback/claim", false),

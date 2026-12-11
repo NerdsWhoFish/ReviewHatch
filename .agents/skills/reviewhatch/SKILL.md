@@ -26,6 +26,12 @@ Use `--side old` to anchor to removed lines. Omit the file and line for a note a
 
 For an existing review, use `reviewhatch agent annotate REVIEW_ID` with the current revision and structured comments. Use `reviewhatch agent submit` for a Markdown attachment or an integration proposal. In a connected Codex session the CLI uses `CODEX_THREAD_ID`. Other native adapters use their own session identity.
 
+## Review a GitHub pull request
+
+Call `reviewhatch agent submit` with `kind: "github-pr"`, a unique `requestId`, and the current PR `url`. Use the returned file IDs and revisions with `reviewhatch agent annotate`. Read the imported discussion, review the exact displayed diff, and collect the human's local feedback. Refresh with a new request ID to load newer source or discussion and keep completed decisions for identical changes.
+
+If asked to respond on GitHub, draft the inline comments and an overall comment, approval, or request for changes. Show the exact text and action for approval. Before using `gh` to post, check that the PR still has the reviewed head and revisit changed anchors with the reviewer. Follow the [coworker PR walkthrough](https://github.com/NerdsWhoFish/ReviewHatch/blob/main/docs/agents.md#review-a-coworkers-github-pr).
+
 ## Respond to the review
 
 - The native edit may wait for lint and a human decision. Follow the tool's verdict. Approval releases the held edit. In non-blocking mode, a successful required lint check releases the edit and a reviewer can leave feedback later.

@@ -44,7 +44,7 @@ export interface Item {
   revision: string
   title: string
   subagent?: string
-  kind: 'edit' | 'markdown' | 'question'
+  kind: 'edit' | 'markdown' | 'question' | 'github-pr'
   status: Status
   detached?: boolean
   check?: 'rejected' | 'failed'
@@ -78,7 +78,11 @@ export interface Comment {
 
 export interface Annotation extends Comment {
   id: string
-  author: 'agent' | 'human'
+  author: 'agent' | 'human' | 'github'
+  username?: string
+  sourceUrl?: string
+  threadId?: string
+  originalLocation?: string
 }
 
 export interface Finding {
@@ -94,6 +98,16 @@ export interface Finding {
 
 export interface Review extends Item {
   files: FileDiff[]
+  pullRequest?: {
+    url: string
+    head: string
+    mergeBase: string
+    path: string
+    previousPath?: string
+    limitation?: string
+    discussionStatus?: 'loading' | 'ready' | 'stale' | 'unavailable'
+    toolError?: string
+  }
   navigationPaths?: string[]
   markdown?: string
   questions?: AgentQuestion[]
@@ -135,10 +149,27 @@ export interface Navigation {
   result?: unknown
 }
 
-export function statusTitle(status: Status, check?: Item['check']): string {
-  if (check === 'rejected') return 'Lint rejected'
-  if (check === 'failed') return 'Check failed'
+export function statusTitle(status: Status, check?: Item['check'], kind?: Item['kind']): string {
+  if (kind === 'github-pr') {
+    if (status === 'approved') return 'Reviewed'
+    if (status === 'denied') return 'Changes requested'
+    if (status === 'stale') return 'Superseded'
+  } else {
+    if (check === 'rejected') return 'Lint rejected'
+    if (check === 'failed') return 'Check failed'
+  }
   return statuses[status] ?? status.replaceAll('_', ' ')
+}
+
+export function githubSourceURL(value?: string): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' && url.host === 'github.com' && !url.username && !url.password
+      && /^\/[^/]+\/[^/]+\/pull\/\d+(?:\/files)?\/?$/.test(url.pathname)) return url.href
+  } catch {
+    return undefined
+  }
 }
 
 export function reviewURL(id: string): string {

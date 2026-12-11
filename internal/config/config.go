@@ -62,6 +62,7 @@ type Config struct {
 	Agent           Agent                     `yaml:"agent"`
 	Remote          Remote                    `yaml:"remote"`
 	Inbox           Inbox                     `yaml:"inbox"`
+	GitHub          GitHub                    `yaml:"github"`
 	TrustedProjects []string                  `yaml:"trusted_projects"`
 	Linters         []reviewtools.LintProfile `yaml:"linters"`
 	LanguageServers []reviewtools.LSPProfile  `yaml:"language_servers"`
@@ -229,6 +230,9 @@ func (cfg *Config) validate() error {
 		return err
 	}
 	if err := cfg.validateProjects(); err != nil {
+		return err
+	}
+	if err := cfg.GitHub.validate(); err != nil {
 		return err
 	}
 	return reviewtools.ValidateProfiles(cfg.Linters, cfg.LanguageServers)

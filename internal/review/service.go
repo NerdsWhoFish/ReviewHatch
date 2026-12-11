@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
 	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -29,6 +30,11 @@ var (
 
 type Operations struct {
 	DefaultMode         string
+	PRProgressDir       string
+	LoadPR              func(context.Context, string) (prsource.Revision, error)
+	LoadPRDiscussion    func(context.Context, prsource.Revision) ([]prsource.Note, error)
+	AnalyzePR           func(context.Context, prsource.Revision, func(string, PRToolsResult))
+	AuthorizePrivatePR  func(string, string) bool
 	RecentActivityLimit *int
 	ReviewSound         *bool
 	Theme               ThemeSettings
@@ -77,6 +83,13 @@ type Service struct {
 	titlePending    map[string]bool
 	questions       *liveQuestions
 	tasks           taskSnapshots
+	prCheckpointMu  sync.Mutex
+	prImportMu      [64]sync.Mutex
+	prWorkMu        sync.Mutex
+	prWorkers       sync.WaitGroup
+	prContext       context.Context
+	prCancel        context.CancelFunc
+	prAnalyzing     map[string]bool
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -113,10 +126,16 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	if ops.WatchQuestion != nil {
 		s.questions = newLiveQuestions()
 	}
+	s.prContext, s.prCancel = context.WithCancel(context.Background())
+	s.prAnalyzing = make(map[string]bool)
 	return s, nil
 }
 
 func (s *Service) Close() error {
+	s.prWorkMu.Lock()
+	s.prCancel()
+	s.prWorkMu.Unlock()
+	s.prWorkers.Wait()
 	if s.questions != nil {
 		s.questions.close()
 	}
@@ -339,6 +358,9 @@ func (s *Service) Review(id string) (Review, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error
 		item, err = s.visibleReview(tx, id)
+		if err == nil && item.PullRequest != nil {
+			return showPRDiscussion(tx, &item.Review)
+		}
 		return err
 	})
 	item.Check = inboxSummary(item.Review).Check
@@ -347,6 +369,9 @@ func (s *Service) Review(id string) (Review, error) {
 
 func (s *Service) visibleReview(tx *bolt.Tx, id string) (storedReview, error) {
 	item, err := get[storedReview](tx, reviews, id)
+	if err == nil && !s.prReviewAllowed(item.Review) {
+		return storedReview{}, ErrForbidden
+	}
 	if err != nil || item.Kind != "edit" {
 		return item, err
 	}

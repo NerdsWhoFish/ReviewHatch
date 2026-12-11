@@ -1,0 +1,277 @@
+package review
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	bolt "go.etcd.io/bbolt"
+	"go.opentelemetry.io/otel/attribute"
+)
+
+const GitHubPR = "github-pr"
+
+var (
+	errPRLoad    = errors.New("GitHub pull request could not be loaded")
+	errPRChanged = errors.New("GitHub pull request changed while loading. Open it again to review the latest revision")
+	prSHA        = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	prSegment    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+)
+
+type PRFileReview struct {
+	Path     string `json:"path"`
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
+	Status   string `json:"status"`
+}
+
+type PRSubmission struct {
+	Head      string         `json:"head"`
+	MergeBase string         `json:"mergeBase"`
+	Files     []PRFileReview `json:"files"`
+	Carried   []PRFileReview `json:"carried"`
+}
+
+func validPRSegment(name string) bool {
+	return name != "." && name != ".." && prSegment.MatchString(name)
+}
+
+func (s *Service) SubmitPR(ctx context.Context, session Session, proposal Proposal) (PRSubmission, error) {
+	if s.ops.LoadPR == nil {
+		return PRSubmission{}, errPRLoad
+	}
+	ref, err := prsource.Parse(proposal.URL)
+	if err != nil || !validLabel(proposal.RequestID, 180) ||
+		len(proposal.Files) != 0 || len(proposal.Comments) != 0 || proposal.Scope != "" || proposal.Markdown != "" {
+		return PRSubmission{}, ErrInvalid
+	}
+	ctx, span := s.ops.Tracer.Start(ctx, "review.pr.import")
+	defer span.End()
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%s#%d", ref.Owner, ref.Repo, ref.Number)))
+	lock := &s.prImportMu[int(hash[0])%len(s.prImportMu)]
+	lock.Lock()
+	if err := ctx.Err(); err != nil {
+		lock.Unlock()
+		return PRSubmission{}, err
+	}
+	revision, err := s.ops.LoadPR(ctx, proposal.URL)
+	if err != nil {
+		lock.Unlock()
+		if errors.Is(err, prsource.ErrPrivate) {
+			return PRSubmission{}, ErrForbidden
+		}
+		if errors.Is(err, prsource.ErrChanged) {
+			return PRSubmission{}, errPRChanged
+		}
+		recordChangeOutcome(span, false, err)
+		return PRSubmission{}, errPRLoad
+	}
+	if !validPRRevision(ref, revision) {
+		lock.Unlock()
+		recordChangeOutcome(span, false, ErrInvalid)
+		return PRSubmission{}, errPRLoad
+	}
+	key := pullRequestKey(revision.RepositoryID, revision.Ref.Number)
+	state, result, newReviews, err := s.openPR(ctx, session, key, proposal.RequestID, revision)
+	lock.Unlock()
+	recordChangeOutcome(span, newReviews, err)
+	if err != nil {
+		return PRSubmission{}, err
+	}
+	span.SetAttributes(attribute.Int("reviewhatch.pr.files", len(result.Files)),
+		attribute.Int("reviewhatch.pr.carried", len(result.Carried)))
+	s.syncPRCheckpoint(ctx, key)
+	s.changed()
+	if newReviews {
+		s.notifyInbox(ctx)
+	}
+	s.startPRWork(ctx, key, state, revision, len(result.Files) != 0)
+	return result, nil
+}
+
+func validPRRevision(ref prsource.Ref, revision prsource.Revision) bool {
+	if revision.RepositoryID < 1 || !validPRSegment(revision.Ref.Owner) || !validPRSegment(revision.Ref.Repo) ||
+		revision.Ref.Number != ref.Number || !strings.EqualFold(revision.Ref.Owner, ref.Owner) ||
+		!strings.EqualFold(revision.Ref.Repo, ref.Repo) || !prSHA.MatchString(revision.Head) || !prSHA.MatchString(revision.MergeBase) ||
+		len(revision.Files) > 3000 {
+		return false
+	}
+	seen := make(map[string]bool, len(revision.Files))
+	for _, file := range revision.Files {
+		if !validatePath(file.Path) || !validLabel(file.Identity, 256) || seen[file.Path] ||
+			(file.PreviousPath != "" && !validatePath(file.PreviousPath)) ||
+			(file.Before == nil && file.After == nil && file.Limitation == "") {
+			return false
+		}
+		seen[file.Path] = true
+	}
+	return true
+}
+
+func (s *Service) openPR(ctx context.Context, session Session, key, requestID string, revision prsource.Revision) (prState, PRSubmission, bool, error) {
+	ref := revision.Ref
+	state := prState{
+		Version: 1, Owner: ref.Owner, Repo: ref.Repo, RepositoryID: revision.RepositoryID,
+		Number: ref.Number, Head: revision.Head, MergeBase: revision.MergeBase,
+		Snapshot:   tokenDigest(key + ":" + revision.MergeBase + ":" + revision.Head),
+		Discussion: rand.Text(), Files: make(map[string]prEntry, len(revision.Files)),
+	}
+	result := PRSubmission{Head: state.Head, MergeBase: state.MergeBase, Files: []PRFileReview{}, Carried: []PRFileReview{}}
+	var created bool
+	err := s.write(ctx, func(tx *bolt.Tx) error {
+		owner, err := get[Session](tx, sessions, session.ID)
+		if err != nil {
+			return err
+		}
+		if owner.Credential == "" || owner.Credential != session.Credential || !s.sessionAuthorized(owner) {
+			return ErrForbidden
+		}
+		requestKey := "pr:" + owner.ID + ":" + requestID
+		bound, err := get[string](tx, requests, requestKey)
+		if err != nil && !errors.Is(err, errMissing) {
+			return err
+		}
+		if bound != "" && bound != key {
+			return ErrConflict
+		}
+		if bound == "" {
+			if err := put(tx, requests, requestKey, key); err != nil {
+				return err
+			}
+		}
+		previous, err := get[prState](tx, prProgress, key)
+		if err != nil && !errors.Is(err, errMissing) {
+			return err
+		}
+		for _, file := range revision.Files {
+			old := previous.Files[file.Path]
+			if old.Identity == file.Identity && (old.Status == Approved || old.Status == Denied) {
+				state.Files[file.Path] = old
+				result.Carried = append(result.Carried, old.PRFileReview)
+				continue
+			}
+			item, reused, err := openPRFile(tx, owner, state, previous, old, revision, file)
+			if err != nil {
+				return err
+			}
+			created = created || !reused
+			entry := PRFileReview{Path: file.Path, ID: item.ID, Revision: item.Revision, Status: item.Status}
+			state.Files[file.Path] = prEntry{PRFileReview: entry, Identity: file.Identity}
+			result.Files = append(result.Files, entry)
+		}
+		for path, old := range previous.Files {
+			if old.Status != Pending || old.ID == state.Files[path].ID {
+				continue
+			}
+			item, err := get[storedReview](tx, reviews, old.ID)
+			if err != nil {
+				return err
+			}
+			item.Status, item.Reason = Stale, "This pull request file review was superseded."
+			if err := saveReview(tx, item); err != nil {
+				return err
+			}
+		}
+		if len(result.Files) != 0 && owner.Hidden {
+			owner.Hidden = false
+			if err := put(tx, sessions, owner.ID, owner); err != nil {
+				return err
+			}
+		}
+		discussion, err := get[prDiscussion](tx, prDiscussions, state.Snapshot)
+		if err != nil && !errors.Is(err, errMissing) {
+			return err
+		}
+		discussion.Status = "loading"
+		if err := put(tx, prDiscussions, state.Snapshot, discussion); err != nil {
+			return err
+		}
+		return put(tx, prProgress, key, state)
+	})
+	return state, result, created, err
+}
+
+func openPRFile(tx *bolt.Tx, owner Session, state, previous prState, old prEntry,
+	revision prsource.Revision, file prsource.File) (storedReview, bool, error) {
+	var earlier storedReview
+	if state.Snapshot == previous.Snapshot && old.Identity == file.Identity && old.Status == Pending {
+		var err error
+		earlier, err = get[storedReview](tx, reviews, old.ID)
+		if err != nil {
+			return storedReview{}, false, err
+		}
+		if earlier.SessionID == owner.ID && earlier.PullRequest != nil && earlier.PullRequest.Private == revision.Private {
+			return earlier, true, nil
+		}
+	}
+	pr := &PullRequest{
+		URL:  fmt.Sprintf("https://github.com/%s/%s/pull/%d", state.Owner, state.Repo, state.Number),
+		Head: state.Head, MergeBase: state.MergeBase, Path: file.Path, PreviousPath: file.PreviousPath,
+		Limitation: file.Limitation, SnapshotKey: state.Snapshot, Private: revision.Private,
+		RepositoryID: state.RepositoryID, Number: state.Number, Owner: state.Owner, Repo: state.Repo,
+	}
+	item := storedReview{Review: Review{
+		Summary: Summary{ID: rand.Text(), SessionID: owner.ID, Revision: tokenDigest(state.Snapshot + ":" + file.Identity + ":" + file.Path),
+			Title: fmt.Sprintf("%s/%s#%d · %s", state.Owner, state.Repo, state.Number, file.Path),
+			Kind:  GitHubPR, Status: Pending, Mode: NonBlocking},
+		PullRequest: pr, Files: []File{}, Annotations: []Annotation{}, Findings: []Finding{},
+	}}
+	if file.Before != nil || file.After != nil {
+		item.Files = []File{{Path: file.Path, Before: file.Before, After: file.After}}
+	}
+	if earlier.PullRequest != nil {
+		item.PullRequest.NavigationReady = earlier.PullRequest.NavigationReady
+		item.PullRequest.ToolError = earlier.PullRequest.ToolError
+		item.Findings = earlier.Findings
+	}
+	return item, false, saveReview(tx, item)
+}
+
+func (s *Service) prReviewAllowed(item Review) bool {
+	pr := item.PullRequest
+	return pr == nil || !pr.Private || (s.ops.AuthorizePrivatePR != nil && s.ops.AuthorizePrivatePR(pr.Owner, pr.Repo))
+}
+
+func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error) {
+	pr := item.PullRequest
+	key := pullRequestKey(pr.RepositoryID, pr.Number)
+	state, err := get[prState](tx, prProgress, key)
+	if err != nil {
+		return "", err
+	}
+	entry := state.Files[pr.Path]
+	if entry.ID != item.ID || item.Status == Stale {
+		return "", ErrConflict
+	}
+	switch decision.Action {
+	case "approve", "request_changes":
+		if item.Status != Pending {
+			return "", ErrConflict
+		}
+		item.Status = Approved
+		if decision.Action == "request_changes" {
+			item.Status = Denied
+		}
+	case "feedback":
+		if (item.Status != Approved && item.Status != Denied) || len(decision.Comments) == 0 {
+			return "", ErrInvalid
+		}
+	default:
+		return "", ErrInvalid
+	}
+	item.Reason = fmt.Sprintf("Pull request %s at %s, file %s. Local decision: %s.", pr.URL, pr.Head, pr.Path, item.Status)
+	entry.Status = item.Status
+	state.Files[pr.Path] = entry
+	if err := queueFeedback(tx, &item.Review, "feedback", decision.Comments); err != nil {
+		return "", err
+	}
+	if err := saveReview(tx, *item); err != nil {
+		return "", err
+	}
+	return key, put(tx, prProgress, key, state)
+}
