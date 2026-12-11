@@ -178,6 +178,45 @@ func TestLoadRejectsPrivateBeforeReadingSource(t *testing.T) {
 	}
 }
 
+func TestLoadRequiresSeparateAuthorizationForNonpublicFork(t *testing.T) {
+	for _, visibility := range []string{"private", "internal"} {
+		t.Run(visibility, func(t *testing.T) {
+			meta := fixtureMetadata(0, true)
+			meta.Head.Repo.Private = false
+			meta.Head.Repo.Visibility = visibility
+			reject := sourceClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != samplePull {
+					t.Errorf("read source for an unapproved fork: %s", r.URL.Path)
+				}
+				respondJSON(t, w, meta)
+			}, "fixture")
+			if _, err := reject.Load(t.Context(), sampleURL, func(ref Ref) bool {
+				return ref.Owner == "owner" && ref.Repo == "project"
+			}); !errors.Is(err, ErrPrivate) {
+				t.Fatalf("expected private authorization error, got %v", err)
+			}
+			allowed := sourceClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case samplePull:
+					respondJSON(t, w, meta)
+				case sampleAPI + "/compare/" + meta.Base.SHA + "..." + meta.Head.SHA:
+					respondJSON(t, w, map[string]any{"merge_base_commit": map[string]string{"sha": meta.Base.SHA}})
+				case samplePull + "/files":
+					respondJSON(t, w, []manifestFile{})
+				default:
+					t.Errorf("unexpected GitHub request: %s", r.URL.Path)
+				}
+			}, "fixture")
+			revision, err := allowed.Load(t.Context(), sampleURL, func(ref Ref) bool {
+				return ref.Owner == "owner" && ref.Repo == "project" || ref == meta.Head.Repo.ref()
+			})
+			if head := revision.PrivateHead(); err != nil || head == nil || *head != meta.Head.Repo.ref() {
+				t.Fatalf("expected a separately authorized fork scope, got %+v, %v", head, err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsMovedRevisionAndIncompleteManifest(t *testing.T) {
 	for _, missingFiles := range []bool{false, true} {
 		t.Run(strconvBool(missingFiles), func(t *testing.T) {
@@ -228,7 +267,7 @@ func TestDiscussionPreservesThreadAndReplyAuthors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision := Revision{Ref: ref, RepositoryID: meta.Base.Repo.ID, Base: meta.Base.SHA, Head: meta.Head.SHA}
+	revision := Revision{Ref: ref, RepositoryID: meta.Base.Repo.ID, Base: meta.Base.SHA, Head: meta.Head.SHA, headRepo: meta.headRepository()}
 	client := sourceClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case samplePull:
@@ -263,7 +302,7 @@ func TestDiscussionPreservesThreadAndReplyAuthors(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}, "fixture")
-	notes, err := client.Discussion(t.Context(), revision)
+	notes, err := client.Discussion(t.Context(), revision, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +316,36 @@ func TestDiscussionPreservesThreadAndReplyAuthors(t *testing.T) {
 	if notes[2].Side != "old" || notes[2].Line != 3 || notes[2].EndLine != 5 ||
 		notes[3].ThreadID != notes[2].ThreadID || !notes[4].Outdated || notes[4].Line != 7 {
 		t.Fatalf("unexpected comments anchors: %+v", notes[2:])
+	}
+}
+
+func TestDiscussionRejectsVisibilityChangeWhileLoading(t *testing.T) {
+	meta := fixtureMetadata(0, false)
+	ref, err := Parse(sampleURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := Revision{Ref: ref, RepositoryID: meta.Base.Repo.ID, Base: meta.Base.SHA, Head: meta.Head.SHA, headRepo: meta.headRepository()}
+	loads := 0
+	client := sourceClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case samplePull:
+			loads++
+			response := meta
+			response.Base.Repo.Private = loads > 1
+			respondJSON(t, w, response)
+		case sampleAPI + "/issues/41/comments":
+			respondJSON(t, w, []map[string]any{{"id": 1, "body": "Fixture", "html_url": sampleURL + "#issuecomment-1"}})
+		case samplePull + "/reviews":
+			respondJSON(t, w, []map[string]any{})
+		case "/graphql":
+			respondJSON(t, w, fixtureThreads(meta, true))
+		default:
+			t.Errorf("unexpected GitHub request: %s", r.URL.Path)
+		}
+	}, "fixture")
+	if notes, err := client.Discussion(t.Context(), revision, func(Ref) bool { return true }); !errors.Is(err, ErrChanged) || len(notes) != 0 {
+		t.Fatalf("visibility change should discard discussion: %+v, %v", notes, err)
 	}
 }
 
@@ -329,5 +398,42 @@ func TestArchiveRedirectDoesNotForwardCredentials(t *testing.T) {
 	untrusted := httptest.NewRequest(http.MethodGet, "https://codeload.github.com.attacker.test/owner/project/tar.gz/test", nil)
 	if err := archiveRedirect(untrusted, []*http.Request{api}); err == nil {
 		t.Fatal("untrusted redirect allowed")
+	}
+}
+
+func TestArchiveUsesCredentialsOnlyForPinnedPrivateSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, side, want string
+		base, head       bool
+	}{
+		{name: "public head", side: "new", base: true},
+		{name: "private base", side: "old", base: true, want: "Bearer fixture"},
+		{name: "private head", side: "new", head: true, want: "Bearer fixture"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref, err := Parse(sampleURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta := fixtureMetadata(0, tc.base)
+			meta.Head.Repo.Private = tc.head
+			revision := Revision{
+				Ref: ref, RepositoryID: meta.Base.Repo.ID, MergeBase: meta.Base.SHA,
+				Head: meta.Head.SHA, Private: tc.base, headRepo: meta.Head.Repo,
+			}
+			client := sourceClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != tc.want {
+					t.Error("archive did not use the pinned source authorization")
+				}
+				w.WriteHeader(http.StatusOK)
+			}, "fixture")
+			body, err := client.Archive(t.Context(), revision, tc.side)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := body.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

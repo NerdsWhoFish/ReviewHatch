@@ -1,6 +1,10 @@
 package review
 
-import "time"
+import (
+	"time"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+)
 
 const (
 	Blocking    = "blocking"
@@ -143,6 +147,8 @@ type PullRequest struct {
 	Number           int    `json:"number"`
 	Owner            string `json:"owner"`
 	Repo             string `json:"repo"`
+
+	PrivateHead *prsource.Ref `json:"privateHead,omitempty"`
 }
 
 // PRToolsResult contains advisory results for an immutable PR snapshot.

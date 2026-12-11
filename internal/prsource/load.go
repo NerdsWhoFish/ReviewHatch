@@ -20,6 +20,10 @@ type repository struct {
 
 func (r repository) ref() Ref { return Ref{Owner: r.Owner.Login, Repo: r.Name} }
 
+func (r repository) nonPublic() bool {
+	return r.Private || r.Visibility == "internal" || r.Visibility == "private"
+}
+
 type pullEndpoint struct {
 	SHA  string     `json:"sha"`
 	Repo repository `json:"repo"`
@@ -33,6 +37,13 @@ type pullMetadata struct {
 	Head         pullEndpoint `json:"head"`
 }
 
+func (m pullMetadata) headRepository() repository {
+	if m.Head.Repo.ID == 0 {
+		return m.Base.Repo
+	}
+	return m.Head.Repo
+}
+
 func (c *Client) metadata(ctx context.Context, token string, ref Ref, allowPrivate func(Ref) bool) (pullMetadata, error) {
 	var meta pullMetadata
 	if _, err := c.json(ctx, token, "pull", ref.pullPath(), nil, &meta); err != nil {
@@ -43,12 +54,21 @@ func (c *Client) metadata(ctx context.Context, token string, ref Ref, allowPriva
 		!strings.EqualFold(meta.Base.Repo.Name, ref.Repo) {
 		return meta, errIncomplete
 	}
-	if (meta.Base.Repo.Private || meta.Base.Repo.Visibility == "internal") && (allowPrivate == nil || !allowPrivate(ref)) {
-		return meta, ErrPrivate
-	}
 	if meta.ChangedFiles < 0 || meta.ChangedFiles > maxItems ||
 		(meta.Head.Repo.ID != 0 && !validRepository(meta.Head.Repo.Owner.Login, meta.Head.Repo.Name)) {
 		return meta, errIncomplete
+	}
+	if meta.Base.Repo.nonPublic() && (allowPrivate == nil || !allowPrivate(ref)) {
+		return meta, ErrPrivate
+	}
+	head := meta.headRepository()
+	if head.ID == meta.Base.Repo.ID {
+		if !strings.EqualFold(head.Owner.Login, ref.Owner) || !strings.EqualFold(head.Name, ref.Repo) ||
+			head.nonPublic() != meta.Base.Repo.nonPublic() {
+			return meta, errIncomplete
+		}
+	} else if head.nonPublic() && (allowPrivate == nil || !allowPrivate(head.ref())) {
+		return meta, ErrPrivate
 	}
 	return meta, nil
 }
@@ -131,11 +151,8 @@ func (c *Client) Load(ctx context.Context, rawURL string, allowPrivate func(Ref)
 	}
 	result := Revision{
 		Ref: ref, RepositoryID: meta.Base.Repo.ID, URL: ref.link(), Title: meta.Title,
-		Base: meta.Base.SHA, MergeBase: mergeBase, Head: meta.Head.SHA, headRepo: meta.Head.Repo,
-		Private: meta.Base.Repo.Private || meta.Base.Repo.Visibility == "internal",
-	}
-	if result.headRepo.ID == 0 {
-		result.headRepo = meta.Base.Repo
+		Base: meta.Base.SHA, MergeBase: mergeBase, Head: meta.Head.SHA, headRepo: meta.headRepository(),
+		Private: meta.Base.Repo.nonPublic(),
 	}
 	if len(manifest) != 0 {
 		result.Files, err = c.loadFiles(ctx, token, result, manifest)

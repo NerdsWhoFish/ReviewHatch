@@ -21,13 +21,14 @@ func (c *Client) Archive(ctx context.Context, revision Revision, side string) (_
 			span.End()
 		}
 	}()
-	repo, sha := revision.Ref, revision.MergeBase
+	repo, sha, nonPublic := revision.Ref, revision.MergeBase, revision.Private
 	switch side {
 	case "old":
 	case "new":
 		sha = revision.Head
 		if revision.headRepo.ID != 0 {
 			repo = revision.headRepo.ref()
+			nonPublic = revision.headRepo.nonPublic()
 		}
 	default:
 		return nil, errors.New("invalid GitHub archive side")
@@ -35,7 +36,12 @@ func (c *Client) Archive(ctx context.Context, revision Revision, side string) (_
 	if !validRepository(repo.Owner, repo.Repo) || !shaPattern.MatchString(sha) {
 		return nil, errors.New("a GitHub archive requires a verified repository and full commit SHA")
 	}
-	req, err := c.request(ctx, c.credential(ctx), http.MethodGet, repo.repoPath()+"/tarball/"+sha, nil)
+	// A public repository can become private before archive download.
+	var token string
+	if nonPublic {
+		token = c.credential(ctx)
+	}
+	req, err := c.request(ctx, token, http.MethodGet, repo.repoPath()+"/tarball/"+sha, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -118,7 +118,7 @@ func (s *Service) openPR(ctx context.Context, session Session, key, requestID st
 	state := prState{
 		Version: 1, Owner: ref.Owner, Repo: ref.Repo, RepositoryID: revision.RepositoryID,
 		Number: ref.Number, Head: revision.Head, MergeBase: revision.MergeBase,
-		Snapshot:   tokenDigest(key + ":" + revision.MergeBase + ":" + revision.Head),
+		Snapshot:   revision.SnapshotKey(),
 		Discussion: rand.Text(), Files: make(map[string]prEntry, len(revision.Files)),
 	}
 	result := PRSubmission{Head: state.Head, MergeBase: state.MergeBase, Files: []PRFileReview{}, Carried: []PRFileReview{}}
@@ -205,14 +205,14 @@ func openPRFile(tx *bolt.Tx, owner Session, state, previous prState, old prEntry
 		if err != nil {
 			return storedReview{}, false, err
 		}
-		if earlier.SessionID == owner.ID && earlier.PullRequest != nil && earlier.PullRequest.Private == revision.Private {
+		if earlier.SessionID == owner.ID && earlier.PullRequest != nil {
 			return earlier, true, nil
 		}
 	}
 	pr := &PullRequest{
 		URL:  fmt.Sprintf("https://github.com/%s/%s/pull/%d", state.Owner, state.Repo, state.Number),
 		Head: state.Head, MergeBase: state.MergeBase, Path: file.Path, PreviousPath: file.PreviousPath,
-		Limitation: file.Limitation, SnapshotKey: state.Snapshot, Private: revision.Private,
+		Limitation: file.Limitation, SnapshotKey: state.Snapshot, Private: revision.Private, PrivateHead: revision.PrivateHead(),
 		RepositoryID: state.RepositoryID, Number: state.Number, Owner: state.Owner, Repo: state.Repo,
 	}
 	item := storedReview{Review: Review{
@@ -233,8 +233,16 @@ func openPRFile(tx *bolt.Tx, owner Session, state, previous prState, old prEntry
 }
 
 func (s *Service) prReviewAllowed(item Review) bool {
-	pr := item.PullRequest
-	return pr == nil || !pr.Private || (s.ops.AuthorizePrivatePR != nil && s.ops.AuthorizePrivatePR(pr.Owner, pr.Repo))
+	if pr := item.PullRequest; pr != nil {
+		allow := s.ops.AuthorizePrivatePR
+		if pr.Private && (allow == nil || !allow(pr.Owner, pr.Repo)) {
+			return false
+		}
+		if head := pr.PrivateHead; head != nil && (allow == nil || !allow(head.Owner, head.Repo)) {
+			return false
+		}
+	}
+	return true
 }
 
 func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error) {

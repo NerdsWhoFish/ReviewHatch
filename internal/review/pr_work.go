@@ -109,7 +109,7 @@ func showPRDiscussion(tx *bolt.Tx, item *Review) error {
 	pr := item.PullRequest
 	discussion, err := get[prDiscussion](tx, prDiscussions, pr.SnapshotKey)
 	if errors.Is(err, errMissing) {
-		pr.DiscussionStatus = "loading"
+		pr.DiscussionStatus = "unavailable"
 		return nil
 	}
 	if err != nil {

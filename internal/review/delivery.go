@@ -56,7 +56,13 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 			if err := each(tx, deliveries, func(item Delivery) error {
 				if item.SessionID == session.ID && s.waiters[item.ReviewID] == nil && claimable(item) && !item.ReservedUntil.After(time.Now()) &&
 					(selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
-					selected = item
+					review, err := get[storedReview](tx, reviews, item.ReviewID)
+					if err != nil {
+						return err
+					}
+					if s.prReviewAllowed(review.Review) {
+						selected = item
+					}
 				}
 				return nil
 			}); err != nil {
@@ -215,6 +221,7 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 	defer s.mu.Unlock()
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		now := time.Now()
+		var chosenReview storedReview
 		if err := each(tx, deliveries, func(item Delivery) error {
 			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.waiters[item.ReviewID] != nil || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
 				return nil
@@ -231,7 +238,13 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 			}
 			for _, capability := range agent.Capabilities {
 				if capability == "wake" {
-					session, chosen = agent, item
+					review, err := get[storedReview](tx, reviews, item.ReviewID)
+					if err != nil {
+						return err
+					}
+					if s.prReviewAllowed(review.Review) {
+						session, chosen, chosenReview = agent, item, review
+					}
 					break
 				}
 			}
@@ -242,15 +255,12 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 		if chosen.ID == "" {
 			return nil
 		}
-		review, err := get[storedReview](tx, reviews, chosen.ReviewID)
-		if err != nil {
-			return err
-		}
 		event := chosen
 		event.Event = "wake"
-		event.Rendered, err = s.ops.Render(session, review.Review, chosen)
+		var err error
+		event.Rendered, err = s.ops.Render(session, chosenReview.Review, chosen)
 		if err == nil {
-			body, err = s.ops.Render(session, review.Review, event)
+			body, err = s.ops.Render(session, chosenReview.Review, event)
 		}
 		if err != nil {
 			chosen.ClaimedAt = now.UTC().Add(5 * time.Second)

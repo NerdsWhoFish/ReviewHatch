@@ -2,6 +2,8 @@
 package prsource
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,6 +26,21 @@ type Revision struct {
 	URL, Title, Base, MergeBase, Head string
 	Files                             []File
 	headRepo                          repository
+}
+
+func (r Revision) PrivateHead() *Ref {
+	if r.headRepo.ID == 0 || r.headRepo.ID == r.RepositoryID || !r.headRepo.nonPublic() {
+		return nil
+	}
+	return new(r.headRepo.ref())
+}
+
+// SnapshotKey keeps cached data in its original access scope.
+func (r Revision) SnapshotKey() string {
+	key := fmt.Sprintf("%d:%d:%s:%s:%t:%d:%t:%s/%s", r.RepositoryID, r.Ref.Number, r.MergeBase,
+		r.Head, r.Private, r.headRepo.ID, r.headRepo.nonPublic(), strings.ToLower(r.headRepo.Owner.Login), strings.ToLower(r.headRepo.Name))
+	digest := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(digest[:])
 }
 
 type File struct {

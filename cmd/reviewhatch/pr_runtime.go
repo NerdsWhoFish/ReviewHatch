@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,13 +20,16 @@ import (
 
 func configurePullRequests(cfg config.Config, ops *review.Operations) {
 	client := prsource.New(githubToken, ops.Tracer)
+	allowPrivate := func(ref prsource.Ref) bool {
+		return cfg.GitHub.AllowsPrivate(ref.Owner, ref.Repo)
+	}
 	ops.LoadPR = func(ctx context.Context, rawURL string) (prsource.Revision, error) {
-		return client.Load(ctx, rawURL, func(ref prsource.Ref) bool {
-			return cfg.GitHub.AllowsPrivate(ref.Owner, ref.Repo)
-		})
+		return client.Load(ctx, rawURL, allowPrivate)
 	}
 	ops.AuthorizePrivatePR = cfg.GitHub.AllowsPrivate
-	ops.LoadPRDiscussion = client.Discussion
+	ops.LoadPRDiscussion = func(ctx context.Context, revision prsource.Revision) ([]prsource.Note, error) {
+		return client.Discussion(ctx, revision, allowPrivate)
+	}
 	ops.PRProgressDir = filepath.Join(filepath.Dir(cfg.DataDir), "github")
 	ops.AnalyzePR = func(ctx context.Context, revision prsource.Revision, report func(string, review.PRToolsResult)) {
 		analyzePullRequest(ctx, cfg, client, revision, ops.Tracer, report)
@@ -67,8 +68,7 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 	defer span.End()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	key := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s:%s", revision.RepositoryID, revision.Ref.Number, revision.MergeBase, revision.Head)))
-	directory := prSnapshotDirectory(cfg, hex.EncodeToString(key[:]))
+	directory := prSnapshotDirectory(cfg, revision.SnapshotKey())
 	paths := make([]string, 0, len(revision.Files))
 	verified := reviewtools.PRSnapshotFiles{Before: make(map[string]string), After: make(map[string]string)}
 	for _, file := range revision.Files {
