@@ -17,7 +17,7 @@ Fjord's GitHub loader and archive reader provide a reference for bounded paginat
 
 ### Non-Goals
 
-- GitHub write actions, GitHub review synchronization, and PR merge automation.
+- GitHub write actions, two-way discussion synchronization, and PR merge automation.
 - GitHub Enterprise Server, automatic PR discovery, and background polling for new commits.
 
 ## Decisions
@@ -37,6 +37,14 @@ Record a validated repository identity, PR number, revision, and per-file dispos
 Compare each file's old and new paths, status, modes, and exact content identities. Carry a completed file's decision forward only when that change is identical. Create normal Inbox items only for new, changed, or still-unreviewed files. A removed file leaves the active review set. A previous request for changes retains its disposition until the file changes. Same-session retries reuse existing items. When a new agent resumes unfinished work, supersede the previous unfinished items for that PR and route new decisions to the resuming session. Historical links, decisions, and annotations remain tied to the source revision. An attempt to decide a superseded item returns a conflict and keeps the draft recoverable.
 
 Use the normal Inbox rows and session grouping, with a title that identifies the PR and changed file. Keep the existing pending and recent activity behavior, badges, favicon, and sound. The agent command returns after import and never waits on individual decisions.
+
+### Bring GitHub discussion into the existing notes UI
+
+Use GitHub's GraphQL review threads for resolution state, file and diff anchors, and replies. Read PR conversation comments and the nonempty bodies of submitted reviews through the existing GitHub read client, following Fjord's conversation loader. Paginate threads, replies, and PR-wide comments under the same host credential and repository authorization as the PR import. Refresh the discussion when an agent opens or resumes a PR, including when the head is unchanged. Slow or unavailable discussion reads leave the file reviews usable and show a discussion-specific notice. Keep any previously loaded annotations visible with their last refresh status until a complete refresh succeeds. [GitHub review threads](https://docs.github.com/en/graphql/reference/pulls#pullrequestreviewthread) · [PR conversation comments](https://docs.github.com/en/rest/issues/comments#list-issue-comments) · [Submitted reviews](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request)
+
+Render each imported comment in the existing annotation UI with its GitHub username and a link to the source comment. Preserve bot names and attribute replies to their own authors. Use a neutral label if GitHub provides no author. Keep PR-wide annotations shared across the file reviews for that PR. Group inline threads with their replies at a verified path, side, and line or range on the displayed revision. An outdated or unverifiable anchor becomes a file-level note with its original location and source link. Use a PR-wide note when the file is unavailable.
+
+Store GitHub comment and thread IDs with their source metadata. A successful refresh merges by stable ID, reflects edited comments and resolution changes, and avoids duplicate notes. Resolved threads leave the active annotation view. Prior revision snapshots retain their imported discussion. Preserve all local notes, drafts, and decisions. Imported comments are read-only, use the existing safe annotation rendering, and stay out of automatic feedback payloads.
 
 ### Reuse review tools with local decisions
 

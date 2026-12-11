@@ -15,7 +15,8 @@
 
 - [ ] 3.1 Wire per-file PR items through normal Inbox rows, the existing diff, and the existing annotation CLI. Verify side and range anchors, attribution, mobile and desktop review controls, and pending items above the recent activity limit.
 - [ ] 3.2 Run lint and language-server preparation independently of PR file review. Verify a slow or failing tool leaves the file open and its decision controls available, late findings appear at the correct revision and line without disturbing drafts, and navigation can find definitions in unchanged code.
-- [ ] 3.3 Update the existing agent skill and guide with a coworker PR walkthrough. Demonstrate opening the review, adding annotations, receiving feedback, proposing inline and overall GitHub feedback, checking the head again, and posting the approved review with `gh`.
+- [ ] 3.3 Load paginated GitHub discussion and show it through the existing annotation UI. Verify unresolved threads and replies, PR-wide comments, human and bot attribution, outdated anchors, refresh deduplication, failed discussion reads, and exclusion from feedback delivery.
+- [ ] 3.4 Update the existing agent skill and guide with a coworker PR walkthrough. Demonstrate opening the review, reading imported discussion, adding annotations, receiving feedback, proposing inline and overall GitHub feedback, checking the head again, and posting the approved review with `gh`.
 
 ## 4. Verify the full workflow
 
