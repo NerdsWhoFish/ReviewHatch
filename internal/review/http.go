@@ -304,8 +304,8 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusNotFound, ErrNotFound.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
-		case errors.Is(err, errPRChanged):
-			status, message = http.StatusConflict, errPRChanged.Error()
+		case errors.Is(err, errPRChanged), errors.Is(err, errPRRequestUsed), errors.Is(err, errPRStaleFeedback):
+			status, message = http.StatusConflict, err.Error()
 		case errors.Is(err, errPRLoad):
 			status, message = http.StatusBadGateway, "GitHub pull request could not be loaded. Check repository access and try again."
 		case errors.Is(err, errNoteQueueFull):

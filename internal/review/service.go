@@ -145,7 +145,14 @@ func (s *Service) Close() error {
 func (s *Service) recover() error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		var interrupted []storedReview
+		var detachedPRs []storedReview
 		if err := each(tx, reviews, func(item storedReview) error {
+			if item.Kind == GitHubPR {
+				if item.Status == Pending && item.Detached {
+					detachedPRs = append(detachedPRs, item)
+				}
+				return nil
+			}
 			if item.Status == Linting || (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff) {
 				interrupted = append(interrupted, item)
 			}
@@ -157,6 +164,18 @@ func (s *Service) recover() error {
 			if err := disconnectReview(tx, item); err != nil {
 				return err
 			}
+		}
+		for _, item := range detachedPRs {
+			item.Detached = false
+			if item.Reason == detachedReviewReason {
+				item.Reason = ""
+			}
+			if err := put(tx, reviews, item.ID, item); err != nil {
+				return err
+			}
+		}
+		if err := recoverPRDiscussions(tx); err != nil {
+			return err
 		}
 		var interruptedDeliveries []Delivery
 		if err := each(tx, deliveries, func(item Delivery) error {

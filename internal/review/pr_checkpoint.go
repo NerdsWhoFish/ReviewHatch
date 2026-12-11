@@ -24,6 +24,7 @@ type prState struct {
 	Repo         string             `json:"repo"`
 	RepositoryID int64              `json:"repositoryId"`
 	Number       int                `json:"number"`
+	SessionID    string             `json:"sessionId,omitempty"`
 	Head         string             `json:"head"`
 	MergeBase    string             `json:"mergeBase"`
 	Snapshot     string             `json:"snapshot"`
