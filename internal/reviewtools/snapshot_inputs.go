@@ -1,0 +1,296 @@
+package reviewtools
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+type snapshotInputs struct {
+	ctx         context.Context
+	explicit    map[string]bool
+	discover    bool
+	directories []string
+	required    func(string) bool
+	optional    func(string) bool
+	navigation  bool
+	incomplete  bool
+	check       string
+}
+
+type inputLimitError struct {
+	file  string
+	limit string
+	check string
+}
+
+func (e *inputLimitError) Error() string {
+	return fmt.Sprintf("Check %s needs %q, which exceeds the %s snapshot limit.", e.check, e.file, e.limit)
+}
+
+func (e *inputLimitError) CheckMessage() string {
+	return e.Error()
+}
+
+const incompleteNavigation = "navigation-incomplete"
+
+func CaptureForReview(ctx context.Context, directory string, revision Revision, servers []LSPProfile) (*Snapshot, error) {
+	navigate := !revision.FilesOnly && slices.ContainsFunc(revision.Files, func(file File) bool {
+		return HasLanguageServer(servers, file.Path)
+	})
+	if !navigate {
+		revision.FilesOnly = true
+		return CaptureAt(directory, revision)
+	}
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	snapshot, err := captureAt(directory, revision, &snapshotInputs{
+		ctx: bounded, discover: true, navigation: true, optional: func(string) bool { return true },
+	})
+	if err == nil || ctx.Err() != nil {
+		return snapshot, err
+	}
+	revision.FilesOnly = true
+	return captureAt(directory, revision, &snapshotInputs{ctx: ctx, navigation: true, incomplete: true})
+}
+
+func copyInputs(stage string, root *os.Root, before, after string, changes map[string]File, inputs *snapshotInputs) (int, error) {
+	names, incomplete, err := inputNames(root, changes, inputs)
+	if err != nil && !inputs.navigation {
+		return 0, err
+	}
+	incomplete = incomplete || inputs.incomplete || err != nil
+	budget := maxSourceBytes
+	for _, change := range changes {
+		for _, source := range []*string{change.Before, change.After} {
+			if source != nil {
+				budget -= len(*source)
+			}
+		}
+	}
+	count, size := len(changes), 0
+	for _, name := range names {
+		if err := inputs.ctx.Err(); err != nil {
+			if inputs.navigation {
+				incomplete = true
+				break
+			}
+			return 0, err
+		}
+		data, copied, err := readInput(root, name, inputs.isRequired(name), inputs.explicit[name], count, budget-size, inputs.check)
+		if err != nil {
+			return 0, err
+		}
+		if !copied {
+			incomplete = true
+			continue
+		}
+		if err := writeSource(before, name, data); err != nil {
+			return 0, err
+		}
+		dst := filepath.Join(after, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			return 0, err
+		}
+		if err := os.Link(filepath.Join(before, filepath.FromSlash(name)), dst); err != nil {
+			return 0, err
+		}
+		count++
+		size += len(data)
+	}
+	if inputs.navigation && incomplete {
+		if err := os.WriteFile(filepath.Join(stage, incompleteNavigation), nil, 0600); err != nil {
+			return 0, err
+		}
+	}
+	return size, nil
+}
+
+func (inputs *snapshotInputs) isRequired(name string) bool {
+	return inputs.explicit[name] || inputs.required != nil && inputs.required(name)
+}
+
+func readInput(root *os.Root, name string, required, explicit bool, count, remaining int, check string) ([]byte, bool, error) {
+	info, err := inputInfo(root, name)
+	if err != nil || !info.Mode().IsRegular() {
+		if required && (explicit || !errors.Is(err, fs.ErrNotExist)) {
+			return nil, false, fmt.Errorf("required snapshot input %q is unavailable", name)
+		}
+		return nil, false, nil
+	}
+	var limit string
+	switch {
+	case info.Size() > maxSourceFile:
+		limit = "8 MiB per-file"
+	case count >= maxSourceFiles || info.Size() > int64(remaining):
+		limit = "project size or file-count"
+	}
+	if limit != "" {
+		if required {
+			return nil, false, &inputLimitError{file: name, limit: limit, check: check}
+		}
+		return nil, false, nil
+	}
+	data, err := readRegular(root, name, true)
+	if err != nil {
+		if required {
+			return nil, false, fmt.Errorf("read required snapshot input %q: %w", name, err)
+		}
+		return nil, false, nil
+	}
+	if len(data) > remaining {
+		if required {
+			return nil, false, &inputLimitError{file: name, limit: "project size", check: check}
+		}
+		return nil, false, nil
+	}
+	return data, true, nil
+}
+
+func inputInfo(root *os.Root, name string) (fs.FileInfo, error) {
+	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+		info, err := root.Lstat(parent)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("snapshot input parent is not a directory")
+		}
+	}
+	return root.Lstat(name)
+}
+
+func inputNames(root *os.Root, changes map[string]File, inputs *snapshotInputs) ([]string, bool, error) {
+	seen := make(map[string]bool)
+	var required, optional []string
+	incomplete := false
+	add := func(name string) error {
+		if _, changed := changes[name]; changed || seen[name] || !sourcePath(name) {
+			return nil
+		}
+		if inputs.isRequired(name) {
+			if len(required) >= maxSourceFiles {
+				return &inputLimitError{file: name, limit: "project file-count", check: inputs.check}
+			}
+			required = append(required, name)
+		} else if inputs.optional != nil && inputs.optional(name) {
+			if len(optional) >= maxSourceFiles {
+				incomplete = true
+				return nil
+			}
+			optional = append(optional, name)
+		} else {
+			return nil
+		}
+		seen[name] = true
+		return nil
+	}
+	for name := range inputs.explicit {
+		if err := add(name); err != nil {
+			return nil, false, err
+		}
+	}
+	var err error
+	if inputs.discover {
+		err = gitInputs(inputs.ctx, root.Name(), inputs.directories, add)
+		if errors.Is(err, errOutsideGit) {
+			err = walkInputs(root, inputs, add)
+		}
+	}
+	slices.Sort(required)
+	slices.Sort(optional)
+	return append(required, optional...), incomplete, err
+}
+
+func walkInputs(root *os.Root, inputs *snapshotInputs, add func(string) error) error {
+	directories := inputs.directories
+	if len(directories) == 0 {
+		directories = []string{"."}
+	}
+	for _, dir := range directories {
+		err := fs.WalkDir(root.FS(), dir, func(name string, entry fs.DirEntry, entryErr error) error {
+			if entryErr != nil {
+				return entryErr
+			}
+			if err := inputs.ctx.Err(); err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if name != "." && !sourcePath(name) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			return add(name)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errOutsideGit = errors.New("snapshot root is outside Git")
+
+func gitInputs(parent context.Context, root string, directories []string, add func(string) error) error {
+	for current := root; ; current = filepath.Dir(current) {
+		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if current == filepath.Dir(current) {
+			return errOutsideGit
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	if len(directories) == 0 {
+		directories = []string{"."}
+	}
+	args := []string{"--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files",
+		"--cached", "--others", "--exclude-standard", "--deduplicate", "-z", "--"}
+	cmd := exec.CommandContext(ctx, "git", append(args, directories...)...)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GIT_OPTIONAL_LOCKS=0"}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(output)
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if end := bytes.IndexByte(data, 0); end >= 0 {
+			return end + 1, data[:end], nil
+		}
+		if atEOF && len(data) != 0 {
+			return 0, nil, errors.New("incomplete Git snapshot path")
+		}
+		return 0, nil, nil
+	})
+	for scanner.Scan() {
+		if err := add(scanner.Text()); err != nil {
+			cancel()
+			_ = cmd.Wait()
+			return err
+		}
+	}
+	if scanner.Err() != nil {
+		cancel()
+	}
+	if err := cmd.Wait(); err != nil || scanner.Err() != nil {
+		return errors.New("could not enumerate bounded Git snapshot inputs")
+	}
+	return nil
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +23,7 @@ var (
 	ErrNavigationUnsupported = errors.New("language server does not provide this action")
 	ErrNavigationLocation    = errors.New("location is outside the review snapshot")
 	ErrNavigationRejected    = errors.New("language server could not answer for this selection")
+	ErrNavigationContext     = errors.New("some source was omitted from navigation context")
 )
 
 type NavigationRequest struct {
@@ -160,7 +162,18 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 		}
 	}
 	empty.Result, err = sanitizeNavigation(tree, response)
+	if request.Action != "documentSymbol" && request.Action != "codeAction" &&
+		(errors.Is(err, ErrNavigationLocation) || err == nil && emptyNavigationResult(empty.Result)) {
+		if _, limitErr := os.Stat(filepath.Join(snapshot.directory, incompleteNavigation)); limitErr == nil {
+			return empty, ErrNavigationContext
+		}
+	}
 	return empty, err
+}
+
+func emptyNavigationResult(result json.RawMessage) bool {
+	value := bytes.TrimSpace(result)
+	return len(value) == 0 || bytes.Equal(value, []byte("null")) || bytes.Equal(value, []byte("[]"))
 }
 
 func hasEnabledCodeAction(raw json.RawMessage) bool {

@@ -45,12 +45,16 @@ type Snapshot struct {
 
 // Capture freezes an approved project for lint and navigation.
 func Capture(revision Revision) (*Snapshot, error) {
+	return capture(revision, nil)
+}
+
+func capture(revision Revision, inputs *snapshotInputs) (*Snapshot, error) {
 	base, err := os.MkdirTemp("", "reviewhatch-source-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temporary review workspace: %w", err)
 	}
 	directory := filepath.Join(base, "source")
-	snapshot, err := CaptureAt(directory, revision)
+	snapshot, err := captureAt(directory, revision, inputs)
 	if err != nil {
 		_ = os.RemoveAll(base)
 		return nil, err
@@ -62,6 +66,10 @@ func Capture(revision Revision) (*Snapshot, error) {
 // CaptureAt publishes an immutable snapshot atomically at a new private path.
 // Only the broker may select the destination and authorize the source root.
 func CaptureAt(directory string, revision Revision) (*Snapshot, error) {
+	return captureAt(directory, revision, nil)
+}
+
+func captureAt(directory string, revision Revision, inputs *snapshotInputs) (*Snapshot, error) {
 	root, err := openProject(revision.Root, revision.FilesOnly)
 	if err != nil {
 		return nil, err
@@ -88,7 +96,7 @@ func CaptureAt(directory string, revision Revision) (*Snapshot, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if err := populate(stage, root, files, revision.FilesOnly); err != nil {
+	if err := populate(stage, root, files, revision.FilesOnly, inputs); err != nil {
 		return nil, err
 	}
 	paths := make([]string, 0, len(files))
@@ -299,7 +307,7 @@ func readRegular(root *os.Root, name string, live bool) ([]byte, error) {
 	return data, err
 }
 
-func populate(stage string, root *os.Root, changes map[string]File, filesOnly bool) error {
+func populate(stage string, root *os.Root, changes map[string]File, filesOnly bool, inputs *snapshotInputs) error {
 	before := filepath.Join(stage, "before")
 	after := filepath.Join(stage, "after")
 	for _, directory := range []string{before, after} {
@@ -308,7 +316,13 @@ func populate(stage string, root *os.Root, changes map[string]File, filesOnly bo
 		}
 	}
 	var size int
-	if !filesOnly {
+	if inputs != nil {
+		var err error
+		size, err = copyInputs(stage, root, before, after, changes, inputs)
+		if err != nil {
+			return err
+		}
+	} else if !filesOnly {
 		var err error
 		size, err = copyWorkspace(root, before, after, changes)
 		if err != nil {

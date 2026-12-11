@@ -23,6 +23,7 @@ type LintProfile struct {
 	FindingsPath       string            `yaml:"findingsPath"`
 	Fields             map[string]string `yaml:"fields"`
 	ConfigFiles        []string          `yaml:"configFiles"`
+	ContextFiles       []string          `yaml:"contextFiles"`
 	BlockingSeverities []string          `yaml:"blockingSeverities"`
 	FindingExitCodes   []int             `yaml:"findingExitCodes"`
 }
@@ -98,6 +99,12 @@ func lintOptions(p LintProfile) error {
 			return fmt.Errorf("configFiles must contain relative paths")
 		}
 	}
+	if fileScoped(p) && len(p.ContextFiles) != 0 {
+		return fmt.Errorf("contextFiles requires project scope")
+	}
+	if err := validateGlobs(p.ContextFiles); err != nil {
+		return fmt.Errorf("contextFiles: %w", err)
+	}
 	jsonFormat := p.Format == "" || p.Format == "json"
 	if p.FindingsPath != "" && (!validLabel(p.FindingsPath) || !jsonFormat) {
 		return fmt.Errorf("findingsPath requires a JSON field path")
@@ -148,15 +155,8 @@ func profileHeader(names map[string]bool, name string, disabled bool, command, f
 	if len(files) == 0 || len(files) > 64 {
 		return fmt.Errorf("files must contain between 1 and 64 globs")
 	}
-	for _, pattern := range files {
-		if !relativePath(pattern) {
-			return fmt.Errorf("files must contain relative globs")
-		}
-		for _, segment := range strings.Split(pattern, "/") {
-			if _, err := path.Match(segment, ""); err != nil {
-				return fmt.Errorf("invalid files glob")
-			}
-		}
+	if err := validateGlobs(files); err != nil {
+		return fmt.Errorf("files: %w", err)
 	}
 	for _, directory := range runtimePaths {
 		if !absolutePath(directory) {
@@ -170,6 +170,23 @@ func profileHeader(names map[string]bool, name string, disabled bool, command, f
 	}
 	if timeout < 0 || timeout > 300 {
 		return fmt.Errorf("timeoutSeconds must be between 0 and 300")
+	}
+	return nil
+}
+
+func validateGlobs(patterns []string) error {
+	if len(patterns) > 64 {
+		return fmt.Errorf("maximum 64 globs")
+	}
+	for _, pattern := range patterns {
+		if !relativePath(pattern) {
+			return fmt.Errorf("expected relative globs")
+		}
+		for _, segment := range strings.Split(pattern, "/") {
+			if _, err := path.Match(segment, ""); err != nil {
+				return fmt.Errorf("invalid glob")
+			}
+		}
 	}
 	return nil
 }

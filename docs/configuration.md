@@ -91,6 +91,10 @@ language_servers:
 
 For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, `sarif`, and `paths`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths. The default blocking severities are `error` and `fatal`. Adjust them with `blockingSeverities`.
 
+File-scoped checks use changed files and the declared lint configuration. For project-scoped checks, `contextFiles` adds required paths or globs relative to each matched root. Declare an ignored input by its exact relative path to include it. Normal Git ignore rules apply to discovered files, while tracked files remain eligible. Proposed paths remain part of the review even when ignored.
+
+Unrelated large files can be left out of context. They do not prevent a review from opening. Required inputs that exceed snapshot limits block the check. Navigation can return a context-limit message when it cannot resolve a result from the captured source.
+
 For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
 
 ### Go and OpenTofu

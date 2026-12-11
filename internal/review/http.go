@@ -259,6 +259,8 @@ func replyNavigation(w http.ResponseWriter, action string, result any, err error
 		status, message = http.StatusRequestTimeout, "Navigation was cancelled."
 	case errors.Is(err, reviewtools.ErrNavigationLocation):
 		message = "The target is outside this review snapshot."
+	case errors.Is(err, reviewtools.ErrNavigationContext):
+		message = "Some source was unavailable for the navigation snapshot. This may affect the result."
 	case errors.Is(err, reviewtools.ErrNavigationUnsupported):
 		message = "The language server does not provide this action for this file."
 	case errors.Is(err, reviewtools.ErrNavigationRejected):

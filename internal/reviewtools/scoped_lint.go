@@ -6,17 +6,19 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 func LintScopedProject(ctx context.Context, project Revision, profiles []LintProfile) ([]Finding, error) {
-	var applicable []LintProfile
+	var findings []Finding
 	for _, profile := range profiles {
 		if profile.Disabled {
 			continue
 		}
-		matched := false
+		var targets []string
 		for _, file := range project.Files {
 			if !matches(profile.Files, file.Path) || (fileScoped(profile) && file.After == nil) {
 				continue
@@ -34,21 +36,140 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 					return nil, fmt.Errorf("check %s requires a trusted project workspace", profile.Name)
 				}
 			}
-			matched = true
+			targets = append(targets, file.Path)
 		}
-		if matched {
-			applicable = append(applicable, profile)
+		if len(targets) == 0 {
+			continue
+		}
+		inputs, err := lintSnapshotInputs(ctx, project, profile, targets)
+		if err != nil {
+			return findings, err
+		}
+		scope := project
+		if fileScoped(profile) {
+			scope.Files = nil
+			for _, file := range project.Files {
+				if slices.Contains(targets, file.Path) || inputs.explicit[file.Path] {
+					scope.Files = append(scope.Files, file)
+				}
+			}
+		}
+		snapshot, err := capture(scope, inputs)
+		if err != nil {
+			return findings, err
+		}
+		result, err := Lint(ctx, snapshot, []LintProfile{profile})
+		_ = snapshot.Close()
+		findings = append(findings, result...)
+		if err != nil {
+			return findings, err
+		}
+		if len(findings) > 2048 {
+			return nil, errors.New("lint findings exceed the review limit")
 		}
 	}
-	if len(applicable) == 0 {
-		return nil, nil
+	return findings, nil
+}
+
+func lintSnapshotInputs(ctx context.Context, project Revision, profile LintProfile, targets []string) (*snapshotInputs, error) {
+	inputs := &snapshotInputs{ctx: ctx, explicit: make(map[string]bool), check: profile.Name}
+	if project.FilesOnly {
+		return inputs, nil
 	}
-	snapshot, err := Capture(project)
+	root, err := openProject(project.Root, false)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = snapshot.Close() }()
-	return Lint(ctx, snapshot, applicable)
+	defer func() { _ = root.Close() }()
+	changes := make(map[string]*string, len(project.Files))
+	for _, file := range project.Files {
+		changes[file.Path] = file.After
+	}
+	roots := make(map[string]bool)
+	markers := append(slices.Clone(profile.RootMarkers), profile.ConfigFiles...)
+	for _, target := range targets {
+		selected := "."
+		for dir := path.Dir(target); ; dir = path.Dir(dir) {
+			for _, marker := range markers {
+				name := path.Join(dir, marker)
+				exists, err := selectMarker(root, name, changes, inputs.explicit)
+				if err != nil {
+					return nil, err
+				}
+				if exists && selected == "." {
+					selected = dir
+				}
+			}
+			if dir == "." {
+				break
+			}
+		}
+		roots[selected] = true
+	}
+	if fileScoped(profile) {
+		return inputs, nil
+	}
+	for dir := range roots {
+		inputs.directories = append(inputs.directories, dir)
+		for _, extra := range profile.ContextFiles {
+			if !strings.ContainsAny(extra, "*?[") {
+				name := path.Join(dir, extra)
+				if !sourcePath(name) {
+					return nil, fmt.Errorf("configured lint input %q is excluded from snapshots", name)
+				}
+				inputs.explicit[name] = true
+			}
+		}
+	}
+	slices.Sort(inputs.directories)
+	inputs.discover = true
+	inputs.required = func(name string) bool {
+		for dir := range roots {
+			relative, inProject := withinLintProject(name, dir)
+			if inProject && (matches(profile.Files, name) || matches(profile.ContextFiles, relative)) {
+				return true
+			}
+		}
+		return false
+	}
+	inputs.optional = func(name string) bool {
+		for dir := range roots {
+			if _, inProject := withinLintProject(name, dir); inProject {
+				return true
+			}
+		}
+		return false
+	}
+	return inputs, nil
+}
+
+func withinLintProject(name, dir string) (string, bool) {
+	if dir == "." {
+		return name, true
+	}
+	return strings.CutPrefix(name, dir+"/")
+}
+
+func selectMarker(root *os.Root, name string, changes map[string]*string, explicit map[string]bool) (bool, error) {
+	if !sourcePath(name) {
+		return false, nil
+	}
+	if changed, ok := changes[name]; ok {
+		explicit[name] = true
+		return changed != nil, nil
+	}
+	info, err := inputInfo(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect lint config %q: %w", name, err)
+	}
+	if info.IsDir() {
+		return false, nil
+	}
+	explicit[name] = true
+	return true, nil
 }
 
 // Unchanged project markers are absent from files-only snapshots.

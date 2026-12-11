@@ -21,7 +21,7 @@ Project dependencies are pinned in `mise.toml` and the package manifests. The CL
 2. Run `./bin/reviewhatch config check`, start `./bin/reviewhatch`, and open <http://127.0.0.1:41871>. To use a different YAML file, pass `--config /absolute/path/to/reviewhatch.yaml` to both the server and its agent commands.
 3. Install the hooks for your agent with the absolute path to the built executable. Start a session in a trusted checkout and ask it to make a small edit using its native file tool. Its first review appears in the Inbox. [Hook installation](docs/agents.md)
 
-If you review changes to ReviewHatch itself, move the built `bin/reviewhatch` executable outside the checkout and point the hooks there. Project snapshots limit individual files to 8 MiB, including build outputs in `bin/`.
+If you review changes to ReviewHatch itself, point the hooks at a stable installed executable. ReviewHatch honors Git ignore rules when discovering unchanged context. Unrelated oversized files stay out of snapshots, while required snapshot inputs still have an 8 MiB per-file limit.
 
 ## What you can review
 

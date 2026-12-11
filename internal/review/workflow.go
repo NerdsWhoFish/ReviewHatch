@@ -212,6 +212,10 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 			span.SetStatus(codes.Error, "required check failed")
 			span.SetAttributes(attribute.String("reviewhatch.outcome", "check_failed"))
 			current.Status, current.Reason = CheckFailed, "A required check could not finish. Check the configured tools and workspace."
+			var detail interface{ CheckMessage() string }
+			if errors.As(failure, &detail) {
+				current.Reason = detail.CheckMessage()
+			}
 			event = "operational"
 		case slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking }):
 			span.SetAttributes(attribute.String("reviewhatch.outcome", "rejected"))

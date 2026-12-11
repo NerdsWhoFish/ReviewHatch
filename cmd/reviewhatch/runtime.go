@@ -172,15 +172,14 @@ func reviewOperations(cfg config.Config) review.Operations {
 			if err != nil {
 				return nil, err
 			}
-			snapshot, err := reviewtools.CaptureAt(snapshotPath(item), revision)
-			if err != nil {
+			if _, err := reviewtools.CaptureForReview(ctx, snapshotPath(item), revision, cfg.LanguageServers); err != nil {
 				return nil, err
 			}
 			var findings []reviewtools.Finding
 			if revision.FilesOnly && len(cfg.Linters) > 0 {
 				findings, err = lintScopedEdit(ctx, cfg, session.Root, revision)
 			} else {
-				findings, err = reviewtools.Lint(ctx, snapshot, cfg.Linters)
+				findings, err = reviewtools.LintScopedProject(ctx, revision, cfg.Linters)
 			}
 			results := make([]review.Finding, 0, len(findings))
 			for _, finding := range findings {
