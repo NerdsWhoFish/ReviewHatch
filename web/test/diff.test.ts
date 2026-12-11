@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { hunksForDiff, lineCount, linesForDiff, selectedRow } from '../src/diff.ts'
+import { fileSelections, hunksForDiff, lineCount, linesForDiff, selectedRow } from '../src/diff.ts'
 
 test('modified lines retain independent before and after positions', () => {
   const lines = linesForDiff('a\nremove\nb\n', 'a\nreplace\nextra\nb\n')
@@ -42,4 +42,20 @@ test('selected ranges reveal their whole interval and match only the chosen side
   const visible = hunks.filter(hunk => !hunk.omitted).flatMap(hunk => hunk.lines.map(row => row.old))
   for (let line = 4; line <= 24; line++) assert.ok(visible.includes(line))
   assert.ok(!visible.includes(40))
+})
+
+test('a gutter drag paints its preview without moving the captured hunk until release', () => {
+  const before = Array.from({ length: 50 }, (_, index) => `line ${index + 1}\n`).join('')
+  const lines = linesForDiff(before, before.replace('line 16\n', 'replacement\n'))
+  const target = { path: 'mixed.txt', side: 'new' as const, line: 13, column: 1 }
+  const committed = { ...target, line: 32, endLine: 40 }
+  const hunkStart = (selection: Parameters<typeof hunksForDiff>[2]) =>
+    hunksForDiff(lines, new Set(), selection).find(hunk => !hunk.omitted && hunk.lines.some(row => row.new === 13))?.key
+  const during = fileSelections(target.path, committed, { target, endLine: 18 })
+  assert.equal(during.layoutSelection, committed)
+  assert.equal(hunkStart(during.layoutSelection), hunkStart(committed))
+  assert.ok(selectedRow(during.selected, undefined, 18))
+  assert.equal(fileSelections('other.txt', committed, { target, endLine: 18 }).selected, null)
+  const released = fileSelections(target.path, { ...target, endLine: 18 }, null)
+  assert.notEqual(hunkStart(released.layoutSelection), hunkStart(committed))
 })

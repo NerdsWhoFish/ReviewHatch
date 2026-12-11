@@ -3,6 +3,14 @@ import type { Location } from './review-api'
 
 export type LineSelection = Location & { endLine?: number }
 
+export function fileSelections(path: string, committed: LineSelection | null, preview: { target: Location; endLine?: number } | null) {
+  const layoutSelection = committed?.path === path ? committed : null
+  if (!preview) return { layoutSelection, selected: layoutSelection }
+  const selected = preview.target.path === path ? { ...preview.target, endLine: preview.endLine } : null
+  // Rebuilding the hunk would detach the gutter that owns pointer capture.
+  return { layoutSelection, selected }
+}
+
 // Row numbers belong to different revisions even when they share a visual row.
 export function selectedRow(selection: LineSelection | null, oldLine?: number, newLine?: number): boolean {
   if (!selection) return false

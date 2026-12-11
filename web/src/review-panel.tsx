@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
 import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
-import { hunksForDiff, lineCount, linesForDiff, selectedRow } from './diff'
+import { fileSelections, hunksForDiff, lineCount, linesForDiff, selectedRow } from './diff'
 import type { Hunk, Line, LineSelection } from './diff'
 import { CodeNavigation } from './code-navigation'
 import { FileOutline } from './file-outline'
@@ -74,14 +74,21 @@ function documentLines(text: string): string[] {
   return text.replace(/\r?\n$/, '').split(/\r?\n/)
 }
 
-function LineNumber({ target, label, notes }: { target: Location; label: string; notes: ReviewNotes }) {
+function LineNumber({ target, alternate, label, notes }: { target: Location; alternate?: Location; label: string; notes: ReviewNotes }) {
   if (!notes.canComment) return <span className="line-number comment-gutter">{target.line}</span>
   const { start, move, end, cancel, ignoreClick } = notes.drag
+  const editorStart = notes.editor?.target
+  const rangeEnd = alternate && editorStart?.path === alternate.path && editorStart.side === alternate.side ? alternate : target
   return (
     <button className="line-number comment-gutter" type="button" aria-label={label}
-      onPointerDown={event => start(event, target)} onPointerMove={move} onPointerUp={end}
+      onPointerDown={event => {
+        const origin = notes.editor?.pickingEnd ? rangeEnd : target
+        start(event, origin, origin === target ? alternate : target)
+      }} onPointerMove={move} onPointerUp={end}
       onPointerCancel={cancel} onLostPointerCapture={cancel}
-      onClick={event => { if (!ignoreClick(event.detail)) notes.add(target, event.shiftKey) }}>
+      onClick={event => {
+        if (!ignoreClick(event.detail)) notes.add(event.shiftKey || notes.editor?.pickingEnd ? rangeEnd : target, event.shiftKey)
+      }}>
       {target.line}
     </button>
   )
@@ -109,7 +116,8 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
       <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}
         data-code-path={onInspect ? path : undefined} data-code-side={side} data-code-line={onInspect ? number : undefined}
         data-comment-range={highlighted && selected?.endLine !== undefined || undefined}>
-        <LineNumber target={target} label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`} notes={notes} />
+        <LineNumber target={target} alternate={after && before}
+          label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`} notes={notes} />
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
         <code>
           <CodeSymbols text={line.text || ' '} tokens={tokens}
@@ -165,10 +173,11 @@ interface FileReviewProps {
   notes: ReviewNotes
   onInspect?: InspectCode
   selected: LineSelection | null
+  layoutSelection: LineSelection | null
   destination: Location | null
 }
 
-function FileReview({ file, comments, findings, notes, onInspect, selected, destination }: FileReviewProps) {
+function FileReview({ file, comments, findings, notes, onInspect, selected, layoutSelection, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
   const oldSyntax = useSyntax(file.path, file.before)
@@ -184,7 +193,7 @@ function FileReview({ file, comments, findings, notes, onInspect, selected, dest
   anchorRange(notes.editor?.target, notes.editor?.endLine)
   anchorRange(destination)
   for (const line of findings?.byLine.keys() ?? []) anchors.add(`new:${line}`)
-  const hunks = hunksForDiff(lines, anchors, selected)
+  const hunks = hunksForDiff(lines, anchors, layoutSelection)
   const visible = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -411,7 +420,6 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const canSendFeedback = ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
   const canComment = pending || canSendFeedback
   const drag = useCommentDrag(lastLine, finishCommentDrag)
-  const highlighted = drag.preview ? { ...drag.preview.target, endLine: drag.preview.endLine } : selection
 
   useEffect(() => {
     try {
@@ -758,14 +766,14 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
             {review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
               findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination}
-              selected={highlighted?.path === markdownPath ? highlighted : null} />
+              selected={fileSelections(markdownPath, selection, drag.preview).selected} />
             : file && (desktop ? files : [file]).map(candidate => (
               <ReviewFileSection key={candidate.path} file={candidate}
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
                 findings={findings.byFile.get(candidate.path)}
                 notes={noteActions} onInspect={navigationPaths.has(candidate.path) ? inspect : undefined}
-                selected={highlighted?.path === candidate.path ? highlighted : null} destination={destination} />
+                {...fileSelections(candidate.path, selection, drag.preview)} destination={destination} />
             ))}
           </div>
         </div>

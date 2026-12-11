@@ -8,6 +8,7 @@ type Range = NonNullable<ReturnType<typeof chooseCommentRange>>
 interface Drag {
   pointer: number
   start: Location
+  alternate?: Location
   group: Element
 }
 
@@ -19,11 +20,14 @@ export function useCommentDrag(lastLine: (location: Location) => number, finish:
   function selectionAt(event: PointerEvent<HTMLButtonElement>, drag: Drag) {
     const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-comment-row]')
     if (!row || row.closest('[data-comment-group]') !== drag.group) return null
-    const line = Number(row.getAttribute(`data-line-${drag.start.side}`))
-    return chooseCommentRange(drag.start, { ...drag.start, line }, lastLine(drag.start))
+    const start = row.hasAttribute(`data-line-${drag.start.side}`) ? drag.start : drag.alternate
+    if (!start) return null
+    const line = Number(row.getAttribute(`data-line-${start.side}`))
+    const range = chooseCommentRange(start, { ...start, line }, lastLine(start))
+    return range && { start, range }
   }
 
-  function start(event: PointerEvent<HTMLButtonElement>, location: Location) {
+  function start(event: PointerEvent<HTMLButtonElement>, location: Location, alternate?: Location) {
     skipClick.current = false
     if (current.current || !event.isPrimary || event.button !== 0 || event.shiftKey) return
     const group = event.currentTarget.closest('[data-comment-group]')
@@ -31,14 +35,15 @@ export function useCommentDrag(lastLine: (location: Location) => number, finish:
     event.preventDefault()
     event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
-    current.current = { pointer: event.pointerId, start: location, group }
+    current.current = { pointer: event.pointerId, start: location, alternate, group }
   }
 
   function move(event: PointerEvent<HTMLButtonElement>) {
     const drag = current.current
     if (drag?.pointer !== event.pointerId) return
-    const range = selectionAt(event, drag)
-    setPreview(previous => previous?.target.line === range?.target.line && previous?.endLine === range?.endLine ? previous : range)
+    const range = selectionAt(event, drag)?.range ?? null
+    setPreview(previous => previous?.target.side === range?.target.side && previous?.target.line === range?.target.line
+      && previous?.endLine === range?.endLine ? previous : range)
   }
 
   function cancel(event: PointerEvent<HTMLButtonElement>) {
@@ -50,14 +55,14 @@ export function useCommentDrag(lastLine: (location: Location) => number, finish:
   function end(event: PointerEvent<HTMLButtonElement>) {
     const drag = current.current
     if (drag?.pointer !== event.pointerId) return
-    const range = selectionAt(event, drag)
+    const selected = selectionAt(event, drag)
     event.preventDefault()
     cancel(event)
     skipClick.current = true
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
-    if (range) finish(range, drag.start)
+    if (selected) finish(selected.range, selected.start)
   }
 
   function ignoreClick(detail: number) {
