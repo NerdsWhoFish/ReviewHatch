@@ -243,23 +243,38 @@ func TestLintResourceBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = snapshot.Close() })
-	for _, test := range []struct{ script, want string }{
-		{`i=0; while test "$i" -lt 4096; do printf '%1024s' x; i=$((i + 1)); done`, "output exceeded the limit"},
-		{`/bin/sleep 10`, "cancelled or timed out"},
+	for _, test := range []struct {
+		name, script, want string
+	}{
+		{"output limit", `i=0; while test "$i" -lt 4096; do printf '%1024s' x; i=$((i + 1)); done`, "output exceeded the review limit"},
+		{"timeout", `/bin/sleep 10`, "Timed out after 1s"},
+		{"unexpected status", `printf 'private-fixture' >&2; exit 3`, "unexpected status 3"},
+		{"invalid findings", `printf 'private-fixture'`, "could not read the linter results"},
+		{"missing executable", "", "configured executable is unavailable"},
 	} {
-		start := time.Now()
-		profile := LintProfile{Name: "fixture", Command: []string{"/bin/sh", "-c", test.script}, Files: []string{"**/*.go"}, TimeoutSeconds: 1}
-		_, err := Lint(t.Context(), snapshot, []LintProfile{profile})
-		if err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Errorf("wanted %q, got %v", test.want, err)
-		}
-		var detail interface{ CheckMessage() string }
-		if !errors.As(err, &detail) || !strings.Contains(detail.CheckMessage(), "Required check fixture could not finish.") {
-			t.Errorf("missing the linter name in the public check error: %v", err)
-		}
-		if time.Since(start) > 5*time.Second {
-			t.Fatal("isolated process exceeded its deadline")
-		}
+		t.Run(test.name, func(t *testing.T) {
+			start := time.Now()
+			command := []string{"/bin/sh", "-c", test.script}
+			if test.script == "" {
+				command = []string{filepath.Join(root, "private-fixture")}
+			}
+			profile := LintProfile{Name: "fixture", Command: command, Files: []string{"**/*.go"}, TimeoutSeconds: 1}
+			_, err := Lint(t.Context(), snapshot, []LintProfile{profile})
+			var detail interface{ CheckMessage() string }
+			if !errors.As(err, &detail) {
+				t.Fatalf("missing public check error: %v", err)
+			}
+			message := detail.CheckMessage()
+			if !strings.Contains(message, "Required check fixture could not finish.") || !strings.Contains(message, test.want) {
+				t.Errorf("wanted public check error with %q, got %q", test.want, message)
+			}
+			if strings.Contains(message, "private-fixture") {
+				t.Error("private tool data reached the public check error")
+			}
+			if time.Since(start) > 5*time.Second {
+				t.Fatal("isolated process exceeded its deadline")
+			}
+		})
 	}
 }
 
