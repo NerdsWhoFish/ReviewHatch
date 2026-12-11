@@ -232,6 +232,16 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 		}
 		session = candidate
 		session.ID = rand.Text()
+		session.CreatedAt = time.Now().UTC()
+		group, err := s.threadSessions(tx, session)
+		if err != nil {
+			return err
+		}
+		if len(group) != 0 {
+			session.Mode = threadMode(group)
+			session.Hidden = !slices.ContainsFunc(group, func(peer Session) bool { return !peer.Hidden })
+			session.ExplicitName = slices.MinFunc(group, compareSessionAge).ExplicitName
+		}
 		if err := put(tx, sessions, session.ID, session); err != nil {
 			return err
 		}
@@ -293,8 +303,17 @@ func (s *Service) SetMode(sessionID, mode string) error {
 		if err != nil {
 			return err
 		}
-		session.Mode = mode
-		return put(tx, sessions, sessionID, session)
+		group, err := s.threadSessions(tx, session)
+		if err != nil {
+			return err
+		}
+		for _, peer := range group {
+			peer.Mode = mode
+			if err := put(tx, sessions, peer.ID, peer); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err == nil {
 		s.changed()

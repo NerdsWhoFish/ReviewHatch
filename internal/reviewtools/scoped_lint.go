@@ -27,13 +27,16 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 				markers := append(slices.Clone(profile.RootMarkers), profile.ConfigFiles...)
 				marked, err := scopedMarker(project, file.Path, markers)
 				if err != nil {
-					return nil, err
+					return nil, CheckFailure(profile.Name, err)
 				}
 				if profile.RequireRootMarker && !marked {
 					continue
 				}
 				if !fileScoped(profile) || marked {
-					return nil, fmt.Errorf("check %s requires a trusted project workspace", profile.Name)
+					return nil, &checkFailure{
+						name: profile.Name, cause: errors.New("requires a trusted project workspace"),
+						hint: "Add the workspace to trusted_projects so the check can read its project files.",
+					}
 				}
 			}
 			targets = append(targets, file.Path)
@@ -43,7 +46,7 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 		}
 		inputs, err := lintSnapshotInputs(ctx, project, profile, targets)
 		if err != nil {
-			return findings, err
+			return findings, CheckFailure(profile.Name, err)
 		}
 		scope := project
 		if fileScoped(profile) {
@@ -56,7 +59,7 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 		}
 		snapshot, err := capture(scope, inputs)
 		if err != nil {
-			return findings, err
+			return findings, CheckFailure(profile.Name, err)
 		}
 		result, err := Lint(ctx, snapshot, []LintProfile{profile})
 		_ = snapshot.Close()
@@ -65,7 +68,7 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 			return findings, err
 		}
 		if len(findings) > 2048 {
-			return nil, errors.New("lint findings exceed the review limit")
+			return nil, CheckFailure(profile.Name, errors.New("lint findings exceed the review limit"))
 		}
 	}
 	return findings, nil

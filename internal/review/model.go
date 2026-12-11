@@ -19,25 +19,27 @@ const (
 )
 
 type Session struct {
-	ID               string   `json:"id"`
-	Agent            string   `json:"agent"`
-	Name             string   `json:"name"`
-	NativeTitle      string   `json:"nativeTitle,omitempty"`
-	ExplicitName     string   `json:"explicitName,omitempty"`
-	Mode             string   `json:"mode"`
-	Hidden           bool     `json:"hidden,omitempty"`
-	QuestionActivity bool     `json:"questionActivity,omitempty"`
-	Capabilities     []string `json:"capabilities,omitempty"`
-	Root             string   `json:"root,omitempty"`
-	NativeID         string   `json:"nativeId,omitempty"`
-	Credential       string   `json:"credential,omitempty"`
-	Tasks            []Task   `json:"tasks,omitempty"`
+	ID               string    `json:"id"`
+	Agent            string    `json:"agent"`
+	Name             string    `json:"name"`
+	NativeTitle      string    `json:"nativeTitle,omitempty"`
+	ExplicitName     string    `json:"explicitName,omitempty"`
+	Mode             string    `json:"mode"`
+	CreatedAt        time.Time `json:"createdAt,omitzero"`
+	Hidden           bool      `json:"hidden,omitempty"`
+	QuestionActivity bool      `json:"questionActivity,omitempty"`
+	Capabilities     []string  `json:"capabilities,omitempty"`
+	Root             string    `json:"root,omitempty"`
+	NativeID         string    `json:"nativeId,omitempty"`
+	Credential       string    `json:"credential,omitempty"`
+	Tasks            []Task    `json:"tasks,omitempty"`
 }
 
 func (s Session) public() Session {
 	s.Name = s.displayName()
 	s.NativeTitle, s.ExplicitName = "", ""
 	s.Credential, s.Root, s.NativeID = "", "", ""
+	s.CreatedAt = time.Time{}
 	s.QuestionActivity = false
 	return s
 }
@@ -88,17 +90,19 @@ type Finding struct {
 }
 
 type Summary struct {
-	ID             string    `json:"id"`
-	SessionID      string    `json:"sessionId"`
-	Revision       string    `json:"revision"`
-	Title          string    `json:"title"`
-	Subagent       string    `json:"subagent,omitempty"`
-	Kind           string    `json:"kind"`
-	Status         string    `json:"status"`
-	Check          string    `json:"check,omitempty"`
-	Mode           string    `json:"mode"`
-	DeliveryStatus string    `json:"deliveryStatus,omitempty"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID               string    `json:"id"`
+	SessionID        string    `json:"sessionId"`
+	WorkingDirectory string    `json:"workingDirectory,omitempty"`
+	Revision         string    `json:"revision"`
+	Title            string    `json:"title"`
+	Subagent         string    `json:"subagent,omitempty"`
+	Kind             string    `json:"kind"`
+	Status           string    `json:"status"`
+	Check            string    `json:"check,omitempty"`
+	Reason           string    `json:"reason,omitempty"`
+	Mode             string    `json:"mode"`
+	DeliveryStatus   string    `json:"deliveryStatus,omitempty"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 type Review struct {
@@ -110,7 +114,6 @@ type Review struct {
 	Questions       []QuestionPrompt `json:"questions,omitempty"`
 	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
 	Scope           string           `json:"scope,omitempty"`
-	Reason          string           `json:"reason,omitempty"`
 }
 
 type Proposal struct {
@@ -161,9 +164,10 @@ type Feedback struct {
 }
 
 type Inbox struct {
-	Sessions            []Session     `json:"sessions"`
-	Reviews             []Summary     `json:"reviews"`
-	RecentActivityLimit int           `json:"recentActivityLimit"`
-	ReviewSound         bool          `json:"reviewSound"`
-	Theme               ThemeSettings `json:"theme"`
+	Sessions            []Session         `json:"sessions"`
+	SessionAliases      map[string]string `json:"sessionAliases,omitempty"`
+	Reviews             []Summary         `json:"reviews"`
+	RecentActivityLimit int               `json:"recentActivityLimit"`
+	ReviewSound         bool              `json:"reviewSound"`
+	Theme               ThemeSettings     `json:"theme"`
 }

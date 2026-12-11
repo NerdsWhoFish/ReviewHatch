@@ -132,9 +132,13 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err != nil {
 			return err
 		}
+		group, err := s.threadSessions(tx, current)
+		if err != nil {
+			return err
+		}
 		item = storedReview{Review: Review{
 			Summary: Summary{ID: rand.Text(), SessionID: current.ID, Revision: revision, Title: p.Title,
-				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: current.Mode},
+				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: threadMode(group)},
 			Files: p.Files, Markdown: p.Markdown, Scope: p.Scope, Annotations: []Annotation{}, Findings: []Finding{},
 		}}
 		if p.Kind == "markdown" {

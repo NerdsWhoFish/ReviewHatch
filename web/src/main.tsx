@@ -8,6 +8,7 @@ import { ReviewPanel } from './review-panel'
 import { QuestionReview } from './question-review'
 import { applyTheme } from './appearance'
 import { useReviewSound } from './review-sound'
+import { useReviewFavicon } from './review-favicon'
 import { captureError, startTelemetry } from './telemetry'
 import './styles.css'
 
@@ -131,6 +132,8 @@ function App() {
   }, [])
 
   const reviews = inbox?.data?.reviews ?? []
+  const inboxSessionID = (id: string) => inbox?.data?.sessionAliases?.[id] ?? id
+  const activeSessionID = sessionID && inboxSessionID(sessionID)
   const allSessions = sessionsWithInboxActivity(inbox?.data?.sessions ?? [], reviews)
   const sessions = allSessions.filter(session => !session.hidden).sort(compareSessions)
   const waiting = new Map<string, number>()
@@ -140,13 +143,14 @@ function App() {
     waiting.set(item.sessionId, (waiting.get(item.sessionId) ?? 0) + 1)
     totalWaiting++
   }
-  const activeSession = allSessions.find(session => session.id === sessionID)
+  useReviewFavicon(totalWaiting > 0)
+  const activeSession = allSessions.find(session => session.id === activeSessionID)
   const labels = sessionLabels(allSessions)
   const navigation = { sessions, labels, activeSession, waiting, totalWaiting, onCloseSession: setClosingSession, onRefresh: reload }
   const selected = review?.data?.id === reviewID ? review?.data : undefined
   const current = selected?.status === 'linting' ? undefined : selected
-  const reviewSession = allSessions.find(session => session.id === current?.sessionId)
-  const backTo = inboxLink(sessionID)
+  const reviewSession = current && allSessions.find(session => session.id === inboxSessionID(current.sessionId))
+  const backTo = inboxLink(activeSessionID)
 
   function completeReview(session: string, action: Decision) {
     const message = action === 'approve' ? 'Approval submitted.' : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.'
@@ -160,7 +164,7 @@ function App() {
   }
 
   function closeSession() {
-    if (closingSession?.id === sessionID && !reviewID) window.location.hash = inboxLink()
+    if (closingSession?.id === activeSessionID && !reviewID) window.location.hash = inboxLink()
     setClosingSession(null)
     reload()
   }
@@ -187,11 +191,11 @@ function App() {
             <StatusNotice error={review.error} onRetry={reload} />
           </div>}
           {current?.kind === 'question' && <QuestionReview key={current.id} review={current}
-            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} backTo={backTo}
-            onRefresh={reload} onComplete={() => returnToSession(current.sessionId, 'Question resolved in Codex.')} />}
+            sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} backTo={backTo}
+            onRefresh={reload} onComplete={() => returnToSession(inboxSessionID(current.sessionId), 'Question resolved in Codex.')} />}
           {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
-            sessionLabel={formatSessionLabel(labels.get(current.sessionId))} sessionAgent={reviewSession?.agent} backTo={backTo}
-            onRefresh={reload} onComplete={action => completeReview(current.sessionId, action)} />}
+            sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} sessionAgent={reviewSession?.agent} backTo={backTo}
+            onRefresh={reload} onComplete={action => completeReview(inboxSessionID(current.sessionId), action)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">{selected ? 'No review available yet.' : 'Opening review…'}</p>

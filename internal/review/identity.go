@@ -84,15 +84,29 @@ func (s *Service) updateSessionName(ctx context.Context, session Session, name s
 		if session.Credential == "" || current.Credential != session.Credential {
 			return ErrForbidden
 		}
-		field := &current.ExplicitName
-		if native {
-			field = &current.NativeTitle
+		if !native {
+			group, err := s.threadSessions(tx, current)
+			if err != nil {
+				return err
+			}
+			for _, peer := range group {
+				before := peer.displayName()
+				peer.ExplicitName = name
+				visibleChange = visibleChange || before != peer.displayName()
+				if peer.ID == current.ID {
+					current = peer
+				}
+				if err := put(tx, sessions, peer.ID, peer); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		if *field == name {
+		if current.NativeTitle == name {
 			return nil
 		}
 		before := current.displayName()
-		*field = name
+		current.NativeTitle = name
 		visibleChange = before != current.displayName()
 		return put(tx, sessions, current.ID, current)
 	})

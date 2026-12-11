@@ -170,14 +170,17 @@ func reviewOperations(cfg config.Config) review.Operations {
 		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
 			revision, err := toRevision(cfg, session, item)
 			if err != nil {
-				return nil, err
+				return nil, reviewtools.CheckFailure("workspace authorization", err)
 			}
 			if _, err := reviewtools.CaptureForReview(ctx, snapshotPath(item), revision, cfg.LanguageServers); err != nil {
-				return nil, err
+				return nil, reviewtools.CheckFailure("review snapshot", err)
 			}
 			var findings []reviewtools.Finding
 			if revision.FilesOnly && len(cfg.Linters) > 0 {
 				findings, err = lintScopedEdit(ctx, cfg, session.Root, revision)
+				if err != nil {
+					err = reviewtools.CheckFailure("lint workspace preparation", err)
+				}
 			} else {
 				findings, err = reviewtools.LintScopedProject(ctx, revision, cfg.Linters)
 			}

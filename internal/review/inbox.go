@@ -27,12 +27,24 @@ func (s *Service) CloseSession(ctx context.Context, sessionID string) error {
 	changed := false
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		session, err := get[Session](tx, sessions, sessionID)
-		if err != nil || session.Hidden {
+		if err != nil {
 			return err
 		}
-		session.Hidden = true
-		changed = true
-		return put(tx, sessions, sessionID, session)
+		group, err := s.threadSessions(tx, session)
+		if err != nil {
+			return err
+		}
+		for _, peer := range group {
+			if peer.Hidden {
+				continue
+			}
+			peer.Hidden = true
+			if err := put(tx, sessions, peer.ID, peer); err != nil {
+				return err
+			}
+			changed = true
+		}
+		return nil
 	})
 	recordChangeOutcome(span, changed, err)
 	if err == nil && changed {
@@ -47,38 +59,48 @@ func (s *Service) Inbox() (Inbox, error) {
 		ReviewSound: s.ops.ReviewSound == nil || *s.ops.ReviewSound, Theme: s.ops.Theme,
 	}
 	hidden := map[string]bool{}
-	withActivity := map[string]bool{}
+	var withActivity map[string]bool
+	var membership map[string]inboxMembership
 	tasks := s.tasks.forInbox()
+	project := func(item Summary) Summary {
+		if member, ok := membership[item.SessionID]; ok {
+			item.SessionID = member.primary
+			item.WorkingDirectory = member.directory
+		}
+		return item
+	}
 	err := s.db.View(func(tx *bolt.Tx) error {
+		var records []Session
 		if err := each(tx, sessions, func(session Session) error {
-			public := session.public()
-			if snapshot := tasks[session.ID]; len(snapshot) > 0 {
-				if !session.Hidden {
-					public.Tasks = snapshot
-				}
-				withActivity[session.ID] = true
-			}
-			view.Sessions = append(view.Sessions, public)
-			hidden[session.ID] = session.Hidden
-			if session.QuestionActivity {
-				withActivity[session.ID] = true
-			}
+			records = append(records, session)
 			return nil
 		}); err != nil {
 			return err
+		}
+		view.Sessions, membership, withActivity = s.inboxThreads(records, tasks)
+		for _, session := range view.Sessions {
+			hidden[session.ID] = session.Hidden
+		}
+		view.SessionAliases = make(map[string]string)
+		for id, member := range membership {
+			if member.primary != id {
+				view.SessionAliases[id] = member.primary
+			}
 		}
 		return each(tx, reviews, func(item storedReview) error {
 			if item.Status == Linting {
 				return nil
 			}
-			withActivity[item.SessionID] = true
-			if activeInInbox(item.Status) || (!hidden[item.SessionID] && s.recentLimit > 0) {
-				view.Reviews = append(view.Reviews, inboxSummary(item.Review))
+			summary := project(inboxSummary(item.Review))
+			withActivity[summary.SessionID] = true
+			if activeInInbox(summary.Status) || (!hidden[summary.SessionID] && s.recentLimit > 0) {
+				view.Reviews = append(view.Reviews, summary)
 			}
 			return nil
 		})
 	})
 	for _, question := range s.questionSummaries() {
+		question = project(question)
 		if activeInInbox(question.Status) || (!hidden[question.SessionID] && s.recentLimit > 0) {
 			view.Reviews = append(view.Reviews, question)
 		}
@@ -109,9 +131,11 @@ func activeInInbox(status string) bool {
 
 func inboxSummary(item Review) Summary {
 	summary := item.Summary
+	summary.Reason = ""
 	switch {
 	case item.Status == CheckFailed:
 		summary.Check = "failed"
+		summary.Reason = item.Reason
 	case item.Status == Denied && slices.ContainsFunc(item.Findings, func(f Finding) bool { return f.Blocking }):
 		summary.Check = "rejected"
 	}

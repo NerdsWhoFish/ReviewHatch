@@ -89,14 +89,8 @@ func (s *Service) updateTasks(ctx context.Context, session Session, input TaskUp
 func (s *Service) replaceTasks(ctx context.Context, session Session, input TaskUpdate) (bool, error) {
 	s.tasks.mu.Lock()
 	defer s.tasks.mu.Unlock()
-	previous := s.tasks.bySession[session.ID]
-	if previous.toolUseID == input.ToolUseID {
-		return false, nil
-	}
-	if len(input.Tasks) == 0 {
-		delete(s.tasks.bySession, session.ID)
-		return len(previous.tasks) > 0, nil
-	}
+	var key string
+	var previous taskSnapshot
 	reopened := false
 	if err := s.write(ctx, func(tx *bolt.Tx) error {
 		current, err := get[Session](tx, sessions, session.ID)
@@ -106,7 +100,9 @@ func (s *Service) replaceTasks(ctx context.Context, session Session, input TaskU
 		if current.Credential != session.Credential {
 			return ErrForbidden
 		}
-		if !current.Hidden {
+		key = s.sessionThreadKey(current)
+		previous = s.tasks.bySession[key]
+		if previous.toolUseID == input.ToolUseID || len(input.Tasks) == 0 || !current.Hidden {
 			return nil
 		}
 		current.Hidden, reopened = false, true
@@ -114,7 +110,14 @@ func (s *Service) replaceTasks(ctx context.Context, session Session, input TaskU
 	}); err != nil {
 		return false, err
 	}
-	s.tasks.replace(session.ID, taskSnapshot{
+	if previous.toolUseID == input.ToolUseID {
+		return false, nil
+	}
+	if len(input.Tasks) == 0 {
+		delete(s.tasks.bySession, key)
+		return len(previous.tasks) > 0, nil
+	}
+	s.tasks.replace(key, taskSnapshot{
 		toolUseID: input.ToolUseID, tasks: slices.Clone(input.Tasks), updatedAt: time.Now(),
 	})
 	return reopened || !slices.Equal(previous.tasks, input.Tasks), nil

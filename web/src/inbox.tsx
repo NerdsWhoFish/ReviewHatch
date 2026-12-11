@@ -188,6 +188,10 @@ function ReviewGroup({ title, items, labels, scope }: {
                 <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
                   {item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
                   {item.kind === 'question' ? 'Question' : item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
+                {item.workingDirectory && <span className="queue-working-directory">
+                  Different working directory <code>{item.workingDirectory}</code>
+                </span>}
+                {item.check === 'failed' && item.reason && <span>{item.reason}</span>}
               </span>
               <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check)}</span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}

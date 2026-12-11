@@ -28,6 +28,34 @@ type Finding struct {
 	Blocking bool   `json:"blocking"`
 }
 
+type checkFailure struct {
+	name  string
+	cause error
+	hint  string
+}
+
+func CheckFailure(name string, cause error) error {
+	return &checkFailure{name: name, cause: cause}
+}
+
+func (e *checkFailure) Error() string {
+	return fmt.Sprintf("check %s: %v", e.name, e.cause)
+}
+
+func (e *checkFailure) Unwrap() error { return e.cause }
+
+func (e *checkFailure) CheckMessage() string {
+	var detail interface{ CheckMessage() string }
+	if errors.As(e.cause, &detail) {
+		return detail.CheckMessage()
+	}
+	hint := e.hint
+	if hint == "" {
+		hint = "Check the configured tools and workspace."
+	}
+	return fmt.Sprintf("Required check %s could not finish. %s", e.name, hint)
+}
+
 // Lint runs configured required checks against the proposed side of a snapshot.
 // A tool failure is returned separately from findings.
 func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Finding, error) {
@@ -65,11 +93,11 @@ func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Fi
 			for batch := range slices.Chunk(files, size) {
 				results, err := runLint(ctx, tree, root, batch, profile)
 				if err != nil {
-					return findings, fmt.Errorf("lint check %s: %w", profile.Name, err)
+					return findings, CheckFailure(profile.Name, err)
 				}
 				findings = append(findings, results...)
 				if len(findings) > 2048 {
-					return nil, errors.New("lint findings exceed the review limit")
+					return nil, CheckFailure(profile.Name, errors.New("lint findings exceed the review limit"))
 				}
 			}
 		}

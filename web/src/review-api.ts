@@ -39,18 +39,21 @@ export type Status = keyof typeof statuses
 export interface Item {
   id: string
   sessionId: string
+  workingDirectory?: string
   revision: string
   title: string
   subagent?: string
   kind: 'edit' | 'markdown' | 'question'
   status: Status
   check?: 'rejected' | 'failed'
+  reason?: string
   deliveryStatus?: string
   updatedAt: string
 }
 
 export interface InboxData {
   sessions: Session[]
+  sessionAliases?: Record<string, string>
   reviews: Item[]
   recentActivityLimit: number
   reviewSound?: boolean
@@ -95,7 +98,6 @@ export interface Review extends Item {
   questionReplies?: QuestionReply[]
   annotations: Annotation[]
   findings: Finding[]
-  reason?: string
 }
 
 export interface AgentQuestion {

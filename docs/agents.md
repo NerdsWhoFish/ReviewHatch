@@ -2,6 +2,10 @@
 
 Build `reviewhatch`, run `reviewhatch setup`, add the project root to `trusted_projects`, and start the Inbox before launching an agent. Use the same `--config` option in the server and hooks if you use a custom configuration file. Set the binary path to the absolute path on the agent host.
 
+Activity from the same native Codex or Claude thread stays in one Inbox session when its working directory changes. The activity item shows the other working directory, and the session's review mode and checklist follow the thread.
+
+The browser tab alternates between the ReviewHatch icon and an exclamation mark while a human review is waiting. With reduced motion enabled, it shows a steady exclamation mark. When a required check cannot finish, the Inbox and agent feedback identify the check that failed.
+
 ## Codex
 
 Merge the shown entries into the trusted project's `.codex/hooks.json`. Review and trust the new definitions with `/hooks`. Run the native release with `onFailure` support. Start the local Codex app-server daemon with `codex app-server daemon start` for session queueing and resume. Use the same daemon for the Codex client when you want ReviewHatch to wake idle sessions. Set `agent.codex_socket` if that daemon uses a custom Unix socket.

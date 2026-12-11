@@ -1,6 +1,7 @@
 package reviewtools
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -248,8 +249,13 @@ func TestLintResourceBounds(t *testing.T) {
 	} {
 		start := time.Now()
 		profile := LintProfile{Name: "fixture", Command: []string{"/bin/sh", "-c", test.script}, Files: []string{"**/*.go"}, TimeoutSeconds: 1}
-		if _, err := Lint(t.Context(), snapshot, []LintProfile{profile}); err == nil || !strings.Contains(err.Error(), test.want) {
+		_, err := Lint(t.Context(), snapshot, []LintProfile{profile})
+		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("wanted %q, got %v", test.want, err)
+		}
+		var detail interface{ CheckMessage() string }
+		if !errors.As(err, &detail) || !strings.Contains(detail.CheckMessage(), "Required check fixture could not finish.") {
+			t.Errorf("missing the linter name in the public check error: %v", err)
 		}
 		if time.Since(start) > 5*time.Second {
 			t.Fatal("isolated process exceeded its deadline")
