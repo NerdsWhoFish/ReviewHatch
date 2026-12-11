@@ -820,23 +820,25 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
             <h3>Review notes</h3>
             {canComment && <button type="button" className="quiet-button" onClick={() => commentOn(null)}>Add note</button>}
           </div>
-          {annotations.filter(note => !note.line)
-            .map(note => <AnnotationCard key={note.id} note={note} sessionAgent={sessionAgent} />)}
-          {draft.comments.filter(note => commentLocation(note) === null && note.id !== editor?.id)
-            .map(note => <DraftNote key={note.id} draft={note} notes={noteActions} />)}
-          {inlineDrafts.length > 0 && <ul className="draft-list">
-            {inlineDrafts.map(note => <li key={note.id}>
-              <button type="button" className="text-button" onClick={() => {
-                const target = commentLocation(note)
-                if (target) revealComment(target, note.endLine)
-              }}>{anchorText(note)}</button>
-            </li>)}
-          </ul>}
-          {editor && (editor.target
-            ? <button className="text-button" type="button" onClick={() => { if (editor.target) revealComment(editor.target, editor.endLine) }}>Return to open comment</button>
-            : form())}
-          {canComment && !editor && draft.comments.length === 0 && annotations.length === 0
-            && <p className="review-hint">Select a line number to leave an inline note.</p>}
+          <div className="review-notes-body" role="region" aria-label="Notes and drafts" tabIndex={0}>
+            {annotations.filter(note => !note.line)
+              .map(note => <AnnotationCard key={note.id} note={note} sessionAgent={sessionAgent} />)}
+            {draft.comments.filter(note => commentLocation(note) === null && note.id !== editor?.id)
+              .map(note => <DraftNote key={note.id} draft={note} notes={noteActions} />)}
+            {inlineDrafts.length > 0 && <ul className="draft-list">
+              {inlineDrafts.map(note => <li key={note.id}>
+                <button type="button" className="text-button" onClick={() => {
+                  const target = commentLocation(note)
+                  if (target) revealComment(target, note.endLine)
+                }}>{anchorText(note)}</button>
+              </li>)}
+            </ul>}
+            {editor && (editor.target
+              ? <button className="text-button" type="button" onClick={() => { if (editor.target) revealComment(editor.target, editor.endLine) }}>Return to open comment</button>
+              : form())}
+            {canComment && !editor && draft.comments.length === 0 && annotations.length === 0
+              && <p className="review-hint">Select a line number to leave an inline note.</p>}
+          </div>
           {error && <p className="notice" role="alert">{error}</p>}
           {canComment && <div className="review-actions" aria-label="Submit review">
             {pending

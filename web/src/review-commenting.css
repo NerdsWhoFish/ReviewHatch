@@ -2,6 +2,22 @@
   --comment-gutter: max(2.75rem, calc(var(--gutter-digits, 3) * 1ch + .85rem));
 }
 
+.review-notes {
+  display: flex;
+  flex-direction: column;
+  max-block-size: max(13rem, calc(100dvh - 5.35rem));
+}
+
+.review-notes > :is(.panel-bar, .review-actions) {
+  flex-shrink: 0;
+}
+
+.review-notes-body {
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .review .diff-line {
   grid-template-columns: var(--comment-gutter) 1.1rem minmax(0, 1fr) auto;
 }
