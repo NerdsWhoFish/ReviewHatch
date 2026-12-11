@@ -70,6 +70,9 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 		if err != nil {
 			return err
 		}
+		if !s.prReviewAllowed(item.Review) {
+			return ErrForbidden
+		}
 		rendered, err = s.ops.Render(session, item.Review, selected)
 		if err != nil {
 			return err

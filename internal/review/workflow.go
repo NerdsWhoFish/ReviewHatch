@@ -80,7 +80,7 @@ func (s *Service) pathsAllowed(session Session, scope string, files []File) bool
 }
 
 func validProposal(p Proposal) bool {
-	if !validLabel(p.RequestID, 180) || !validLabel(p.Title, 240) || len(p.Files) > 256 {
+	if !validLabel(p.RequestID, 180) || !validLabel(p.Title, 240) || len(p.Files) > 256 || p.URL != "" {
 		return false
 	}
 	if p.Kind == "markdown" {
@@ -271,6 +271,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 	defer span.End()
 	s.mu.Lock()
 	var item storedReview
+	var prKey string
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		var err error
 		item, err = s.visibleReview(tx, id)
@@ -281,6 +282,10 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 			return ErrConflict
 		}
 		if err := addAnnotations(&item.Review, "human", verdict.Comments); err != nil {
+			return err
+		}
+		if item.PullRequest != nil {
+			prKey, err = decidePR(tx, &item, verdict)
 			return err
 		}
 		event := ""
@@ -320,6 +325,9 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 	})
 	s.mu.Unlock()
 	if err == nil {
+		if prKey != "" {
+			s.syncPRCheckpoint(ctx, prKey)
+		}
 		span.SetAttributes(attribute.Bool("reviewhatch.review.detached", item.Detached))
 		s.changed()
 	}
@@ -462,6 +470,9 @@ func (s *Service) Annotate(session Session, id, revision string, comments []Comm
 		if item.SessionID != session.ID {
 			return ErrForbidden
 		}
+		if !s.prReviewAllowed(item.Review) {
+			return ErrForbidden
+		}
 		if item.Revision != revision {
 			return ErrConflict
 		}
@@ -537,7 +548,8 @@ func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (
 	if err != nil {
 		return nil, err
 	}
-	if item.Revision != input.Revision || item.Kind != "edit" {
+	if item.Revision != input.Revision || (item.Kind != "edit" && item.Kind != GitHubPR) ||
+		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
 		return nil, ErrConflict
 	}
 	var session Session
@@ -562,7 +574,8 @@ func (s *Service) Source(ctx context.Context, id, revision, side, path string) (
 	if err != nil {
 		return "", err
 	}
-	if item.Revision != revision || item.Kind != "edit" {
+	if item.Revision != revision || (item.Kind != "edit" && item.Kind != GitHubPR) ||
+		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
 		return "", ErrConflict
 	}
 	var session Session

@@ -78,8 +78,12 @@ type Comment struct {
 }
 
 type Annotation struct {
-	ID     string `json:"id"`
-	Author string `json:"author"`
+	ID               string `json:"id"`
+	Author           string `json:"author"`
+	Username         string `json:"username,omitempty"`
+	SourceURL        string `json:"sourceUrl,omitempty"`
+	ThreadID         string `json:"threadId,omitempty"`
+	OriginalLocation string `json:"originalLocation,omitempty"`
 	Comment
 }
 
@@ -120,6 +124,32 @@ type Review struct {
 	Questions       []QuestionPrompt `json:"questions,omitempty"`
 	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
 	Scope           string           `json:"scope,omitempty"`
+	PullRequest     *PullRequest     `json:"pullRequest,omitempty"`
+}
+
+type PullRequest struct {
+	URL              string `json:"url"`
+	Head             string `json:"head"`
+	MergeBase        string `json:"mergeBase"`
+	Path             string `json:"path"`
+	PreviousPath     string `json:"previousPath,omitempty"`
+	Limitation       string `json:"limitation,omitempty"`
+	DiscussionStatus string `json:"discussionStatus,omitempty"`
+	ToolError        string `json:"toolError,omitempty"`
+	SnapshotKey      string `json:"snapshotKey"`
+	NavigationReady  bool   `json:"navigationReady,omitempty"`
+	Private          bool   `json:"private,omitempty"`
+	RepositoryID     int64  `json:"repositoryId"`
+	Number           int    `json:"number"`
+	Owner            string `json:"owner"`
+	Repo             string `json:"repo"`
+}
+
+// PRToolsResult contains advisory results for an immutable PR snapshot.
+type PRToolsResult struct {
+	NavigationReady bool
+	Findings        []Finding
+	Reason          string
 }
 
 type Proposal struct {
@@ -128,6 +158,7 @@ type Proposal struct {
 	Title           string    `json:"title"`
 	Subagent        string    `json:"subagent,omitempty"`
 	Kind            string    `json:"kind"`
+	URL             string    `json:"url,omitempty"`
 	PayloadDigest   string    `json:"payloadDigest,omitempty"`
 	NoteKey         string    `json:"noteKey,omitempty"`
 	Scope           string    `json:"scope,omitempty"`

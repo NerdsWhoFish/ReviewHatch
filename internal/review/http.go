@@ -26,9 +26,10 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 			Review
 			NavigationPaths []string `json:"navigationPaths,omitempty"`
 		}{Review: item}
-		if err == nil && s.ops.HasLanguageServer != nil {
+		if err == nil && s.ops.HasLanguageServer != nil && (item.PullRequest == nil || item.PullRequest.NavigationReady) {
 			for _, file := range item.Files {
-				if s.ops.HasLanguageServer(file.Path) {
+				if s.ops.HasLanguageServer(file.Path) ||
+					(item.PullRequest != nil && item.PullRequest.PreviousPath != "" && s.ops.HasLanguageServer(item.PullRequest.PreviousPath)) {
 					view.NavigationPaths = append(view.NavigationPaths, file.Path)
 				}
 			}
@@ -168,6 +169,11 @@ func (s *Service) AgentAPI() http.Handler {
 	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
 		var input Proposal
 		if decode(w, r, &input) {
+			if input.Kind == GitHubPR {
+				value, err := s.SubmitPR(r.Context(), session, input)
+				reply(w, value, err)
+				return
+			}
 			value, err := s.Submit(r.Context(), session, input)
 			reply(w, value, err)
 		}
@@ -298,6 +304,10 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusNotFound, ErrNotFound.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
+		case errors.Is(err, errPRChanged):
+			status, message = http.StatusConflict, errPRChanged.Error()
+		case errors.Is(err, errPRLoad):
+			status, message = http.StatusBadGateway, "GitHub pull request could not be loaded. Check repository access and try again."
 		case errors.Is(err, errNoteQueueFull):
 			status, message = http.StatusTooManyRequests, errNoteQueueFull.Error()
 		}

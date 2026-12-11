@@ -152,8 +152,10 @@ function App() {
   const reviewSession = current && allSessions.find(session => session.id === inboxSessionID(current.sessionId))
   const backTo = inboxLink(activeSessionID)
 
-  function completeReview(session: string, action: Decision) {
-    const message = action === 'approve' ? 'Approval submitted.' : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.'
+  function completeReview(session: string, action: Decision, kind: Review['kind']) {
+    const approval = kind === 'github-pr' ? 'File marked reviewed.' : 'Approval submitted.'
+    const message = action === 'approve' ? approval
+      : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.'
     returnToSession(session, message)
   }
 
@@ -195,7 +197,7 @@ function App() {
             onRefresh={reload} onComplete={() => returnToSession(inboxSessionID(current.sessionId), 'Question resolved in Codex.')} />}
           {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
             sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} sessionAgent={reviewSession?.agent} backTo={backTo}
-            onRefresh={reload} onComplete={action => completeReview(inboxSessionID(current.sessionId), action)} />}
+            onRefresh={reload} onComplete={action => completeReview(inboxSessionID(current.sessionId), action, current.kind)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">{selected ? 'No review available yet.' : 'Opening review…'}</p>

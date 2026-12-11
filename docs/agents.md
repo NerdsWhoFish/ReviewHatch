@@ -154,6 +154,30 @@ JSON
 
 To comment on a diff, run `reviewhatch agent annotate <review-id>` with `{"revision":"<revision>","comments":[{"path":"src/file.go","side":"new","line":4,"endLine":6,"body":"This is intentional."}]}`. Set `endLine` to the inclusive last line for a range. Leave it out to comment on just `line`. Omit the path, side, and line for a general comment. Annotations are attributed to the originating agent and return immediately.
 
+## Review a coworker's GitHub PR
+
+Open an existing PR from an authenticated agent session. Use a fresh request ID when you refresh the PR, including when its head is unchanged and you want the latest discussion.
+
+```sh
+reviewhatch agent submit <<'JSON'
+{"requestId":"review-pr-42","kind":"github-pr","url":"https://github.com/OWNER/REPO/pull/42"}
+JSON
+```
+
+The response identifies the `head` and `mergeBase`. Each entry in `files` includes the file's `path`, review `id`, `revision`, and `status`. Entries in `carried` identify completed reviews for identical changes. Open the PR again from a new agent session to continue with unfinished or changed files.
+
+1. Read the pinned diff and the imported unresolved threads and PR-wide comments. GitHub comments keep their original author and source link. ReviewHatch reads the PR and discussion and prepares code tools in the background. Lint findings are advisory.
+2. Run `reviewhatch agent annotate <review-id>` with the returned file revision and the existing comment format to explain a range or leave a general note. Wait for reviewer decisions or claim local feedback from the originating session as appropriate.
+3. If the reviewer wants to respond on GitHub, show the proposed inline comments, summary, and overall action for approval. Use the local feedback to draft them and avoid repeating existing threads. Match each proposed inline comment to a valid side and line of the pinned GitHub diff. Revisit comments whose anchors no longer match.
+4. After explicit approval of the text and action, check the current head with `gh pr view <url> --json headRefOid --jq .headRefOid`. If it differs from the reviewed `head`, refresh the review first. Use `gh` to post only the approved review. ReviewHatch keeps the decisions local and performs read-only GitHub requests.
+
+For one overall review with inline comments, the approved JSON file contains `commit_id` set to the reviewed head, `body`, `event` (`COMMENT`, `APPROVE`, or `REQUEST_CHANGES`), and optional `comments`. Each inline comment has `path`, `body`, `line`, and `side` (`LEFT` or `RIGHT`). A multiline range also sets `start_line` and `start_side`. See the [GitHub review endpoint](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request) and [GitHub CLI manual](https://cli.github.com/manual/gh_api).
+
+```sh
+gh api --hostname github.com --method POST \
+  repos/OWNER/REPO/pulls/42/reviews --input approved-review.json
+```
+
 ## Local integration contract
 
 Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/agent.sock`. Generate a private 32–128 character session credential and pass `Authorization: Bearer …`. For CLI use, pass that credential using `REVIEWHATCH_AGENT_TOKEN`. Retain it across reconnects and give each integration session its own credential. Custom adapters must use their own `agent` names. The `codex` and `claude` names require native hook credentials derived from the host's private integration key.
@@ -163,7 +187,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
 | `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
 | `/session/mode` | `{"mode":"blocking"}` or `{"mode":"non-blocking"}` for the authenticated session |
-| `/reviews` | Unique `requestId`, `title`, `kind` (`edit` or `markdown`), `files` or `markdown`, and optional `comments` and `subagent` display metadata |
+| `/reviews` | Unique `requestId` and `kind`. Use `url` for `github-pr`. Use `title`, `files` or `markdown`, and optional `comments` and `subagent` for `edit` or `markdown`. |
 | `/reviews/{id}/applied` | `revision` and Boolean `applied` |
 | `/reviews/{id}/annotations` | `revision` and `comments` |
 | `/feedback/claim` | Optional `id`, or `waitSeconds` (up to 30) for the next available delivery |

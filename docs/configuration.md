@@ -60,6 +60,20 @@ Feedback stays pending if its template is missing or invalid. Restore or fix the
 
 Keep `{{.Feedback}}` in `wake.md`. It contains the rendered event template for the original review.
 
+## GitHub pull requests
+
+ReviewHatch can import public PRs over GitHub's read APIs. It uses the host's signed-in GitHub CLI account for authenticated reads, including unresolved review threads. For private PRs, list the exact repositories the host may import, and grant its GitHub identity read access to them.
+
+```yaml
+github:
+  trusted_repositories:
+    - my-team/private-tools
+```
+
+Private repositories are matched by owner and name without regard to case. The allowlist defaults to empty and also controls access to stored private PR reviews. Imported discussion may be unavailable if the GitHub identity cannot read it. PR reviews still open normally and show a notice when discussion could not be refreshed.
+
+Local per-file review progress is checkpointed to `~/.config/reviewhatch/github/{org}/{repo}/{pr}.JSON` by default. A custom configuration keeps the `github` directory beside that configuration file. Reopening an identical file change keeps its completed decision across agent sessions. The checkpoint records revision, file identity, and disposition. The private review database retains decisions and comments.
+
 ## Linters and language servers
 
 Each binary path is absolute. Configure one profile per tool and give it the narrow runtime paths it needs. ReviewHatch runs tools against frozen revisions with a restricted network and filesystem. It blocks edits when a matching required lint profile cannot run. The macOS runner uses Sandbox, and the Linux runner requires Bubblewrap.

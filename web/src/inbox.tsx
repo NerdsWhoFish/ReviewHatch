@@ -8,6 +8,12 @@ import { ProviderMark } from './provider-mark'
 
 const reviewTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const nameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+const itemKinds = {
+  edit: { label: 'Edit', icon: '±' },
+  markdown: { label: 'Markdown', icon: '≡' },
+  question: { label: 'Question', icon: '?' },
+  'github-pr': { label: 'Pull request', icon: '#' },
+} satisfies Record<Item['kind'], { label: string; icon: string }>
 
 export function compareSessions(a: Session, b: Session) {
   return nameOrder.compare(a.name || a.agent, b.name || b.agent) || a.id.localeCompare(b.id)
@@ -182,19 +188,19 @@ function ReviewGroup({ title, items, labels, scope }: {
           const name = scope ? undefined : formatSessionLabel(labels.get(item.sessionId))
           return <li key={item.id}>
             <a className="queue-item" href={inboxLink(scope, item.id)}>
-              <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{item.kind === 'question' ? '?' : item.kind === 'markdown' ? '≡' : '±'}</span>
+              <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{itemKinds[item.kind].icon}</span>
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
                 <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
                   {item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
-                  {item.kind === 'question' ? 'Question' : item.kind === 'markdown' ? 'Markdown' : 'Edit'}</span>
+                  {itemKinds[item.kind].label}</span>
                 {item.workingDirectory && <span className="queue-working-directory">
                   Different working directory <code>{item.workingDirectory}</code>
                 </span>}
                 {item.check === 'failed' && item.reason && <span>{item.reason}</span>}
                 {item.status === 'pending' && item.detached && <span>Hook ended</span>}
               </span>
-              <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check)}</span>
+              <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check, item.kind)}</span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}
             </a>
           </li>

@@ -58,6 +58,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	}()
 	ops := reviewOperations(cfg)
 	ops.Logger, ops.Tracer = diagnostics.Logger(), diagnostics.Tracer()
+	configurePullRequests(cfg, &ops)
 	assets := web.Assets()
 	if runtime.GOOS == "darwin" && assets != nil && (cfg.Inbox.AutoOpen == nil || *cfg.Inbox.AutoOpen) {
 		inboxURL := "http://" + loopback.Addr().String() + "/"
@@ -143,6 +144,9 @@ func appVersion() string {
 
 func reviewOperations(cfg config.Config) review.Operations {
 	snapshotPath := func(item review.Review) string {
+		if item.PullRequest != nil {
+			return prSnapshotDirectory(cfg, item.PullRequest.SnapshotKey)
+		}
 		return filepath.Join(cfg.DataDir, "snapshots", item.ID)
 	}
 	theme := cfg.Inbox.SelectedTheme()
@@ -213,7 +217,8 @@ func reviewOperations(cfg config.Config) review.Operations {
 				return nil, review.ErrNotFound
 			}
 			return reviewtools.Navigate(ctx, snapshot, cfg.LanguageServers, reviewtools.NavigationRequest{
-				Path: input.Path, Side: input.Side, Line: input.Line, Column: input.Column, Action: input.Action, NewName: input.NewName,
+				Path: prSnapshotPath(item, input.Side, input.Path), Side: input.Side, Line: input.Line, Column: input.Column,
+				Action: input.Action, NewName: input.NewName,
 			})
 		},
 		ReadSource: func(_ context.Context, session review.Session, item review.Review, side, path string) (string, error) {
@@ -224,7 +229,7 @@ func reviewOperations(cfg config.Config) review.Operations {
 			if err != nil {
 				return "", review.ErrNotFound
 			}
-			source, err := snapshot.ReadFile(side, path)
+			source, err := snapshot.ReadFile(side, prSnapshotPath(item, side, path))
 			if err != nil {
 				return "", review.ErrNotFound
 			}

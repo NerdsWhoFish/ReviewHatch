@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { Annotation, Comment, Location } from './review-api'
+import { githubSourceURL } from './review-api'
 import { commentDisplayLocation } from './review-comment-range'
 import { ProviderMark } from './provider-mark'
 
@@ -46,7 +47,7 @@ export function sameCommentStart(a: Location | undefined | null, b: Location | u
 }
 
 export function AnnotationCard({ note, sessionAgent, draft, select, children }: {
-  note: Comment & Pick<Annotation, 'author'>
+  note: Omit<Annotation, 'id'>
   sessionAgent?: string
   draft?: boolean
   select?: NoteActions['select']
@@ -56,18 +57,42 @@ export function AnnotationCard({ note, sessionAgent, draft, select, children }: 
   const start = commentLocation(note)
   const lines = note.endLine && note.line && note.endLine > note.line
     ? `lines ${note.line}–${note.endLine}` : `line ${note.line}`
+  const source = note.author === 'github' ? githubSourceURL(note.sourceUrl) : undefined
+  const githubAuthor = note.username ? '@' + note.username : 'GitHub user unavailable'
+  const author = note.author === 'github' ? githubAuthor
+    : note.author === 'agent' ? 'Agent note' : 'Reviewer note'
   return (
     <div className="annotation" data-author={note.author}>
       <span className="annotation-author">
         {note.author === 'agent' && <ProviderMark agent={sessionAgent} />}
-        {note.author === 'agent' ? 'Agent note' : 'Reviewer note'}{draft && ' · Draft'}
+        {source ? <a href={source} target="_blank" rel="noreferrer" aria-label={`Open GitHub comment by ${author}`}>{author}</a> : author}
+        {draft && ' · Draft'}
         {start && select && <> · <button type="button" className="annotation-anchor" aria-label={'Select ' + anchorText(note)}
           onClick={() => select(start, note.endLine)}>{side} {lines}</button></>}
       </span>
+      {note.originalLocation && <p className="annotation-location">{note.originalLocation}</p>}
       <p>{note.body}</p>
       {children}
     </div>
   )
+}
+
+export function PostedNotes({ annotations, sessionAgent, select }: {
+  annotations: Annotation[]
+  sessionAgent?: string
+  select?: NoteActions['select']
+}) {
+  const groups = new Map<string, Annotation[]>()
+  for (const note of annotations) {
+    const key = note.author === 'github' && note.threadId ? 'thread:' + note.threadId : 'note:' + note.id
+    const thread = groups.get(key)
+    if (thread) thread.push(note)
+    else groups.set(key, [note])
+  }
+  return Array.from(groups, ([key, thread]) => {
+    const cards = thread.map(note => <AnnotationCard key={note.id} note={note} sessionAgent={sessionAgent} select={select} />)
+    return key.startsWith('thread:') ? <div key={key} className="github-thread" role="group" aria-label="GitHub review thread">{cards}</div> : cards
+  })
 }
 
 export function DraftNote({ draft, notes }: { draft: Draft; notes: NoteActions }) {
@@ -99,7 +124,7 @@ export function InlineNotes({ notes, annotations, before, after }: {
   if (!posted.length && !drafts.length && !editing) return null
   return (
     <div className="inline-notes">
-      {posted.map(note => <AnnotationCard key={note.id} note={note} sessionAgent={notes.sessionAgent} select={notes.select} />)}
+      <PostedNotes annotations={posted} sessionAgent={notes.sessionAgent} select={notes.select} />
       {drafts.map(note => <DraftNote key={note.id} draft={note} notes={notes} />)}
       {editing && notes.form(notes.editor?.target?.side === 'old' ? after : before)}
     </div>

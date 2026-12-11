@@ -88,7 +88,7 @@ func (s *Service) Inbox() (Inbox, error) {
 			}
 		}
 		return each(tx, reviews, func(item storedReview) error {
-			if item.Status == Linting {
+			if item.Status == Linting || !s.prReviewAllowed(item.Review) {
 				return nil
 			}
 			summary := project(inboxSummary(item.Review))
@@ -133,6 +133,9 @@ func inboxSummary(item Review) Summary {
 	summary := item.Summary
 	summary.Reason = ""
 	switch {
+	case item.PullRequest != nil && item.PullRequest.ToolError != "":
+		summary.Check = "failed"
+		summary.Reason = item.PullRequest.ToolError
 	case item.Status == CheckFailed:
 		summary.Check = "failed"
 		summary.Reason = item.Reason

@@ -18,6 +18,31 @@
   scrollbar-gutter: stable;
 }
 
+.review-github-link, .annotation[data-author='github'] .annotation-author a {
+  color: var(--accent);
+  text-underline-offset: .15em;
+}
+
+.annotation[data-author='github'] {
+  border-inline-start: 3px solid var(--token-type);
+}
+
+.github-thread {
+  min-width: 0;
+  margin-inline-start: .5rem;
+  border-inline-start: 1px solid var(--line);
+}
+
+.annotation-location, .review-file-detail {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-size: .76rem;
+}
+
+.review-file-detail, .review-advisory {
+  margin: .5rem .7rem;
+}
+
 .review .diff-line {
   grid-template-columns: var(--comment-gutter) 1.1rem minmax(0, 1fr) auto;
 }
