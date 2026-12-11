@@ -4,8 +4,9 @@ import type { Location } from './review-api'
 export type LineSelection = Location & { endLine?: number }
 
 export function fileSelections(path: string, committed: LineSelection | null, preview: { target: Location; endLine?: number } | null) {
-  const layoutSelection = committed?.path === path ? committed : null
-  if (!preview) return { layoutSelection, selected: layoutSelection }
+  const selection = committed?.path === path ? committed : null
+  const layoutSelection = selection?.endLine === undefined ? null : selection
+  if (!preview) return { layoutSelection, selected: selection }
   const selected = preview.target.path === path ? { ...preview.target, endLine: preview.endLine } : null
   // Rebuilding the hunk would detach the gutter that owns pointer capture.
   return { layoutSelection, selected }

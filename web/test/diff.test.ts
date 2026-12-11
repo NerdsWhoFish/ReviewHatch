@@ -59,3 +59,12 @@ test('a gutter drag paints its preview without moving the captured hunk until re
   const released = fileSelections(target.path, { ...target, endLine: 18 }, null)
   assert.notEqual(hunkStart(released.layoutSelection), hunkStart(committed))
 })
+
+test('inspecting one line highlights it without moving the hunk containing the symbol menu', () => {
+  const before = Array.from({ length: 20 }, (_, index) => `line ${index + 1}\n`).join('')
+  const lines = linesForDiff(before, before.replace('line 8\n', 'replacement\n'))
+  const selected = { path: 'mixed.txt', side: 'new' as const, line: 6, column: 1 }
+  const point = fileSelections(selected.path, selected, null)
+  assert.ok(selectedRow(point.selected, undefined, 6))
+  assert.deepEqual(hunksForDiff(lines, new Set(), point.layoutSelection), hunksForDiff(lines, new Set()))
+})
