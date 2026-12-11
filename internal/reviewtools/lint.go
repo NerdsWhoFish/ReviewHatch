@@ -31,6 +31,7 @@ type Finding struct {
 type checkFailure struct {
 	name  string
 	cause error
+	kind  string
 	hint  string
 }
 
@@ -43,6 +44,17 @@ func (e *checkFailure) Error() string {
 }
 
 func (e *checkFailure) Unwrap() error { return e.cause }
+
+func (e *checkFailure) CheckFailureKind() string {
+	if e.kind != "" {
+		return e.kind
+	}
+	var detail interface{ CheckFailureKind() string }
+	if errors.As(e.cause, &detail) {
+		return detail.CheckFailureKind()
+	}
+	return "unknown"
+}
 
 func (e *checkFailure) CheckMessage() string {
 	var detail interface{ CheckMessage() string }
@@ -93,7 +105,7 @@ func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Fi
 			for batch := range slices.Chunk(files, size) {
 				results, err := runLint(ctx, tree, root, batch, profile)
 				if err != nil {
-					return findings, CheckFailure(profile.Name, err)
+					return findings, err
 				}
 				findings = append(findings, results...)
 				if len(findings) > 2048 {
@@ -175,22 +187,41 @@ func projectRoot(tree, file string, markers []string) string {
 }
 
 func runLint(parent context.Context, tree, root string, files []string, profile LintProfile) ([]Finding, error) {
-	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
+	timeout := toolTimeout(profile.TimeoutSeconds)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	failure := func(kind, hint string, cause error) error {
+		return &checkFailure{name: profile.Name, kind: kind, hint: hint, cause: cause}
+	}
+	contextFailure := func() error {
+		if err := parent.Err(); err != nil {
+			return err
+		}
+		return failure("timeout", fmt.Sprintf("Timed out after %s. Adjust timeoutSeconds or narrow the check's scope.", timeout), ctx.Err())
+	}
 	command := lintCommand(profile, files)
 	cmd, cleanup, err := isolatedCommand(ctx, tree, root, command, profile.RuntimePaths, profile.GoModuleCache)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, contextFailure()
+		}
+		hint := "Could not prepare the tool sandbox. Check the broker host and linter profile."
+		var detail toolSetupError
+		if errors.As(err, &detail) {
+			hint = detail.Error()
+		}
+		return nil, failure("tool_setup", hint, err)
 	}
 	defer cleanup()
 	var output, stderr cappedOutput
 	cmd.Stdout, cmd.Stderr = &output, &stderr
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		return nil, errors.New("cancelled or timed out")
+		return nil, contextFailure()
 	}
+	outputLimit := "The linter output exceeded the review limit. Reduce the scope or disable extra output."
 	if output.overflow || stderr.overflow {
-		return nil, errors.New("tool output exceeded the limit")
+		return nil, failure("output_limit", outputLimit, errors.New("tool output exceeded the limit"))
 	}
 	findingsExit := err != nil
 	if err != nil {
@@ -200,25 +231,29 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 			codes = []int{1}
 		}
 		if !errors.As(err, &exited) {
-			return nil, errors.New("could not start the isolated linter")
+			return nil, failure("tool_start", "Could not start the isolated linter. Check that the configured tool and sandbox can run on the broker host.", err)
 		}
 		if !slices.Contains(codes, exited.ExitCode()) {
-			return nil, fmt.Errorf("linter exited with status %d", exited.ExitCode())
+			hint := "The linter terminated before producing results. Run the configured command in the project to diagnose it."
+			if code := exited.ExitCode(); code >= 0 {
+				hint = fmt.Sprintf("The linter exited with unexpected status %d. Run the configured command in the project to diagnose it.", code)
+			}
+			return nil, failure("tool_exit", hint, err)
 		}
 	}
 	data := output.data.Bytes()
 	if profile.Format == "locations" && stderr.data.Len() > 0 {
 		if len(data)+stderr.data.Len()+1 > toolOutputLimit {
-			return nil, errors.New("tool output exceeded the limit")
+			return nil, failure("output_limit", outputLimit, errors.New("tool output exceeded the limit"))
 		}
 		data = bytes.Join([][]byte{data, stderr.data.Bytes()}, []byte("\n"))
 	}
 	findings, err := decodeFindings(data, tree, root, profile)
 	if err != nil {
-		return nil, err
+		return nil, failure("invalid_results", "ReviewHatch could not read the linter results. Verify the command and the configured findings format.", err)
 	}
 	if findingsExit && len(findings) == 0 {
-		return nil, errors.New("linter exited with a findings status but did not report findings")
+		return nil, failure("missing_findings", "The linter exited with a findings status but reported no findings. Verify the command output and findingExitCodes.", errors.New("no findings for a findings exit status"))
 	}
 	return findings, nil
 }

@@ -19,11 +19,20 @@ const toolOutputLimit = 2 << 20
 
 var toolSlots = make(chan struct{}, 4)
 
+// Tool setup errors use fixed operator-facing text without local paths.
+type toolSetupError string
+
+func (e toolSetupError) Error() string { return string(e) }
+
 func boundedContext(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, toolTimeout(seconds))
+}
+
+func toolTimeout(seconds int) time.Duration {
 	if seconds == 0 {
 		seconds = 20
 	}
-	return context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	return time.Duration(seconds) * time.Second
 }
 
 // isolatedCommand grants read access to the frozen tree and named runtimes.
@@ -31,7 +40,7 @@ func boundedContext(ctx context.Context, seconds int) (context.Context, context.
 func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, goModuleCache string) (*exec.Cmd, func(), error) {
 	executable, err := filepath.EvalSymlinks(command[0])
 	if err != nil {
-		return nil, nil, errors.New("configured executable is unavailable")
+		return nil, nil, toolSetupError("The configured executable is unavailable. Check the command setting on the broker host.")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -58,11 +67,11 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		resolved, err := filepath.EvalSymlinks(configured)
 		if err != nil {
 			cleanup()
-			return nil, nil, errors.New("configured runtime path is unavailable")
+			return nil, nil, toolSetupError("A configured runtime path is unavailable. Check runtimePaths on the broker host.")
 		}
 		if broadRuntime(configured, home) || broadRuntime(resolved, home) {
 			cleanup()
-			return nil, nil, errors.New("configured runtime path is too broad")
+			return nil, nil, toolSetupError("A configured runtime path is too broad. Use a specific tool path in runtimePaths.")
 		}
 		readable = append(readable, configured, resolved)
 		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
@@ -76,12 +85,12 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		moduleCache, err = filepath.EvalSymlinks(goModuleCache)
 		if err != nil {
 			cleanup()
-			return nil, nil, errors.New("configured Go module cache is unavailable")
+			return nil, nil, toolSetupError("The configured Go module cache is unavailable. Check goModuleCache on the broker host.")
 		}
 		info, statErr := os.Stat(moduleCache)
 		if statErr != nil || !info.IsDir() || broadRuntime(goModuleCache, home) || broadRuntime(moduleCache, home) {
 			cleanup()
-			return nil, nil, errors.New("configured Go module cache must be a narrow directory")
+			return nil, nil, toolSetupError("The configured Go module cache must be a specific directory. Check goModuleCache.")
 		}
 		readable = append(readable, goModuleCache, moduleCache)
 	}
@@ -93,7 +102,7 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 	case "linux":
 		cmd, err = linuxCommand(ctx, readable, scratch, cwd, executable, command[1:])
 	default:
-		err = errors.New("no supported tool sandbox on this platform")
+		err = toolSetupError("This platform has no supported tool sandbox.")
 	}
 	if err != nil {
 		cleanup()
@@ -179,7 +188,7 @@ func darwinCommand(ctx context.Context, readable []string, scratch, executable s
 func linuxCommand(ctx context.Context, readable []string, scratch, cwd, executable string, arguments []string) (*exec.Cmd, error) {
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
-		return nil, errors.New("bubblewrap is required for isolated tools on Linux")
+		return nil, toolSetupError("Bubblewrap is required for isolated tools on Linux. Check that it is installed and on the broker's PATH.")
 	}
 	args := []string{"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
 	readable = append([]string{"/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/bin", "/lib", "/lib64", "/etc/ld.so.cache"}, readable...)

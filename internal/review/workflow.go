@@ -209,6 +209,17 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if failure != nil {
+		kind := "unknown"
+		var detail interface{ CheckFailureKind() string }
+		if errors.As(failure, &detail) {
+			kind = detail.CheckFailureKind()
+		}
+		span.SetAttributes(attribute.String("reviewhatch.check.failure_kind", kind))
+		traceContext := span.SpanContext()
+		s.ops.Logger.WarnContext(ctx, "Required review check could not finish", "reviewhatch.check.failure_kind", kind,
+			"trace_id", traceContext.TraceID().String(), "span_id", traceContext.SpanID().String())
+	}
 	reopened := false
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		current, err := get[storedReview](tx, reviews, item.ID)
