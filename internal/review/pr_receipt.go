@@ -16,7 +16,7 @@ type prReceipt struct {
 func prSource(revision prsource.Revision) PullRequest {
 	return PullRequest{
 		Owner: revision.Ref.Owner, Repo: revision.Ref.Repo, Number: revision.Ref.Number,
-		RepositoryID: revision.RepositoryID, Private: revision.Private,
+		RepositoryID: revision.RepositoryID, Private: revision.Private, PrivateHead: revision.PrivateHead(),
 	}
 }
 

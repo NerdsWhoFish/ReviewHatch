@@ -66,6 +66,39 @@ func TestPrivateDiscussionStaysOutsideHistoricalPublicReview(t *testing.T) {
 	}
 }
 
+func TestPrivateDecisionDoesNotCarryWithoutAccess(t *testing.T) {
+	file := prsource.File{Path: "main.go", Identity: "main", After: new("package main\n")}
+	var restricted atomic.Bool
+	restricted.Store(true)
+	s, err := OpenService(filepath.Join(t.TempDir(), "db"), Operations{
+		AuthorizeRoot:      filepath.Abs,
+		AuthorizePrivatePR: func(string, string) bool { return restricted.Load() },
+		LoadPR: func(context.Context, string) (prsource.Revision, error) {
+			revision := prFixture("a", file)
+			revision.Private = restricted.Load()
+			return revision, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	owner := newTestAgent(t, s, "a")
+	private, err := s.SubmitPR(t.Context(), owner, localPRRequest("private"))
+	if err != nil || len(private.Files) != 1 {
+		t.Fatalf("expected a private file review: %+v, %v", private, err)
+	}
+	item := private.Files[0]
+	if _, err := s.Decide(t.Context(), item.ID, Decision{Revision: item.Revision, Action: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	restricted.Store(false)
+	public, err := s.SubmitPR(t.Context(), owner, localPRRequest("public"))
+	if err != nil || len(public.Carried) != 0 || len(public.Files) != 1 || public.Files[0].ID == item.ID {
+		t.Fatalf("fresh import reused a decision without access: %+v, %v", public, err)
+	}
+}
+
 func TestRevokedPRFeedbackDoesNotEnterLocalAgentDelivery(t *testing.T) {
 	var allowFork atomic.Bool
 	allowFork.Store(true)

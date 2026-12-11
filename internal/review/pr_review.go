@@ -165,9 +165,15 @@ func (s *Service) openPR(ctx context.Context, session Session, key string, reque
 		for _, file := range revision.Files {
 			old := previous.Files[file.Path]
 			if old.Identity == file.Identity && (old.Status == Approved || old.Status == Denied) {
-				state.Files[file.Path] = old
-				result.Carried = append(result.Carried, old.PRFileReview)
-				continue
+				item, err := get[storedReview](tx, reviews, old.ID)
+				if err != nil {
+					return err
+				}
+				if s.prReviewAllowed(item.Review) {
+					state.Files[file.Path] = old
+					result.Carried = append(result.Carried, old.PRFileReview)
+					continue
+				}
 			}
 			item, reused, err := openPRFile(tx, owner, state, previous, old, revision, file)
 			if err != nil {
@@ -231,17 +237,16 @@ func openPRFile(tx *bolt.Tx, owner Session, state, previous prState, old prEntry
 			return earlier, true, nil
 		}
 	}
-	pr := &PullRequest{
-		URL:  fmt.Sprintf("https://github.com/%s/%s/pull/%d", state.Owner, state.Repo, state.Number),
-		Head: state.Head, MergeBase: state.MergeBase, Path: file.Path, PreviousPath: file.PreviousPath,
-		Limitation: file.Limitation, SnapshotKey: state.Snapshot, Private: revision.Private, PrivateHead: revision.PrivateHead(),
-		RepositoryID: state.RepositoryID, Number: state.Number, Owner: state.Owner, Repo: state.Repo,
-	}
+	pr := prSource(revision)
+	pr.URL = fmt.Sprintf("https://github.com/%s/%s/pull/%d", state.Owner, state.Repo, state.Number)
+	pr.Head, pr.MergeBase = state.Head, state.MergeBase
+	pr.Path, pr.PreviousPath = file.Path, file.PreviousPath
+	pr.Limitation, pr.SnapshotKey = file.Limitation, state.Snapshot
 	item := storedReview{Review: Review{
 		Summary: Summary{ID: rand.Text(), SessionID: owner.ID, Revision: tokenDigest(state.Snapshot + ":" + file.Identity + ":" + file.Path),
 			Title: fmt.Sprintf("%s/%s#%d · %s", state.Owner, state.Repo, state.Number, file.Path),
 			Kind:  GitHubPR, Status: Pending, Mode: NonBlocking},
-		PullRequest: pr, Files: []File{}, Annotations: []Annotation{}, Findings: []Finding{},
+		PullRequest: &pr, Files: []File{}, Annotations: []Annotation{}, Findings: []Finding{},
 	}}
 	if file.Before != nil || file.After != nil {
 		item.Files = []File{{Path: file.Path, Before: file.Before, After: file.After}}
