@@ -1,7 +1,6 @@
 package agenthook
 
 import (
-	"errors"
 	"strings"
 	"unicode"
 )
@@ -60,7 +59,7 @@ func (lines sourceLines) writeNew(output *strings.Builder, text []string) {
 
 func patchUpdate(before string, patch []string, limit int) (string, error) {
 	if strings.Count(before, "\n")+strings.Count(before, "\r") > maxPatchLines {
-		return "", errors.New("patch baseline exceeds the preview line limit")
+		return "", previewError("patch baseline exceeds the preview line limit")
 	}
 	lines := splitSource(before)
 	var output, atEnd strings.Builder
@@ -75,7 +74,7 @@ func patchUpdate(before string, patch []string, limit int) (string, error) {
 		if hunk.anchor != "" {
 			anchor := seekPatch(lines.text, []string{hunk.anchor}, searchFrom, false, &comparisons)
 			if anchor < 0 {
-				return "", errors.New("patch anchor does not match within the preview limit")
+				return "", previewError("patch anchor does not match within the preview limit")
 			}
 			searchFrom = anchor + 1
 		}
@@ -93,20 +92,20 @@ func patchUpdate(before string, patch []string, limit int) (string, error) {
 			start = seekPatch(lines.text, hunk.old, searchFrom, hunk.atEOF, &comparisons)
 		}
 		if start < 0 {
-			return "", errors.New("patch context does not match within the preview limit")
+			return "", previewError("patch context does not match within the preview limit")
 		}
 		lines.writeRange(&output, cursor, start)
 		lines.writeHunk(&output, start, hunk)
 		cursor = start + len(hunk.old)
 		searchFrom = cursor
 		if output.Len()+atEnd.Len() > limit {
-			return "", errors.New("patch output exceeds the preview limit")
+			return "", previewError("patch output exceeds the preview limit")
 		}
 	}
 	lines.writeRange(&output, cursor, len(lines.text))
 	output.WriteString(atEnd.String())
 	if output.Len() > limit {
-		return "", errors.New("patch output exceeds the preview limit")
+		return "", previewError("patch output exceeds the preview limit")
 	}
 	return output.String(), nil
 }

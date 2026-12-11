@@ -1,7 +1,6 @@
 package agenthook
 
 import (
-	"errors"
 	"slices"
 	"strings"
 )
@@ -24,16 +23,18 @@ func canonicalPatch(patch string) string {
 
 func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 	if len(patch) > maxRevisionBytes || strings.ContainsRune(patch, 0) || strings.Count(patch, "\n") > maxPatchLines {
-		return nil, errors.New("patch exceeds the preview size or encoding limit")
+		return nil, previewError("patch exceeds the preview size or encoding limit")
 	}
 	patch = canonicalPatch(patch)
 	lines := strings.Split(patch, "\n")
 	if len(lines) < 3 || lines[0] != patchBegin || lines[len(lines)-1] != patchEnd {
-		return nil, errors.New("patch needs canonical begin and end markers")
+		return nil, previewError("patch needs canonical begin and end markers")
 	}
 	lines = lines[1 : len(lines)-1]
 	var files []File
+	updated := make(map[string]int)
 	remaining := maxRevisionBytes
+	entryCount := 0
 	for len(lines) > 0 {
 		header := lines[0]
 		lines = lines[1:]
@@ -45,7 +46,7 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 			}
 		}
 		if operation == "" {
-			return nil, errors.New("unrecognized patch file marker")
+			return nil, previewError("unrecognized patch file marker")
 		}
 		end := len(lines)
 		for i, line := range lines {
@@ -54,7 +55,23 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 				break
 			}
 		}
-		entries, err := w.previewPatchFile(operation, target, lines[:end], remaining)
+		path, err := w.patchPath(target)
+		if err != nil {
+			return nil, err
+		}
+		body := lines[:end]
+		plainUpdate := operation == patchEdit && (len(body) == 0 || !strings.HasPrefix(body[0], patchMove))
+		index, repeated := updated[path]
+		var before *string
+		if plainUpdate && repeated {
+			before = files[index].After
+		} else {
+			before, err = w.read(path, remaining)
+			if err != nil {
+				return nil, err
+			}
+		}
+		entries, err := w.previewPatchFile(operation, path, body, before, remaining)
 		if err != nil {
 			return nil, err
 		}
@@ -66,10 +83,18 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 				remaining -= len(*entry.After)
 			}
 		}
-		if remaining < 0 || len(files)+len(entries) > maxFiles {
-			return nil, errors.New("patch files exceed the preview size limit")
+		entryCount += len(entries)
+		if remaining < 0 || entryCount > maxFiles {
+			return nil, previewError("patch files exceed the preview size limit")
 		}
-		files = append(files, entries...)
+		if plainUpdate && repeated {
+			files[index].After = entries[0].After
+		} else {
+			if plainUpdate {
+				updated[path] = len(files)
+			}
+			files = append(files, entries...)
+		}
 		lines = lines[end:]
 	}
 	if err := validatePatchFiles(files); err != nil {
@@ -86,11 +111,11 @@ func validatePatchFiles(files []File) error {
 	slices.Sort(paths)
 	for i, path := range paths {
 		if i > 0 && paths[i-1] == path {
-			return errors.New("patch targets a path more than once")
+			return previewError("patch targets a path more than once")
 		}
 		index, _ := slices.BinarySearch(paths, path+"/")
 		if index < len(paths) && strings.HasPrefix(paths[index], path+"/") {
-			return errors.New("patch treats a file as a directory")
+			return previewError("patch treats a file as a directory")
 		}
 	}
 	return nil
@@ -98,29 +123,21 @@ func validatePatchFiles(files []File) error {
 
 func (w previewWorkspace) patchPath(target string) (string, error) {
 	if target != strings.TrimSpace(target) || strings.Contains(target, "://") {
-		return "", errors.New("patch needs a canonical local path")
+		return "", previewError("patch needs a canonical local path")
 	}
 	return w.path(target)
 }
 
-func (w previewWorkspace) previewPatchFile(operation, target string, lines []string, limit int) ([]File, error) {
-	path, err := w.patchPath(target)
-	if err != nil {
-		return nil, err
-	}
-	before, err := w.read(path, limit)
-	if err != nil {
-		return nil, err
-	}
+func (w previewWorkspace) previewPatchFile(operation, path string, lines []string, before *string, limit int) ([]File, error) {
 	if operation == patchAdd {
 		if before != nil {
-			return nil, errors.New("patch add target already exists")
+			return nil, previewError("patch add target already exists")
 		}
 		var content strings.Builder
 		for _, line := range lines {
 			text, ok := strings.CutPrefix(line, "+")
 			if !ok {
-				return nil, errors.New("patch add body requires plus-prefixed lines")
+				return nil, previewError("patch add body requires plus-prefixed lines")
 			}
 			content.WriteString(text)
 			content.WriteByte('\n')
@@ -129,30 +146,31 @@ func (w previewWorkspace) previewPatchFile(operation, target string, lines []str
 		return []File{{Path: path, After: &after}}, nil
 	}
 	if before == nil {
-		return nil, errors.New("patch update or deletion requires an existing text file")
+		return nil, previewError("patch update or deletion requires an existing text file")
 	}
 	if operation == patchDel {
 		if len(lines) != 0 {
-			return nil, errors.New("patch delete marker cannot contain a body")
+			return nil, previewError("patch delete marker cannot contain a body")
 		}
 		return []File{{Path: path, Before: before}}, nil
 	}
 	var destination string
 	if len(lines) > 0 {
 		if raw, ok := strings.CutPrefix(lines[0], patchMove); ok {
+			var err error
 			destination, err = w.patchPath(raw)
 			if err != nil {
 				return nil, err
 			}
 			existing, err := w.read(destination, limit-len(*before))
 			if err != nil || existing != nil {
-				return nil, errors.New("patch move requires a safe, absent destination")
+				return nil, previewError("patch move requires a safe, absent destination")
 			}
 			lines = lines[1:]
 		}
 	}
 	if len(lines) == 0 {
-		return nil, errors.New("patch update contains no changes")
+		return nil, previewError("patch update contains no changes")
 	}
 	after, err := patchUpdate(*before, lines, limit-len(*before))
 	if err != nil {
@@ -183,7 +201,7 @@ func parsePatchHunk(lines []string) (patchHunk, []string, error) {
 		lines = lines[1:]
 	} else if anchor, ok := strings.CutPrefix(lines[0], "@@ "); ok {
 		if anchor == "" || anchor != strings.TrimSpace(anchor) {
-			return hunk, nil, errors.New("invalid patch anchor")
+			return hunk, nil, previewError("invalid patch anchor")
 		}
 		hunk.anchor = anchor
 		lines = lines[1:]
@@ -199,7 +217,7 @@ func parsePatchHunk(lines []string) (patchHunk, []string, error) {
 			break
 		}
 		if line == "" || strings.HasPrefix(strings.TrimSpace(line), "*** ") || strings.HasPrefix(strings.TrimSpace(line), "@@") {
-			return hunk, nil, errors.New("invalid or noncanonical patch hunk line")
+			return hunk, nil, previewError("invalid or noncanonical patch hunk line")
 		}
 		switch line[0] {
 		case ' ':
@@ -211,11 +229,11 @@ func parsePatchHunk(lines []string) (patchHunk, []string, error) {
 		case '+':
 			hunk.new = append(hunk.new, line[1:])
 		default:
-			return hunk, nil, errors.New("invalid patch hunk prefix")
+			return hunk, nil, previewError("invalid patch hunk prefix")
 		}
 	}
 	if len(hunk.old)+len(hunk.new) == 0 {
-		return hunk, nil, errors.New("empty patch hunk")
+		return hunk, nil, previewError("empty patch hunk")
 	}
 	return hunk, lines, nil
 }
