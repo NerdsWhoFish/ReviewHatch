@@ -50,7 +50,7 @@ export function FileOutline({ id, revision, path, side, visible, selection, onJu
         {error} <button type="button" onClick={() => { setResponse(undefined); setAttempt(value => value + 1) }}>Retry</button>
       </div> : !rows ? <p className="outline-status" role="status">Loading symbols…</p>
         : !rows.length ? <p className="outline-status">No symbols in this file.</p>
-        : <ul className="outline-symbols">{rows.map((row, index) => {
+        : <ul className="outline-symbols" style={{ '--outline-min-rows': Math.min(rows.length, 4) } as CSSProperties}>{rows.map((row, index) => {
           const kind = outlineKind(row.kind)
           const target = row.location
           const active = selection?.path === target.path && selection.side === target.side &&

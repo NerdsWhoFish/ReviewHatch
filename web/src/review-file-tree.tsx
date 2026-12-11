@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { ReviewFileNode } from './review-file-order'
 import './review-file-tree.css'
 
@@ -17,7 +17,39 @@ export function ReviewFileTree({ tree, count, selectedPath, onSelect }: {
   selectedPath: string
   onSelect: (path: string) => void
 }) {
-  const rail = useRef<HTMLElement>(null)
+  const rail = useRef<HTMLUListElement>(null)
+
+  useLayoutEffect(() => {
+    const navigator = rail.current?.closest<HTMLElement>('.review-file-navigator')
+    const viewport = navigator?.closest<HTMLElement>('.review-area')
+    if (!navigator || !viewport) return
+    let frame = 0
+    let previous = -1
+    function measure() {
+      frame = 0
+      if (!viewport || !navigator) return
+      const height = Math.floor(viewport.getBoundingClientRect().bottom - navigator.getBoundingClientRect().top)
+      if (height === previous) return
+      previous = height
+      navigator.style.setProperty('--rail-room', height + 'px')
+    }
+    function schedule() {
+      if (!frame) frame = window.requestAnimationFrame(measure)
+    }
+    // The rail starts below the review heading, then sticks as it scrolls away.
+    measure()
+    viewport.addEventListener('scroll', schedule, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+    observer?.observe(viewport)
+    const heading = viewport.querySelector('.review-header')
+    if (heading) observer?.observe(heading)
+    return () => {
+      viewport.removeEventListener('scroll', schedule)
+      observer?.disconnect()
+      window.cancelAnimationFrame(frame)
+      navigator.style.removeProperty('--rail-room')
+    }
+  }, [])
 
   useEffect(() => {
     const viewport = rail.current
@@ -59,9 +91,9 @@ export function ReviewFileTree({ tree, count, selectedPath, onSelect }: {
   }
 
   return (
-    <nav className="review-file-tree" aria-label="Changed files" ref={rail}>
+    <nav className="review-file-tree" aria-label="Changed files">
       <h3>Changed files <span>{count}</span></h3>
-      <ul>{renderNodes(tree)}</ul>
+      <ul ref={rail}>{renderNodes(tree)}</ul>
     </nav>
   )
 }
