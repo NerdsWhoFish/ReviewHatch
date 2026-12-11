@@ -36,7 +36,9 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
 
 ReviewHatch previews native `apply_patch` input. Denials and lint findings can reach a waiting tool call. Later feedback can be picked up at hook boundaries or sent through the app server to the matching native thread. Delivered means the agent hook acknowledged receipt or the app server accepted the rendered feedback.
 
-Native Codex questions appear in the originating session's Inbox when the thread is saved and runs on the configured app-server daemon. A reply from either UI resolves the same request. Secret questions and threads ReviewHatch cannot connect to stay in Codex. ReviewHatch keeps question text and answers out of its database.
+The question hook covers both native Codex tools. `request_user_input` waits for a reply in either UI. `request_user_input_async` lets Codex keep working while the question is open in the originating session's Inbox, even after the turn ends. Answer it in either UI. When you answer in ReviewHatch, it sends the reply to Codex using the original question's identity. If the original turn is still active, Codex accepts the reply in that turn. Otherwise, ReviewHatch queues the reply in the same thread.
+
+Both tools require a saved thread on the configured app-server daemon. Async questions use the structured question events exposed by Codex 0.177.1. With an older daemon that lacks those events, use the native Codex UI for async questions. Secret questions and threads ReviewHatch cannot connect to stay in Codex. ReviewHatch keeps question text and answers out of its database. Codex records replies in its conversation history.
 
 To allow Codex to ask native questions in Default mode, add this feature to the existing `[features]` table in `~/.codex/config.toml`.
 

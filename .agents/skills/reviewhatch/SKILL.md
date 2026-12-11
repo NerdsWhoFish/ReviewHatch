@@ -9,7 +9,7 @@ ReviewHatch routes work to the Inbox for the current agent session. Use the conf
 
 ## Questions and tasks
 
-- In a Codex thread with the integration enabled, call the native `request_user_input` tool when a decision genuinely needs the user. Give the question a clear prompt and concise choices. The Inbox shows the same native question and a reply from either surface resolves it. Send sensitive questions through Codex's native secret input.
+- In a Codex thread with the integration enabled, call `request_user_input` when you need the answer before proceeding, or `request_user_input_async` when you can keep working. Both tools show the question in the originating session's Inbox. Give each question a clear prompt and concise choices. The async question can be answered after the turn ends. Send sensitive questions through Codex's native secret input.
 - Publish a short checklist through Codex's native `update_plan` tool. Each call replaces the list in the Inbox. Mark the current step in progress, update the checklist as work changes, and mark verified work complete.
 - Questions and checklists require the corresponding Codex hooks. Default-mode questions may need `features.default_mode_request_user_input`, and checklists may need `tools.update_plan.enabled`. Codex reads those settings when it opens the thread. Check the integration guide if the tool is unavailable.
 
