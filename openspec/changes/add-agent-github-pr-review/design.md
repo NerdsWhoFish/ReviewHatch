@@ -40,7 +40,9 @@ Use the normal Inbox rows and session grouping, with a title that identifies the
 
 ### Reuse review tools with local decisions
 
-Use the existing file diff, syntax highlighting, line and range selection, note UI, and isolated language-server navigation. Reuse a bounded pair of source snapshots for the revision wherever possible, including unchanged definition targets. Preserve the existing sandbox and source restrictions for untrusted PRs. Run applicable configured checks in that sandbox and associate findings with their file when possible. Check failures remain visible and named while the imported file stays reviewable.
+Publish the file items once their diffs are ready. Use the existing syntax highlighting, line and range selection, and note UI immediately. Run configured linters and prepare isolated language-server navigation in the background. Reuse bounded source snapshots for the revision where possible, including unchanged definition targets. Preserve the existing sandbox and source restrictions for untrusted PRs.
+
+Treat tool findings as advisory because the PR author owns any fixes. As results arrive, attach findings to the matching revision and line through the existing inline findings UI. Keep unanchored findings and named tool failures visible in the existing findings area. Update the open review without disturbing drafts. Tool readiness, findings, and failures leave file reviews open and their decision controls available.
 
 Use `reviewhatch agent annotate` with the returned file review ID and revision for initial and later notes. Validate anchor ranges against the matching side and revision. Show the existing agent attribution and logo. Render general file notes and inline notes on both sides of the diff. Keep agent-authored text out of feedback returned to the agent.
 

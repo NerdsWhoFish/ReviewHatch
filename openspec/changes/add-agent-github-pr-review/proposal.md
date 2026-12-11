@@ -8,7 +8,7 @@ A coworker can ask for review of a GitHub pull request they opened. The reviewer
 
 - Let an agent open an existing GitHub pull request for review from the URL the reviewer provides and include an annotated walkthrough.
 - Put one independently reviewable item per changed file in the originating agent's Inbox, using the normal Inbox rows.
-- Preserve the before and after sides at the exact reviewed revision. Use the existing diff, code navigation, inline comments, and configured checks where available.
+- Preserve both sides at the exact reviewed revision. Open the diff as soon as its source is available. Run linters and prepare language-server navigation in the background, and show their findings inline as they arrive.
 - Keep local review progress in `~/.config/reviewhatch/github/{org}/{repo}/{pr}.JSON`. Reopening the PR in a new agent session or after a push brings forward decisions for unchanged files.
 - Use the existing annotation CLI and feedback delivery. Document how the agent can use `gh` to draft and, after explicit approval, post inline feedback and an overall GitHub review.
 
