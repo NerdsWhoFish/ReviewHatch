@@ -72,6 +72,27 @@ Agents SHALL use the existing `reviewhatch agent annotate` command to add attrib
 - **WHEN** the annotation revision, owner, file, or line anchor does not match the file review
 - **THEN** ReviewHatch rejects the annotation and preserves the current notes
 
+### Requirement: Import GitHub discussion as annotations
+
+ReviewHatch SHALL display unresolved review threads and their replies, PR conversation comments, and nonempty submitted review summaries as read-only annotations. Each annotation SHALL identify its GitHub author and link to the original comment. Eligible file threads SHALL appear at verified diff anchors. PR-wide comments SHALL appear in general review notes.
+
+#### Scenario: Open a pull request with GitHub discussion
+
+- **WHEN** a PR contains an unresolved line thread by a human, a bot reply, a resolved thread, and a PR-wide comment
+- **THEN** the unresolved thread and its reply appear at the matching diff anchor with their respective GitHub usernames
+- **AND** the PR-wide comment appears under general review notes and the resolved thread is absent from the active view
+
+#### Scenario: An unresolved thread points to outdated code
+
+- **WHEN** an unresolved GitHub thread's original anchor cannot be verified against the displayed diff
+- **THEN** the thread stays visible as a general note with its original location and source link
+
+#### Scenario: Resume after GitHub discussion changes
+
+- **WHEN** the agent reopens the PR after a comment is edited or a thread is resolved
+- **THEN** ReviewHatch refreshes imported annotations without duplicates or changes to local drafts and decisions
+- **AND** an incomplete refresh shows that discussion is unavailable or stale and the file review remains usable
+
 ### Requirement: Shared Inbox and review tools
 
 ReviewHatch SHALL present PR file items through the existing Inbox and diff review controls on desktop and mobile. Available source and configured tools SHALL support existing syntax highlighting, range comments, and read-only language-server navigation.
@@ -111,7 +132,7 @@ Human decisions and comments SHALL stay in ReviewHatch. Marking a file reviewed,
 - **WHEN** a reviewer submits a range comment and requests changes on one file
 - **THEN** that file records the decision and its sibling files keep their own decisions
 - **AND** the originating agent receives the PR revision, path, and human feedback automatically
-- **AND** the payload excludes the agent's walkthrough annotations
+- **AND** the payload excludes the agent's walkthrough and imported GitHub annotations
 
 #### Scenario: Inspect a repository without a permitted credential
 
