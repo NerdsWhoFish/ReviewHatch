@@ -32,7 +32,17 @@ type previewWorkspace struct {
 	authorize  func(string) error
 }
 
-var ErrOutsideRoot = errors.New("edit path is outside the approved root")
+// Only fixed, content-free preview messages may be returned to a native caller.
+type previewError string
+
+func (e previewError) Error() string { return string(e) }
+
+func PreviewFailureReason(err error) (string, bool) {
+	reason, ok := errors.AsType[previewError](err)
+	return string(reason), ok
+}
+
+const ErrOutsideRoot = previewError("edit path is outside the approved root")
 
 func (event Event) Prepare(approvedRoot string) ([]File, error) {
 	return event.prepare(approvedRoot, nil)
@@ -40,29 +50,29 @@ func (event Event) Prepare(approvedRoot string) ([]File, error) {
 
 func (event Event) PrepareScoped(root string, authorize func(string) error) ([]File, error) {
 	if authorize == nil {
-		return nil, errors.New("scoped preview requires authorization for each path")
+		return nil, previewError("scoped preview requires authorization for each path")
 	}
 	return event.prepare(root, authorize)
 }
 
 func (event Event) prepare(approvedRoot string, authorize func(string) error) ([]File, error) {
 	if event.Name != PreToolUse || !event.IsEdit() {
-		return nil, errors.New("native hook does not describe a supported pre-tool edit")
+		return nil, previewError("native hook does not describe a supported pre-tool edit")
 	}
 	if !filepath.IsAbs(approvedRoot) {
-		return nil, errors.New("preview requires an absolute approved root")
+		return nil, previewError("preview requires an absolute approved root")
 	}
 	canonicalRoot, err := filepath.EvalSymlinks(approvedRoot)
 	if err != nil {
-		return nil, errors.New("could not resolve the approved root")
+		return nil, previewError("could not resolve the approved root")
 	}
 	canonicalCWD, err := filepath.EvalSymlinks(event.CWD)
 	if err != nil || (authorize == nil && !containsPath(canonicalRoot, canonicalCWD)) {
-		return nil, errors.New("native working directory is outside the approved root")
+		return nil, previewError("native working directory is outside the approved root")
 	}
 	root, err := os.OpenRoot(canonicalRoot)
 	if err != nil {
-		return nil, errors.New("could not open the approved root")
+		return nil, previewError("could not open the approved root")
 	}
 	defer func() { _ = root.Close() }()
 	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD, authorize: authorize}
@@ -81,7 +91,7 @@ func (event Event) patchCommand() (string, error) {
 		Command string `json:"command"`
 	}
 	if json.Unmarshal(event.ToolInput, &input) != nil || input.Command == "" {
-		return "", errors.New("codex edit requires an apply_patch command")
+		return "", previewError("codex edit requires an apply_patch command")
 	}
 	return input.Command, nil
 }
@@ -93,11 +103,11 @@ func containsPath(root, path string) bool {
 
 func (w previewWorkspace) path(raw string) (string, error) {
 	if raw == "" || strings.ContainsAny(raw, "\\\x00\r\n") {
-		return "", errors.New("edit path is invalid")
+		return "", previewError("edit path is invalid")
 	}
 	for segment := range strings.SplitSeq(raw, "/") {
 		if segment == ".." || strings.EqualFold(segment, ".git") {
-			return "", errors.New("edit path contains a restricted component")
+			return "", previewError("edit path contains a restricted component")
 		}
 	}
 	path := raw
@@ -110,7 +120,7 @@ func (w previewWorkspace) path(raw string) (string, error) {
 	}
 	rel, err := filepath.Rel(w.root.Name(), path)
 	if reviewpath.Excluded(path) {
-		return "", errors.New("edit path is excluded from review")
+		return "", previewError("edit path is excluded from review")
 	}
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return "", ErrOutsideRoot
@@ -131,7 +141,7 @@ func (w previewWorkspace) read(path string, limit int) (*string, error) {
 			return nil, nil
 		}
 		if err != nil || !parent.IsDir() {
-			return nil, errors.New("edit path crosses a symbolic link or non-directory")
+			return nil, previewError("edit path crosses a symbolic link or non-directory")
 		}
 	}
 	info, err := w.root.Lstat(path)
@@ -139,24 +149,24 @@ func (w previewWorkspace) read(path string, limit int) (*string, error) {
 		return nil, nil
 	}
 	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
-		return nil, errors.New("edit target must be a regular text file within the preview size limit")
+		return nil, previewError("edit target must be a regular text file within the preview size limit")
 	}
 	if reviewpath.HasMultipleLinks(info) {
-		return nil, errors.New("edit target has multiple hard links")
+		return nil, previewError("edit target has multiple hard links")
 	}
 	// Nonblocking open prevents a concurrent FIFO replacement from stalling.
 	file, err := w.root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, errors.New("could not open edit target within the approved root")
+		return nil, previewError("could not open edit target within the approved root")
 	}
 	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) {
-		return nil, errors.New("edit target changed during preview")
+		return nil, previewError("edit target changed during preview")
 	}
 	content, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	if err != nil || len(content) > limit || !utf8.Valid(content) || strings.ContainsRune(string(content), 0) {
-		return nil, errors.New("could not read a text baseline within the preview size limit")
+		return nil, previewError("could not read a text baseline within the preview size limit")
 	}
 	before := string(content)
 	return &before, nil
@@ -176,7 +186,7 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 		claudeReplacement
 	}
 	if json.Unmarshal(raw, &input) != nil {
-		return nil, errors.New("invalid Claude file tool input")
+		return nil, previewError("invalid Claude file tool input")
 	}
 	path, err := w.path(input.Path)
 	if err != nil {
@@ -192,19 +202,19 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 	}
 	if tool == "Write" {
 		if input.Content == nil || len(*input.Content) > remaining || strings.ContainsRune(*input.Content, 0) {
-			return nil, errors.New("write tool needs text content within the preview size limit")
+			return nil, previewError("write tool needs text content within the preview size limit")
 		}
 		return []File{{Path: path, Before: before, After: input.Content}}, nil
 	}
 	if before == nil {
-		return nil, errors.New("edit tool requires an existing text file")
+		return nil, previewError("edit tool requires an existing text file")
 	}
 	edits := input.Edits
 	if tool == "Edit" {
 		edits = []claudeReplacement{input.claudeReplacement}
 	}
 	if len(edits) == 0 || len(edits) > maxFiles {
-		return nil, errors.New("edit tool needs replacement text")
+		return nil, previewError("edit tool needs replacement text")
 	}
 	after := *before
 	for _, replacement := range edits {
@@ -218,14 +228,14 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 
 func (r claudeReplacement) apply(before string, limit int) (string, error) {
 	if r.Old == nil || *r.Old == "" || r.New == nil || strings.ContainsRune(*r.New, 0) {
-		return "", errors.New("edit tool requires a nonempty exact match and replacement text")
+		return "", previewError("edit tool requires a nonempty exact match and replacement text")
 	}
 	matches := strings.Count(before, *r.Old)
 	if matches == 0 || (!r.All && matches != 1) {
-		return "", errors.New("edit tool text does not match the file unambiguously")
+		return "", previewError("edit tool text does not match the file unambiguously")
 	}
 	if int64(len(before))+int64(matches)*int64(len(*r.New)-len(*r.Old)) > int64(limit) {
-		return "", errors.New("edit tool exceeds the preview size limit")
+		return "", previewError("edit tool exceeds the preview size limit")
 	}
 	return strings.ReplaceAll(before, *r.Old, *r.New), nil
 }

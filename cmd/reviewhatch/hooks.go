@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,11 +28,18 @@ import (
 func runHook(ctx context.Context, cfg config.Config, event agenthook.Event, output, diagnostics io.Writer) error {
 	response, err := handleHook(ctx, cfg, event)
 	if err != nil {
-		_, _ = fmt.Fprintln(diagnostics, "ReviewHatch could not complete a native hook. Check host configuration and service logs.")
+		message := "ReviewHatch could not complete a native hook. Check host configuration and service logs."
+		if failure, ok := errors.AsType[hookFailure](err); ok {
+			message = string(failure)
+		}
+		_, _ = fmt.Fprintln(diagnostics, message)
 		if event.Name == agenthook.PreToolUse && event.IsEdit() {
 			response.Deny = true
-			response.Feedback, _ = (prompts.Library{Dir: cfg.PromptsDir}).Render(prompts.OperationalMessage,
-				prompts.Variables{Message: "ReviewHatch could not prepare or connect this edit for review."})
+			response.Feedback, err = (prompts.Library{Dir: cfg.PromptsDir}).Render(prompts.OperationalMessage,
+				prompts.Variables{Message: message})
+			if err != nil {
+				response.Feedback = message
+			}
 		}
 	}
 	if err := agenthook.Respond(output, event, response.Response); err != nil {
@@ -54,6 +62,25 @@ type hookResponse struct {
 	claims []string
 }
 
+// Both the host and the agent can see these diagnostics.
+type hookFailure string
+
+func (e hookFailure) Error() string { return string(e) }
+
+func brokerFailure(stage string, err error) hookFailure {
+	prefix := "ReviewHatch " + stage + " failed. "
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return hookFailure(prefix + "The hook ended before the broker replied. Check the Inbox for a pending review.")
+	}
+	if status, ok := errors.AsType[agentStatus](err); ok {
+		return hookFailure(prefix + fmt.Sprintf("The broker returned HTTP %d. Check the service logs.", status))
+	}
+	if _, ok := errors.AsType[*url.Error](err); ok {
+		return hookFailure(prefix + "Check that the Inbox is running and the agent socket matches the hook configuration.")
+	}
+	return hookFailure(prefix + "Check the broker response and service logs.")
+}
+
 func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (hookResponse, error) {
 	if !event.IsEdit() && !event.CanDeliver() {
 		return hookResponse{}, nil
@@ -63,16 +90,16 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 		if !event.IsEdit() {
 			return hookResponse{}, nil
 		}
-		return hookResponse{}, err
+		return hookResponse{}, hookFailure("ReviewHatch could not authorize the working directory. Check the trusted project configuration.")
 	}
 	token, err := sessionToken(cfg, event, root)
 	if err != nil {
-		return hookResponse{}, err
+		return hookResponse{}, hookFailure("ReviewHatch could not obtain the native session credential. Check the session identity and private integration data directory.")
 	}
 	client := newAgentClient(cfg.Agent.Socket, token)
 	response := hookResponse{client: client}
 	if err := registerHook(ctx, client, event, root); err != nil {
-		return response, err
+		return response, brokerFailure("session registration", err)
 	}
 	if event.IsNativeQuestion() {
 		observe, cancel := context.WithTimeout(ctx, time.Second)
@@ -87,7 +114,7 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	}
 	if event.IsEdit() {
 		if event.EditKey() == "" {
-			return response, errors.New("native edit has no stable tool invocation ID")
+			return response, hookFailure("ReviewHatch could not identify the edit. The native hook requires a session ID and tool invocation ID.")
 		}
 		switch event.Name {
 		case agenthook.PreToolUse:
@@ -108,10 +135,16 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse) (hookResponse, error) {
 	prepared, scope, err := prepareHookFiles(cfg, event, root)
 	if err != nil {
-		return response, err
+		if reason, ok := agenthook.PreviewFailureReason(err); ok {
+			return response, hookFailure("ReviewHatch could not preview the edit because " + reason + ".")
+		}
+		if errors.Is(err, review.ErrForbidden) {
+			return response, hookFailure("ReviewHatch could not authorize an edit target. Check the project scope and path restrictions.")
+		}
+		return response, hookFailure("ReviewHatch could not prepare the edit preview. Check the edit and its target files.")
 	}
 	if len(prepared) == 0 {
-		return response, errors.New("native edit has no reviewable files")
+		return response, hookFailure("ReviewHatch could not preview the edit because it has no reviewable files.")
 	}
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
@@ -124,11 +157,14 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 	var verdict review.Verdict
 	err = response.client.send(ctx, "reviews", edit, &verdict)
 	if err != nil {
-		return response, err
+		return response, brokerFailure("review submission", err)
 	}
 	if verdict.Released {
 		response, err := rememberRelease(ctx, cfg, event, response, verdict, edit)
-		return response, err
+		if err != nil {
+			return response, hookFailure("ReviewHatch could not record the release receipt. Check permissions and free space in the private integration data directory.")
+		}
+		return response, nil
 	}
 	response.Deny = true
 	if verdict.FeedbackID != "" {

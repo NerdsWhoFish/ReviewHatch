@@ -89,12 +89,60 @@ func TestCodexMultifilePreview(t *testing.T) {
 	}
 }
 
+const repeatedUpdatePatch = `*** Begin Patch
+*** Update File: keep.txt
+@@
+-one
++first edit
+*** Update File: old-name.txt
+@@
+-old
++changed
+*** Update File: keep.txt
+@@
+-first edit
++second edit
+*** End Patch`
+
+func TestCodexRepeatedUpdatesUsePreviousResult(t *testing.T) {
+	root := t.TempDir()
+	setupPatchFixtures(t, root)
+	event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": repeatedUpdatePatch})
+	files, err := event.Prepare(root)
+	want := []File{
+		{Path: "keep.txt", Before: new("section\r\none\nunchanged\rend"), After: new("section\r\nsecond edit\r\nunchanged\rend\r\n")},
+		{Path: "old-name.txt", Before: new("old\n"), After: new("changed\n")},
+	}
+	if err != nil || !reflect.DeepEqual(files, want) {
+		t.Fatalf("repeated update preview = %+v, %v", files, err)
+	}
+	for _, entry := range files {
+		assertFile(t, root, entry.Path, entry.Before)
+	}
+}
+
+func TestRepeatedUpdatesKeepPreviewLimitsAndRejectStaleContext(t *testing.T) {
+	root := t.TempDir()
+	setupPatchFixtures(t, root)
+	for _, patch := range []string{
+		strings.Replace(repeatedUpdatePatch, "-first edit", "-one", 1),
+		"*** Begin Patch\n" + strings.Repeat("*** Update File: keep.txt\n@@\n+tail\n", maxFiles+1) + "*** End Patch",
+		strings.Replace(repeatedUpdatePatch, "*** End Patch", "*** Delete File: keep.txt\n*** End Patch", 1),
+	} {
+		files, err := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": patch}).Prepare(root)
+		if err == nil || files != nil {
+			t.Fatalf("invalid repeated update returned %d files, %v", len(files), err)
+		}
+	}
+	assertFile(t, root, "keep.txt", new("section\r\none\nunchanged\rend"))
+}
+
 func TestCodexPatchMatchesNativeHelper(t *testing.T) {
 	binary := os.Getenv("REVIEWHATCH_TEST_CODEX")
 	if !filepath.IsAbs(binary) {
 		t.Skip("set REVIEWHATCH_TEST_CODEX to the native Codex binary's absolute path")
 	}
-	for _, patch := range []string{samplePatch, `*** Begin Patch
+	for _, patch := range []string{samplePatch, repeatedUpdatePatch, `*** Begin Patch
 *** Update File: keep.txt
 @@ section
 -one
