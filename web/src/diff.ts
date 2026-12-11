@@ -1,4 +1,14 @@
 import { diffLines } from 'diff'
+import type { Location } from './review-api'
+
+export type LineSelection = Location & { endLine?: number }
+
+// Row numbers belong to different revisions even when they share a visual row.
+export function selectedRow(selection: LineSelection | null, oldLine?: number, newLine?: number): boolean {
+  if (!selection) return false
+  const line = selection.side === 'old' ? oldLine : newLine
+  return line !== undefined && line >= selection.line && line <= (selection.endLine ?? selection.line)
+}
 
 export interface Line {
   kind: 'context' | 'add' | 'remove'
@@ -47,10 +57,11 @@ export function linesForDiff(before: string | null, after: string | null): Line[
   })))
 }
 
-export function hunksForDiff(lines: Line[], anchored: ReadonlySet<string>): Hunk[] {
+export function hunksForDiff(lines: Line[], anchored: ReadonlySet<string>, selection: LineSelection | null = null): Hunk[] {
   const boundaries: { start: number; end: number }[] = []
   lines.forEach((line, index) => {
-    if (line.kind === 'context' && !anchored.has(`old:${line.old}`) && !anchored.has(`new:${line.new}`)) return
+    if (line.kind === 'context' && !anchored.has(`old:${line.old}`) && !anchored.has(`new:${line.new}`)
+      && !selectedRow(selection, line.old, line.new)) return
     const start = Math.max(0, index - 3)
     const end = Math.min(lines.length, index + 4)
     const previous = boundaries.at(-1)

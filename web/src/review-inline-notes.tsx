@@ -23,6 +23,7 @@ export interface NoteActions {
   canComment: boolean
   sessionAgent?: string
   add: (location: Location, extend?: boolean) => void
+  select: (location: Location, endLine?: number) => void
   edit: (draft: Draft) => void
   remove: (id: string) => void
   form: (alternate?: Location) => ReactNode
@@ -44,27 +45,24 @@ export function sameCommentStart(a: Location | undefined | null, b: Location | u
   return Boolean(a && b && a.path === b.path && a.side === b.side && a.line === b.line)
 }
 
-export function rowInCommentRange(editor: Pick<Editor, 'target' | 'endLine'> | null, ...anchors: (Location | undefined)[]) {
-  const start = editor?.target
-  const end = editor?.endLine
-  return Boolean(start && end && anchors.some(anchor => anchor?.path === start.path && anchor.side === start.side
-    && anchor.line >= start.line && anchor.line <= end))
-}
-
-export function AnnotationCard({ note, sessionAgent, draft, children }: {
+export function AnnotationCard({ note, sessionAgent, draft, select, children }: {
   note: Comment & Pick<Annotation, 'author'>
   sessionAgent?: string
   draft?: boolean
+  select?: NoteActions['select']
   children?: ReactNode
 }) {
   const side = note.side === 'old' ? 'Before' : 'After'
+  const start = commentLocation(note)
   const lines = note.endLine && note.line && note.endLine > note.line
     ? `lines ${note.line}–${note.endLine}` : `line ${note.line}`
   return (
     <div className="annotation" data-author={note.author}>
       <span className="annotation-author">
         {note.author === 'agent' && <ProviderMark agent={sessionAgent} />}
-        {note.author === 'agent' ? 'Agent note' : 'Reviewer note'}{draft && ' · Draft'}{note.line ? ` · ${side} ${lines}` : ''}
+        {note.author === 'agent' ? 'Agent note' : 'Reviewer note'}{draft && ' · Draft'}
+        {start && select && <> · <button type="button" className="annotation-anchor" aria-label={'Select ' + anchorText(note)}
+          onClick={() => select(start, note.endLine)}>{side} {lines}</button></>}
       </span>
       <p>{note.body}</p>
       {children}
@@ -74,7 +72,7 @@ export function AnnotationCard({ note, sessionAgent, draft, children }: {
 
 export function DraftNote({ draft, notes }: { draft: Draft; notes: NoteActions }) {
   return (
-    <AnnotationCard note={{ ...draft, author: 'human' }} draft>
+    <AnnotationCard note={{ ...draft, author: 'human' }} draft select={notes.select}>
       {notes.canComment && <div className="draft-controls">
         <button type="button" className="text-button" onClick={() => notes.edit(draft)}>Edit</button>
         <button type="button" className="text-button" onClick={() => notes.remove(draft.id)}>Remove</button>
@@ -101,7 +99,7 @@ export function InlineNotes({ notes, annotations, before, after }: {
   if (!posted.length && !drafts.length && !editing) return null
   return (
     <div className="inline-notes">
-      {posted.map(note => <AnnotationCard key={note.id} note={note} sessionAgent={notes.sessionAgent} />)}
+      {posted.map(note => <AnnotationCard key={note.id} note={note} sessionAgent={notes.sessionAgent} select={notes.select} />)}
       {drafts.map(note => <DraftNote key={note.id} draft={note} notes={notes} />)}
       {editing && notes.form(notes.editor?.target?.side === 'old' ? after : before)}
     </div>

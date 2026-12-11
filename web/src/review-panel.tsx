@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
 import { errorMessage, post, request, reviewURL, statusTitle } from './review-api'
-import { hunksForDiff, lineCount, linesForDiff } from './diff'
-import type { Hunk, Line } from './diff'
+import { hunksForDiff, lineCount, linesForDiff, selectedRow } from './diff'
+import type { Hunk, Line, LineSelection } from './diff'
 import { CodeNavigation } from './code-navigation'
 import { FileOutline } from './file-outline'
 import { LineCodeActions } from './line-code-actions'
@@ -16,7 +16,7 @@ import { chooseCommentRange, commentDisplayLocation, validCommentRange } from '.
 import { groupFindings } from './review-findings'
 import type { FileFindings } from './review-findings'
 import { LintFindings } from './review-lint'
-import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, rowInCommentRange, sameCommentStart } from './review-inline-notes'
+import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, sameCommentStart } from './review-inline-notes'
 import type { Draft, Editor, NoteActions } from './review-inline-notes'
 import { useCommentDrag } from './use-comment-drag'
 import { SyntaxText, useSyntax } from './syntax'
@@ -94,13 +94,13 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
   findings?: readonly Finding[]
   notes: ReviewNotes
   onInspect?: InspectCode
-  selected: Location | null
+  selected: LineSelection | null
   tokens?: readonly SyntaxToken[]
 }) {
   const side: Side = line.new === undefined ? 'old' : 'new'
   const number = line.new ?? line.old
   const target = { path, side, line: number ?? 1, column: 1 }
-  const highlighted = selected?.path === path && (selected.side === 'old' ? selected.line === line.old : selected.line === line.new)
+  const highlighted = selectedRow(selected, line.old, line.new)
   const before = line.old === undefined ? undefined : { path, side: 'old' as const, line: line.old, column: 1 }
   const after = line.new === undefined ? undefined : { path, side: 'new' as const, line: line.new, column: 1 }
 
@@ -108,7 +108,7 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
     <div data-comment-row="" tabIndex={highlighted ? -1 : undefined} data-line-old={line.old} data-line-new={line.new}>
       <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}
         data-code-path={onInspect ? path : undefined} data-code-side={side} data-code-line={onInspect ? number : undefined}
-        data-comment-range={rowInCommentRange(notes.drag.preview ?? notes.editor, before, after) || undefined}>
+        data-comment-range={highlighted && selected?.endLine !== undefined || undefined}>
         <LineNumber target={target} label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`} notes={notes} />
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
         <code>
@@ -133,7 +133,7 @@ function LineHunk({ hunk, path, comments, findings, notes, onInspect, selected, 
   findings?: ReadonlyMap<number, readonly Finding[]>
   notes: ReviewNotes
   onInspect?: InspectCode
-  selected: Location | null
+  selected: LineSelection | null
   destination: Location | null
   syntax: Record<Side, SyntaxLines | undefined>
 }) {
@@ -164,7 +164,7 @@ interface FileReviewProps {
   findings?: FileFindings
   notes: ReviewNotes
   onInspect?: InspectCode
-  selected: Location | null
+  selected: LineSelection | null
   destination: Location | null
 }
 
@@ -184,7 +184,7 @@ function FileReview({ file, comments, findings, notes, onInspect, selected, dest
   anchorRange(notes.editor?.target, notes.editor?.endLine)
   anchorRange(destination)
   for (const line of findings?.byLine.keys() ?? []) anchors.add(`new:${line}`)
-  const hunks = hunksForDiff(lines, anchors)
+  const hunks = hunksForDiff(lines, anchors, selected)
   const visible = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -243,12 +243,13 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
   )
 }
 
-function MarkdownReview({ text, annotations, findings, notes, destination }: {
+function MarkdownReview({ text, annotations, findings, notes, destination, selected }: {
   text: string
   annotations: Annotation[]
   findings?: FileFindings
   notes: ReviewNotes
   destination: Location | null
+  selected: LineSelection | null
 }) {
   const [view, setView] = useState({ page: 0, destination: null as Location | null })
   const visible = useRef<HTMLDivElement>(null)
@@ -273,9 +274,11 @@ function MarkdownReview({ text, annotations, findings, notes, destination }: {
         {lines.slice(start, start + linesPerPage).map((body, index) => {
           const line = start + index + 1
           const target: Location = { path: markdownPath, side: 'new', line, column: 1 }
+          const highlighted = selectedRow(selected, undefined, line)
           return (
             <div key={line} data-comment-row="" data-line-new={line} tabIndex={-1}>
-              <div className="markdown-line" data-comment-range={rowInCommentRange(notes.drag.preview ?? notes.editor, target) || undefined}>
+              <div className="markdown-line" data-selected={highlighted || undefined}
+                data-comment-range={highlighted && selected?.endLine !== undefined || undefined}>
                 <LineNumber target={target} label={`Comment on document line ${line}`} notes={notes} />
                 <code><SyntaxText text={body || ' '} tokens={syntax?.[line - 1]} /></code>
               </div>
@@ -384,7 +387,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const [path, setPath] = useState<string | undefined>(() => draft.editor?.target?.path ?? files[0]?.path)
   const desktop = useDesktopFiles()
   const [fileJump, setFileJump] = useState<{ path: string; focus: boolean } | null>(null)
-  const [selection, setSelection] = useState<Location | null>(null)
+  const [selection, setSelection] = useState<LineSelection | null>(() => draft.editor?.target
+    ? { ...draft.editor.target, endLine: draft.editor.endLine } : null)
   const [destination, setDestination] = useState<Location | null>(() => draft.editor?.target
     ? commentDisplayLocation(draft.editor.target, draft.editor.endLine) : null)
   const [sourceTabs, setSourceTabs] = useState<SourceTab[]>([])
@@ -407,6 +411,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const canSendFeedback = ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
   const canComment = pending || canSendFeedback
   const drag = useCommentDrag(lastLine, finishCommentDrag)
+  const highlighted = drag.preview ? { ...drag.preview.target, endLine: drag.preview.endLine } : selection
 
   useEffect(() => {
     try {
@@ -565,7 +570,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
       clampedFileJump.current = false
       setPath(target.path)
     }
-    setSelection(target)
+    setSelection({ ...start, endLine })
     setDestination(target)
   }
 
@@ -646,6 +651,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
       } : {}),
     }
     focusNoteControl(target)
+    if (target) setSelection({ ...target, endLine: editor.endLine })
     setDraft(previous => ({
       editor: null,
       comments: editor.id ? previous.comments.map(comment => comment.id === next.id ? next : comment) : [...previous.comments, next],
@@ -706,7 +712,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   }
 
   const noteActions: ReviewNotes = {
-    drafts: draft.comments, editor, canComment, sessionAgent, add: commentOn, edit: editComment, remove: removeComment, form, drag,
+    drafts: draft.comments, editor, canComment, sessionAgent, add: commentOn, select: revealComment,
+    edit: editComment, remove: removeComment, form, drag,
   }
   const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
   return (
@@ -750,14 +757,15 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
             <LintFindings findings={findings.unlocated} />
             {review.kind === 'markdown'
             ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
-              findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination} />
+              findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination}
+              selected={highlighted?.path === markdownPath ? highlighted : null} />
             : file && (desktop ? files : [file]).map(candidate => (
               <ReviewFileSection key={candidate.path} file={candidate}
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
                 findings={findings.byFile.get(candidate.path)}
                 notes={noteActions} onInspect={navigationPaths.has(candidate.path) ? inspect : undefined}
-                selected={selection} destination={destination} />
+                selected={highlighted?.path === candidate.path ? highlighted : null} destination={destination} />
             ))}
           </div>
         </div>

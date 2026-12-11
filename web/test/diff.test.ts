@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { hunksForDiff, lineCount, linesForDiff } from '../src/diff.ts'
+import { hunksForDiff, lineCount, linesForDiff, selectedRow } from '../src/diff.ts'
 
 test('modified lines retain independent before and after positions', () => {
   const lines = linesForDiff('a\nremove\nb\n', 'a\nreplace\nextra\nb\n')
@@ -29,4 +29,17 @@ test('hunks keep anchored context visible outside the change', () => {
   assert.ok(hunks.some(hunk => hunk.omitted))
   assert.ok(hunks.some(hunk => !hunk.omitted && hunk.lines.some(line => line.old === 5)))
   assert.deepEqual(hunks.flatMap(hunk => hunk.lines), lines)
+})
+
+test('selected ranges reveal their whole interval and match only the chosen side', () => {
+  const selection = { path: 'file', side: 'old' as const, line: 4, endLine: 24, column: 1 }
+  assert.equal(selectedRow(selection, undefined, 10), false)
+  assert.equal(selectedRow(selection, 24, 26), true)
+  assert.equal(selectedRow(selection, 25, 24), false)
+  assert.equal(selectedRow({ ...selection, endLine: undefined }, 5, 4), false)
+  const before = Array.from({ length: 45 }, (_, index) => `line ${index + 1}\n`).join('')
+  const hunks = hunksForDiff(linesForDiff(before, before), new Set(), selection)
+  const visible = hunks.filter(hunk => !hunk.omitted).flatMap(hunk => hunk.lines.map(row => row.old))
+  for (let line = 4; line <= 24; line++) assert.ok(visible.includes(line))
+  assert.ok(!visible.includes(40))
 })
