@@ -70,7 +70,7 @@ github:
     - my-team/private-tools
 ```
 
-Private repositories are matched by owner and name without regard to case. The allowlist defaults to empty and also controls access to stored private PR reviews. Imported discussion may be unavailable if the GitHub identity cannot read it. PR reviews still open normally and show a notice when discussion could not be refreshed.
+Private and internal repositories are matched by owner and name without regard to case. For a PR from a separate private fork, allow both the private base repository and the private fork. The allowlist defaults to empty and also controls access to stored reviews and feedback. PR reviews show a notice when GitHub discussion could not be refreshed.
 
 Local per-file review progress is checkpointed to `~/.config/reviewhatch/github/{org}/{repo}/{pr}.JSON` by default. A custom configuration keeps the `github` directory beside that configuration file. Reopening an identical file change keeps its completed decision across agent sessions. The checkpoint records revision, file identity, and disposition. The private review database retains decisions and comments.
 

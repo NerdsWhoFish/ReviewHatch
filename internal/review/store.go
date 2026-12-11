@@ -34,7 +34,7 @@ var (
 	queuedNotes       = []byte("queued-notes-v1")
 	detachedApprovals = []byte("detached-approvals-v1")
 	prProgress        = []byte("pull-requests-v1")
-	prDiscussions     = []byte("pull-request-discussions-v1")
+	prDiscussions     = []byte("pull-request-discussions-v2")
 )
 
 func openStore(directory string) (*bolt.DB, error) {

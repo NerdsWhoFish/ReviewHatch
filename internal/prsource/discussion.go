@@ -280,7 +280,7 @@ func (l *discussionLoader) threads(ctx context.Context) error {
 }
 
 // Discussion refreshes a pinned PR's submitted reviews and unresolved threads.
-func (c *Client) Discussion(ctx context.Context, revision Revision) ([]Note, error) {
+func (c *Client) Discussion(ctx context.Context, revision Revision, allowPrivate func(Ref) bool) ([]Note, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	token := c.credential(ctx)
@@ -289,11 +289,13 @@ func (c *Client) Discussion(ctx context.Context, revision Revision) ([]Note, err
 	}
 	ref := revision.Ref
 	verify := func() error {
-		meta, err := c.metadata(ctx, token, ref, func(Ref) bool { return revision.Private })
+		meta, err := c.metadata(ctx, token, ref, allowPrivate)
 		if err != nil {
 			return err
 		}
-		if meta.Base.Repo.ID != revision.RepositoryID || meta.Base.SHA != revision.Base || meta.Head.SHA != revision.Head {
+		if meta.Base.Repo.ID != revision.RepositoryID || meta.Base.SHA != revision.Base ||
+			meta.Head.SHA != revision.Head || meta.Base.Repo.nonPublic() != revision.Private ||
+			meta.headRepository() != revision.headRepo {
 			return ErrChanged
 		}
 		return nil
