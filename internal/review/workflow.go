@@ -44,7 +44,7 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 		// Replays observe the disposition without permission to write again.
 		return Verdict{ID: item.ID, Revision: item.Revision, Status: item.Status}, nil
 	}
-	defer s.endWait(item.ID)
+	defer s.endWait(ctx, item.ID)
 
 	if err := s.check(ctx, session, item); err != nil {
 		return Verdict{}, err
@@ -170,7 +170,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		return put(tx, requests, key, item.ID)
 	})
 	if err == nil && isNew && item.Kind == "edit" {
-		s.waiters[item.ID] = true
+		s.waiters[item.ID] = ctx
 	}
 	s.mu.Unlock()
 	if err == nil && isNew && p.NoteKey != "" {
@@ -258,6 +258,8 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 }
 
 func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Review, error) {
+	ctx, span := s.ops.Tracer.Start(ctx, "review.decide")
+	defer span.End()
 	s.mu.Lock()
 	var item storedReview
 	err := s.write(ctx, func(tx *bolt.Tx) error {
@@ -275,11 +277,14 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		event := ""
 		switch verdict.Action {
 		case "approve", "request_changes":
-			if item.Status != Pending || !s.waiters[id] {
+			if item.Status != Pending || item.Kind != "edit" {
 				return ErrConflict
 			}
+			item.Detached = item.Detached || !s.waiterActive(id)
 			if verdict.Action == "request_changes" {
 				item.Status, item.Reason, event = Denied, "The reviewer requested changes.", "request_changes"
+			} else if item.Detached {
+				item.Status, item.Reason, event = Approved, detachedApprovalReason, "approve_with_notes"
 			} else {
 				item.Status = Released
 				if len(verdict.Comments) > 0 {
@@ -306,6 +311,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 	})
 	s.mu.Unlock()
 	if err == nil {
+		span.SetAttributes(attribute.Bool("reviewhatch.review.detached", item.Detached))
 		s.changed()
 	}
 	return item.Review, err
@@ -363,25 +369,51 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 	return result, err
 }
 
-func (s *Service) endWait(id string) {
+const detachedReviewReason = "The agent stopped waiting for this edit. You can finish the review and send the decision as feedback."
+const detachedApprovalReason = "The agent stopped waiting. The approval is recorded and the original edit stayed blocked."
+
+func (s *Service) waiterActive(id string) bool {
+	waiter := s.waiters[id]
+	return waiter != nil && waiter.Err() == nil
+}
+
+func (s *Service) endWait(ctx context.Context, id string) {
 	s.mu.Lock()
 	delete(s.waiters, id)
+	var retained bool
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		item, err := get[storedReview](tx, reviews, id)
 		if err != nil {
 			return err
 		}
-		if item.Status != Pending && item.Status != Linting && (item.Status != Released || item.HandedOff) {
-			return nil
-		}
-		item.Status, item.Reason = Cancelled, "The agent stopped waiting for this edit."
-		return saveReview(tx, item)
+		retained = (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff && item.Mode == Blocking)
+		return disconnectReview(tx, item)
 	})
 	s.mu.Unlock()
+	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.review.retained_after_disconnect", retained && err == nil))
 	if err != nil {
-		s.ops.Logger.Warn("Could not reconcile a closed review waiter")
+		s.ops.Logger.WarnContext(ctx, "Could not reconcile a closed review waiter")
 	}
 	s.changed()
+}
+
+func disconnectReview(tx *bolt.Tx, item storedReview) error {
+	switch {
+	case item.Status == Pending && !item.Detached:
+		item.Detached, item.Reason = true, detachedReviewReason
+	case item.Status == Released && !item.HandedOff && item.Mode == Blocking:
+		item.Detached, item.Status, item.Reason = true, Approved, detachedApprovalReason
+		if item.DeliveryStatus == "" {
+			if err := queueFeedback(tx, &item.Review, "approve_with_notes", nil); err != nil {
+				return err
+			}
+		}
+	case item.Status == Linting || (item.Status == Released && !item.HandedOff):
+		item.Status, item.Reason = Cancelled, "The agent stopped waiting for this edit."
+	default:
+		return nil
+	}
+	return saveReview(tx, item)
 }
 
 func (s *Service) ReportApply(session Session, id, revision string, applied bool) error {

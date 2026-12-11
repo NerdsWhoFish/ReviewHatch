@@ -54,7 +54,7 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 			}
 		} else {
 			if err := each(tx, deliveries, func(item Delivery) error {
-				if item.SessionID == session.ID && !s.waiters[item.ReviewID] && claimable(item) && !item.ReservedUntil.After(time.Now()) &&
+				if item.SessionID == session.ID && s.waiters[item.ReviewID] == nil && claimable(item) && !item.ReservedUntil.After(time.Now()) &&
 					(selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
 					selected = item
 				}
@@ -213,7 +213,7 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		now := time.Now()
 		if err := each(tx, deliveries, func(item Delivery) error {
-			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.waiters[item.ReviewID] || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
+			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.waiters[item.ReviewID] != nil || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
 				return nil
 			}
 			if now.Before(item.ClaimedAt.Add(time.Duration(item.Attempt*item.Attempt) * time.Second)) {

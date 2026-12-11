@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/browsertelemetry"
@@ -258,5 +259,15 @@ func renderFeedback(dir string, session review.Session, item review.Review, deli
 		vars.Findings = append(vars.Findings, prompts.Finding{Linter: finding.Linter, File: finding.Path,
 			Line: finding.Line, Column: finding.Column, Rule: finding.Rule, Severity: finding.Severity, Message: finding.Message})
 	}
-	return (prompts.Library{Dir: dir}).Render(prompts.Event(delivery.Event), vars)
+	library := prompts.Library{Dir: dir}
+	event := prompts.Event(delivery.Event)
+	if event == prompts.ApprovedWithNotes && item.Status == review.Approved {
+		vars.Message = "The reviewer approved this revision after the hook ended. The original edit stayed blocked. If the edit is still needed, verify the current files and submit a new edit through the normal review gate."
+		body, err := library.Render(prompts.ReviewFeedback, vars)
+		if err == nil && !strings.Contains(body, vars.Message) {
+			body = vars.Message + "\n\n" + body
+		}
+		return body, err
+	}
+	return library.Render(event, vars)
 }

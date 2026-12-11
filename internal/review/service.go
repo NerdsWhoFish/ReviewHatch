@@ -67,7 +67,7 @@ type Service struct {
 	db              *bolt.DB
 	ops             Operations
 	mu              sync.Mutex
-	waiters         map[string]bool
+	waiters         map[string]context.Context
 	events          chan struct{}
 	browserStreams  int
 	lastBrowserOpen time.Time
@@ -99,7 +99,7 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	if ops.RecentActivityLimit != nil {
 		recentLimit = max(0, *ops.RecentActivityLimit)
 	}
-	s := &Service{db: db, ops: ops, waiters: map[string]bool{}, events: make(chan struct{}), recentLimit: recentLimit}
+	s := &Service{db: db, ops: ops, waiters: map[string]context.Context{}, events: make(chan struct{}), recentLimit: recentLimit}
 	s.tasks.bySession = make(map[string]taskSnapshot)
 	if ops.LookupCodexTitle != nil {
 		s.titleQueue = make(chan Session, 32)
@@ -126,7 +126,7 @@ func (s *Service) recover() error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		var interrupted []storedReview
 		if err := each(tx, reviews, func(item storedReview) error {
-			if item.Status == Linting || item.Status == Pending || (item.Status == Released && !item.HandedOff) {
+			if item.Status == Linting || (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff) {
 				interrupted = append(interrupted, item)
 			}
 			return nil
@@ -134,8 +134,7 @@ func (s *Service) recover() error {
 			return err
 		}
 		for _, item := range interrupted {
-			item.Status, item.Reason = Cancelled, "The agent request ended when the server restarted."
-			if err := saveReview(tx, item); err != nil {
+			if err := disconnectReview(tx, item); err != nil {
 				return err
 			}
 		}
@@ -331,7 +330,7 @@ func (s *Service) Review(id string) (Review, error) {
 		item, err = s.visibleReview(tx, id)
 		return err
 	})
-	item.Summary = inboxSummary(item.Review)
+	item.Check = inboxSummary(item.Review).Check
 	return item.Review, err
 }
 

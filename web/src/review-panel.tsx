@@ -438,6 +438,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const editor = draft.editor
   const editing = editor !== null
   const pending = review.kind === 'edit' && review.status === 'pending'
+  const approveLabel = review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
   const canSendFeedback = ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
   const canComment = pending || canSendFeedback
   const drag = useCommentDrag(lastLine, finishCommentDrag)
@@ -771,7 +772,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
           {review.deliveryStatus && <span className="delivery">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
         </div>
         <h2 ref={title} tabIndex={-1}>{review.title || 'Untitled review'}</h2>
-        {review.reason && <p className="review-reason">{review.reason}</p>}
+        {review.reason && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
       </header>
 
       <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
@@ -840,7 +841,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
           {canComment && <div className="review-actions" aria-label="Submit review">
             {pending
               ? <>
-                <button className="button" type="button" onClick={() => void submit('approve')} disabled={busy !== null || editing}>{busy === 'approve' ? 'Approving…' : draft.comments.length ? 'Approve with notes' : 'Approve'}</button>
+                <button className="button" type="button" onClick={() => void submit('approve')} disabled={busy !== null || editing}>{busy === 'approve' ? 'Approving…' : approveLabel}</button>
                 <button className="button button-outline" type="button" onClick={() => void submit('request_changes')} disabled={busy !== null || editing}>{busy === 'request_changes' ? 'Sending…' : 'Request changes'}</button>
               </>
               : <button className="button" type="button" onClick={() => void submit('feedback')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'feedback' ? 'Sending…' : 'Send feedback'}</button>}

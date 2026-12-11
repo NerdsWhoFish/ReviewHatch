@@ -7,6 +7,7 @@ const (
 	NonBlocking = "non-blocking"
 	Linting     = "linting"
 	Pending     = "pending"
+	Approved    = "approved"
 	Released    = "released"
 	Applied     = "applied"
 	Denied      = "denied"
@@ -98,6 +99,7 @@ type Summary struct {
 	Subagent         string    `json:"subagent,omitempty"`
 	Kind             string    `json:"kind"`
 	Status           string    `json:"status"`
+	Detached         bool      `json:"detached,omitempty"`
 	Check            string    `json:"check,omitempty"`
 	Reason           string    `json:"reason,omitempty"`
 	Mode             string    `json:"mode"`

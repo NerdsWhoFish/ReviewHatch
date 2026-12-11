@@ -16,6 +16,8 @@ Recent activity shows the newest 10 completed or asynchronous items by default, 
 
 Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
 
+A blocking review that passed its checks stays in the Inbox if the waiting hook ends, including when Codex reaches the configured hook timeout. The Inbox shows **Hook ended** and keeps your current review and notes. Send approval or request changes to deliver your decision and inline comments to the original agent. A late approval records the decision as feedback. The agent must submit a fresh edit through its normal review gate to make the change.
+
 A session appears after it sends its first Inbox item.
 On macOS the bundled app opens the local Inbox for a new edit when no browser is connected.
 Set `inbox.auto_open: false` to turn this off.
@@ -46,7 +48,7 @@ Files in `~/.config/reviewhatch/prompts/` use Go text templates.
 | File | Event | Event variables |
 | --- | --- | --- |
 | `request-changes.md` | Reviewer asks for changes before release | `.Comments`, `.Message` |
-| `review-feedback.md` | Reviewer leaves feedback on a released edit or Markdown | `.Comments`, `.Message` |
+| `review-feedback.md` | Reviewer leaves feedback on a released edit or Markdown, or approves after the waiting hook ends | `.Comments`, `.Message` |
 | `approve-with-notes.md` | Reviewer approves an edit with comments | `.Comments`, `.Message` |
 | `linter-issue.md` | A required check reports blocking findings | `.Findings`, `.Message` |
 | `operational-message.md` | A review cannot proceed, such as a stale baseline or unavailable tool | `.Message` |

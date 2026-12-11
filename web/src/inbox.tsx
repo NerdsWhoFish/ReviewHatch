@@ -192,6 +192,7 @@ function ReviewGroup({ title, items, labels, scope }: {
                   Different working directory <code>{item.workingDirectory}</code>
                 </span>}
                 {item.check === 'failed' && item.reason && <span>{item.reason}</span>}
+                {item.status === 'pending' && item.detached && <span>Hook ended</span>}
               </span>
               <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check)}</span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}

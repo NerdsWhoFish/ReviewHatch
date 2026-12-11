@@ -23,6 +23,7 @@ export interface Session {
 const statuses = {
   linting: 'Linting',
   pending: 'Needs review',
+  approved: 'Approval recorded',
   released: 'Released',
   applied: 'Applied',
   resolved: 'Resolved',
@@ -45,6 +46,7 @@ export interface Item {
   subagent?: string
   kind: 'edit' | 'markdown' | 'question'
   status: Status
+  detached?: boolean
   check?: 'rejected' | 'failed'
   reason?: string
   deliveryStatus?: string

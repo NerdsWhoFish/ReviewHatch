@@ -221,24 +221,13 @@ func TestGateNeverReleasesViolationsFailuresOrStaleBaseline(t *testing.T) {
 	}
 }
 
-func TestCancelledReviewAndAsynchronousAnnotations(t *testing.T) {
+func TestAsynchronousMarkdownAnnotations(t *testing.T) {
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
 	a := newTestAgent(t, s, "a")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	waiting := submitAsync(ctx, s, a, testProposal())
-	item := awaitReview(t, s, a.ID, Pending)
-	cancel()
-	if result := <-waiting; !errors.Is(result.err, context.Canceled) {
-		t.Fatalf("cancellation: %+v", result)
-	}
-	if _, err := s.Decide(t.Context(), item.ID, Decision{Revision: item.Revision, Action: "approve"}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("approved a cancelled review: %v", err)
-	}
 	doc, err := s.Submit(t.Context(), a, Proposal{RequestID: "markdown", Kind: "markdown", Title: "Plan",
 		Markdown: "# Plan\n", Comments: []Comment{{Path: "document.md", Side: "new", Line: 1, Body: "Check this"}}})
 	if err != nil || doc.Status != Open || doc.Released {
