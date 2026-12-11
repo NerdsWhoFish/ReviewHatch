@@ -12,7 +12,7 @@ import { ReviewFileTree } from './review-file-tree'
 import { buildReviewFileTree, reviewFilesInTreeOrder } from './review-file-order'
 import { openSourceTab, ReviewSourceTabs, sourceTabID, sourceTabKey } from './review-source-tabs'
 import type { SourceTab } from './review-source-tabs'
-import { chooseCommentRange, validCommentRange } from './review-comment-range'
+import { chooseCommentRange, commentDisplayLocation, validCommentRange } from './review-comment-range'
 import { groupFindings } from './review-findings'
 import type { FileFindings } from './review-findings'
 import { LintFindings } from './review-lint'
@@ -173,14 +173,17 @@ function FileReview({ file, comments, findings, notes, onInspect, selected, dest
   const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
   const oldSyntax = useSyntax(file.path, file.before)
   const newSyntax = useSyntax(file.path, file.after)
-  const anchors = new Set(comments.filter(comment => comment.line !== undefined).map(comment => `${comment.side}:${comment.line}`))
+  const anchors = new Set<string>()
+  function anchorRange(start: Location | null | undefined, endLine?: number) {
+    if (start?.path !== file.path) return
+    anchors.add(`${start.side}:${start.line}`)
+    if (endLine !== undefined) anchors.add(`${start.side}:${endLine}`)
+  }
+  for (const note of comments) anchorRange(commentLocation(note), note.endLine)
+  for (const note of notes.drafts) anchorRange(commentLocation(note), note.endLine)
+  anchorRange(notes.editor?.target, notes.editor?.endLine)
+  anchorRange(destination)
   for (const line of findings?.byLine.keys() ?? []) anchors.add(`new:${line}`)
-  for (const note of notes.drafts) {
-    if (note.path === file.path && note.side && note.line) anchors.add(`${note.side}:${note.line}`)
-  }
-  for (const location of [destination, notes.editor?.target]) {
-    if (location?.path === file.path) anchors.add(`${location.side}:${location.line}`)
-  }
   const hunks = hunksForDiff(lines, anchors)
   const visible = useRef<HTMLDivElement>(null)
 
@@ -382,7 +385,8 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   const desktop = useDesktopFiles()
   const [fileJump, setFileJump] = useState<{ path: string; focus: boolean } | null>(null)
   const [selection, setSelection] = useState<Location | null>(null)
-  const [destination, setDestination] = useState<Location | null>(() => draft.editor?.target ?? null)
+  const [destination, setDestination] = useState<Location | null>(() => draft.editor?.target
+    ? commentDisplayLocation(draft.editor.target, draft.editor.endLine) : null)
   const [sourceTabs, setSourceTabs] = useState<SourceTab[]>([])
   const [activeSource, setActiveSource] = useState<string | null>(null)
   const [inspector, setInspector] = useState<{ location: Location; symbol: SymbolAnchor } | null>(null)
@@ -413,7 +417,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     }
   }, [draft, storageKey])
 
-  useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => { (editorField.current ?? title.current)?.focus({ preventScroll: true }) }, [])
 
   useLayoutEffect(() => {
     if (activeSource !== null || changesScroll.current === null) return
@@ -512,13 +516,13 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
 
   function edit(next: Editor) {
     if (editor?.body.trim()) {
-      if (editor.target) revealComment(editor.target)
+      if (editor.target) revealComment(editor.target, editor.endLine)
       else editorField.current?.focus()
       return
     }
     setNoteError('')
     setDraft(previous => ({ ...previous, editor: next }))
-    if (next.target) revealComment(next.target)
+    if (next.target) revealComment(next.target, next.endLine)
     else notes.current?.scrollIntoView({ block: 'nearest' })
   }
 
@@ -528,12 +532,12 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
       const start = { ...editor.target, line: editor.pivot ?? editor.target.line }
       const range = chooseCommentRange(start, target, lastLine(target))
       if (!range) {
-        revealComment(editor.target)
+        revealComment(editor.target, editor.endLine)
         setNoteError('Choose an end line on the same side of this file.')
         return
       }
       updateEditor({ ...range, pivot: start.line, pickingEnd: false })
-      revealComment(range.target)
+      revealComment(range.target, range.endLine)
       return
     }
     edit({ target, body: '', pivot: target?.line })
@@ -547,13 +551,14 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
     const active = editor?.target
     if (active && sameCommentStart(start, { ...active, line: editor.pivot ?? active.line })) {
       updateEditor({ ...range, pivot: start.line, pickingEnd: false })
-      revealComment(range.target)
+      revealComment(range.target, range.endLine)
       return
     }
     edit({ ...range, body: '', pivot: start.line })
   }
 
-  function revealComment(target: Location) {
+  function revealComment(start: Location, endLine?: number) {
+    const target = commentDisplayLocation(start, endLine)
     changesScroll.current = null
     setActiveSource(null)
     if (review.kind === 'edit') {
@@ -561,7 +566,7 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
       setPath(target.path)
     }
     setSelection(target)
-    setDestination({ ...target })
+    setDestination(target)
   }
 
   function lastLine(target: Location): number {
@@ -774,12 +779,12 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
             {inlineDrafts.map(note => <li key={note.id}>
               <button type="button" className="text-button" onClick={() => {
                 const target = commentLocation(note)
-                if (target) revealComment(target)
+                if (target) revealComment(target, note.endLine)
               }}>{anchorText(note)}</button>
             </li>)}
           </ul>}
           {editor && (editor.target
-            ? <button className="text-button" type="button" onClick={() => { if (editor.target) revealComment(editor.target) }}>Return to open comment</button>
+            ? <button className="text-button" type="button" onClick={() => { if (editor.target) revealComment(editor.target, editor.endLine) }}>Return to open comment</button>
             : form())}
           {canComment && !editor && draft.comments.length === 0 && annotations.length === 0
             && <p className="review-hint">Select a line number to leave an inline note.</p>}

@@ -1,5 +1,9 @@
 import type { Location } from './review-api'
 
+export function commentDisplayLocation(start: Location, endLine?: number): Location {
+  return { ...start, line: endLine ?? start.line }
+}
+
 export function chooseCommentRange(start: Location, end: Location, lastLine: number) {
   if (start.path !== end.path || start.side !== end.side ||
     !validCommentRange(start.line, undefined, lastLine) ||

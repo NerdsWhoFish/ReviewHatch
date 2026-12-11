@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chooseCommentRange, validCommentRange } from '../src/review-comment-range.ts'
+import { chooseCommentRange, commentDisplayLocation, validCommentRange } from '../src/review-comment-range.ts'
 import type { Location } from '../src/review-api.ts'
 
 const first: Location = { path: 'main.go', side: 'old', line: 2, column: 1 }
 const last = { ...first, line: 5 }
+
+test('notes display at the inclusive end on the selected side without moving the stored start', () => {
+  for (const [start, end] of [[first, last], [last, first]] as const) {
+    const range = chooseCommentRange(start, end, 5)!
+    assert.deepEqual(commentDisplayLocation(range.target, range.endLine), last)
+    assert.deepEqual(range.target, first)
+  }
+  assert.deepEqual(commentDisplayLocation(first), first)
+})
 
 test('line ranges keep their version and normalize reversed selections', () => {
   for (const [start, end] of [[first, last], [last, first]] as const) {

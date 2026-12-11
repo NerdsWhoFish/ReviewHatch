@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { Annotation, Comment, Location } from './review-api'
+import { commentDisplayLocation } from './review-comment-range'
 import { ProviderMark } from './provider-mark'
 
 export interface Draft extends Comment {
@@ -88,16 +89,20 @@ export function InlineNotes({ notes, annotations, before, after }: {
   before?: Location
   after?: Location
 }) {
-  const matches = (location: Location | null) => sameCommentStart(location, before) || sameCommentStart(location, after)
-  const posted = annotations.filter(note => matches(commentLocation(note)))
-  const drafts = notes.drafts.filter(note => matches(commentLocation(note)))
-  const editing = notes.canComment && notes.editor?.target && matches(notes.editor.target)
+  const matches = (start: Location | null, endLine?: number) => {
+    if (!start) return false
+    const location = commentDisplayLocation(start, endLine)
+    return sameCommentStart(location, before) || sameCommentStart(location, after)
+  }
+  const posted = annotations.filter(note => matches(commentLocation(note), note.endLine))
+  const drafts = notes.drafts.filter(note => (!notes.canComment || note.id !== notes.editor?.id)
+    && matches(commentLocation(note), note.endLine))
+  const editing = notes.canComment && notes.editor?.target && matches(notes.editor.target, notes.editor.endLine)
   if (!posted.length && !drafts.length && !editing) return null
   return (
     <div className="inline-notes">
       {posted.map(note => <AnnotationCard key={note.id} note={note} sessionAgent={notes.sessionAgent} />)}
-      {drafts.filter(note => !editing || note.id !== notes.editor?.id)
-        .map(note => <DraftNote key={note.id} draft={note} notes={notes} />)}
+      {drafts.map(note => <DraftNote key={note.id} draft={note} notes={notes} />)}
       {editing && notes.form(notes.editor?.target?.side === 'old' ? after : before)}
     </div>
   )
