@@ -20,7 +20,7 @@ import (
 
 const (
 	maxResponse = 16 << 20
-	maxArchive  = 64 << 20
+	maxArchive  = 128 << 20
 	pageSize    = 100
 	maxItems    = 3000
 )

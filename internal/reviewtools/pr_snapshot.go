@@ -13,7 +13,10 @@ import (
 	"strings"
 )
 
-const maxPRArchiveBytes = maxSourceBytes / 2
+// Each PR side has a separate archive and source budget.
+const maxPRArchiveBytes = maxSourceBytes
+
+var ErrPRArchiveLimit = errors.New("GitHub source archive exceeds the per-revision size limit")
 
 // PRSnapshotFiles contains independently verified Git blob text keyed by its
 // path on each side, including the previous path of a renamed file.
@@ -100,6 +103,9 @@ func extractPRArchive(ctx context.Context, archive io.Reader, directory string, 
 			return err
 		}
 		header, err := tarReader.Next()
+		if expanded.N == 0 || compressed.N == 0 {
+			return ErrPRArchiveLimit
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -129,13 +135,20 @@ func extractPRArchive(ctx context.Context, archive io.Reader, directory string, 
 		if _, present := verified[relative]; present {
 			continue
 		}
+		if header.Size > remaining {
+			return ErrPRArchiveLimit
+		}
 		if err := writeArchiveSource(root, relative, tarReader, header.Size); err != nil {
 			return err
 		}
 		remaining -= header.Size
 		files++
 	}
-	if _, err := io.Copy(io.Discard, expanded); err != nil || expanded.N == 0 || compressed.N == 0 || prefix == "" {
+	_, err = io.Copy(io.Discard, expanded)
+	if expanded.N == 0 || compressed.N == 0 {
+		return ErrPRArchiveLimit
+	}
+	if err != nil || prefix == "" {
 		return errors.New("invalid or oversized PR source archive")
 	}
 	if files+len(verified) > maxSourceFiles {
@@ -145,7 +158,10 @@ func extractPRArchive(ctx context.Context, archive io.Reader, directory string, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !sourcePath(name) || len(source) > maxSourceFile || int64(len(source)) > remaining {
+		if int64(len(source)) > remaining {
+			return ErrPRArchiveLimit
+		}
+		if !sourcePath(name) || len(source) > maxSourceFile {
 			return errors.New("invalid or oversized verified PR source")
 		}
 		if err := writeArchiveSource(root, name, strings.NewReader(source), int64(len(source))); err != nil {
