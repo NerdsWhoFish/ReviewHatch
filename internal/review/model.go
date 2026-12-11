@@ -59,6 +59,10 @@ type SessionNameUpdate struct {
 	Clear bool    `json:"clear,omitempty"`
 }
 
+type SessionModeUpdate struct {
+	Mode string `json:"mode"`
+}
+
 type File struct {
 	Path   string  `json:"path"`
 	Before *string `json:"before"`

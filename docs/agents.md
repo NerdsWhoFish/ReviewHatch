@@ -97,6 +97,21 @@ The structured file tools are supported. Use host sandbox or permission policy t
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
 
+## Set a session's review mode
+
+Run the command from the agent's trusted project with the ReviewHatch server running.
+
+```sh
+reviewhatch agent mode non-blocking
+reviewhatch agent mode blocking
+```
+
+Codex uses `CODEX_THREAD_ID` automatically. For Claude Code, pass the native session ID from the hook as `reviewhatch agent mode --host claude --session <id> non-blocking`. Custom adapters can use their registered session's `REVIEWHATCH_AGENT_TOKEN`.
+
+The command prints the selected mode. Native sessions can set it before they appear in the Inbox, including before their first edit. It follows the thread across trusted directories and updates the same setting as the Inbox session menu.
+
+Both modes enforce required checks. Blocking mode also waits for human approval. Each review keeps the mode it had when submitted.
+
 ## Name a session
 
 An agent can set its own Inbox name or clear it from its trusted project. Use the same credential as other agent commands.
@@ -145,6 +160,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | --- | --- |
 | `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
 | `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
+| `/session/mode` | `{"mode":"blocking"}` or `{"mode":"non-blocking"}` for the authenticated session |
 | `/reviews` | Unique `requestId`, `title`, `kind` (`edit` or `markdown`), `files` or `markdown`, and optional `comments` and `subagent` display metadata |
 | `/reviews/{id}/applied` | `revision` and Boolean `applied` |
 | `/reviews/{id}/annotations` | `revision` and `comments` |

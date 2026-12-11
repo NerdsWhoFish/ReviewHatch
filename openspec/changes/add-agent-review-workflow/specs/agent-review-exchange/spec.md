@@ -19,7 +19,7 @@ Each documented integration SHALL declare which write operations it intercepts a
 
 ### Requirement: Blocking review by default
 
-In a newly registered session, ReviewHatch SHALL hold each integrated edit before it is applied until enabled lint checks pass and a human approves.
+By default, ReviewHatch SHALL hold each integrated edit before it is applied until enabled lint checks pass and a human approves.
 The effective mode SHALL be recorded with each request.
 
 #### Scenario: Approve a held edit
@@ -43,6 +43,18 @@ The effective mode SHALL be recorded with each request.
 
 ReviewHatch SHALL let an operator select non-blocking mode for a session.
 It SHALL allow an edit that passes lint without waiting for a human and retain its reviewed revision for later feedback.
+
+#### Scenario: Set the mode before the first edit
+
+- **WHEN** a native agent sets its session's review mode from the CLI before submitting an edit
+- **THEN** ReviewHatch registers the session as needed and persists the chosen mode for that thread
+- **AND** the first edit uses that mode and runs required lint checks
+
+#### Scenario: Change the mode with a review already open
+
+- **WHEN** an authenticated agent changes its session's review mode
+- **THEN** the Inbox reflects the new mode and later submissions use it
+- **AND** existing reviews keep their recorded mode
 
 #### Scenario: Review a released edit
 

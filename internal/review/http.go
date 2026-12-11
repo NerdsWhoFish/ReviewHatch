@@ -45,11 +45,9 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 		reply(w, item, err)
 	})
 	mux.HandleFunc("POST /api/sessions/{id}/mode", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Mode string `json:"mode"`
-		}
+		var input SessionModeUpdate
 		if decode(w, r, &input) {
-			reply(w, input, s.SetMode(r.PathValue("id"), input.Mode))
+			reply(w, input, s.SetMode(r.Context(), r.PathValue("id"), input.Mode))
 		}
 	})
 	mux.HandleFunc("POST /api/reviews/{id}/navigate", func(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +157,12 @@ func (s *Service) AgentAPI() http.Handler {
 		if decode(w, r, &input) {
 			value, err := s.SetSessionName(r.Context(), session, input)
 			reply(w, value, err)
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/session/mode", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input SessionModeUpdate
+		if decode(w, r, &input) {
+			reply(w, input, s.SetMode(r.Context(), session.ID, input.Mode))
 		}
 	}))
 	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {

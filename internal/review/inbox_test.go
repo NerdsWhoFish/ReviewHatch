@@ -117,7 +117,7 @@ func TestClosedSessionPreservesWorkUntilNewSubmission(t *testing.T) {
 	if _, err := s.Review(older.ID); err != nil {
 		t.Fatalf("closing the session removed a direct review link: %v", err)
 	}
-	if err := s.SetMode(session.ID, NonBlocking); err != nil {
+	if err := s.SetMode(t.Context(), session.ID, NonBlocking); err != nil {
 		t.Fatal(err)
 	}
 	edit.RequestID = "new-edit"

@@ -1,0 +1,105 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/agenthook"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/cli"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/server"
+)
+
+func TestAgentModeBeforeFirstEdit(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rh-mode-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("CODEX_THREAD_ID", "new-native-thread")
+	t.Setenv("REVIEWHATCH_AGENT_TOKEN", "")
+	conf := filepath.Join(root, "reviewhatch.yaml")
+	if err := os.WriteFile(conf, []byte("trusted_projects: ["+root+"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := reviewOperations(cfg)
+	ops.Check = func(context.Context, review.Session, review.Review) ([]review.Finding, error) { return nil, nil }
+	ops.Baseline = nil
+	service, err := review.OpenService(cfg.DataDir, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	listener, err := server.ListenUnix(cfg.Agent.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &http.Server{Handler: service.AgentAPI()}
+	stopped := make(chan error, 1)
+	go func() { stopped <- api.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = api.Close()
+		if err := <-stopped; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	run := func(args ...string) (string, error) {
+		app := cli.New(nil, agentCommands())
+		var output bytes.Buffer
+		app.Writer = &output
+		err := app.Run(ctx, append([]string{"reviewhatch", "--config", conf, "agent", "mode"}, args...))
+		return strings.TrimSpace(output.String()), err
+	}
+	if _, err := run("off"); err == nil {
+		t.Fatal("accepted an invalid mode")
+	}
+	if mode, err := run(review.NonBlocking); err != nil || mode != review.NonBlocking {
+		t.Fatalf("set mode before SessionStart: %q, %v", mode, err)
+	}
+	event := agenthook.Event{Host: agenthook.Codex, SessionID: "new-native-thread"}
+	token, err := sessionToken(cfg, event, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newAgentClient(cfg.Agent.Socket, token)
+	if err := registerHook(ctx, client, event, root); err != nil {
+		t.Fatal(err)
+	}
+	var verdict review.Verdict
+	proposal := review.Proposal{RequestID: "first-edit", Kind: "edit", Title: "First edit",
+		Files: []review.File{{Path: "example.txt", After: new("example\n")}}}
+	if err := client.send(ctx, "reviews", proposal, &verdict); err != nil || !verdict.Released {
+		t.Fatalf("first edit did not release after checks: %+v, %v", verdict, err)
+	}
+	if mode, err := run(review.Blocking); err != nil || mode != review.Blocking {
+		t.Fatalf("switch back to blocking: %q, %v", mode, err)
+	}
+	inbox, err := service.Inbox()
+	if err != nil || len(inbox.Sessions) != 1 || inbox.Sessions[0].Mode != review.Blocking {
+		t.Fatalf("Inbox did not reflect the mode change: %+v, %v", inbox.Sessions, err)
+	}
+	first, err := service.Review(verdict.ID)
+	if err != nil || first.Mode != review.NonBlocking {
+		t.Fatalf("mode of the first edit changed: %q, %v", first.Mode, err)
+	}
+}

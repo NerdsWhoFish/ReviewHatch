@@ -44,7 +44,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
-		DefaultMode: NonBlocking, AuthorizeRoot: filepath.Abs, Tracer: diag.Tracer(), Logger: diag.Logger(),
+		AuthorizeRoot: filepath.Abs, Tracer: diag.Tracer(), Logger: diag.Logger(),
 		AuthenticateNative: func(Session) bool { return true },
 		Check: func(context.Context, Session, Review) ([]Finding, error) {
 			return []Finding{{Linter: "fixture", Blocking: true, Message: "private-fixture"}}, nil
@@ -86,6 +86,13 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	diag.Handler(s.AgentAPI()).ServeHTTP(rename, req)
 	if rename.Code != http.StatusOK {
 		t.Fatalf("rename status %d", rename.Code)
+	}
+	modeRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/mode", strings.NewReader(`{"mode":"non-blocking"}`))
+	modeRequest.Header.Set("Authorization", "Bearer "+token)
+	mode := httptest.NewRecorder()
+	diag.Handler(s.AgentAPI()).ServeHTTP(mode, modeRequest)
+	if mode.Code != http.StatusOK {
+		t.Fatalf("mode status %d", mode.Code)
 	}
 	closeRequest := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/"+session.ID+"/close", strings.NewReader("{}"))
 	closeRequest.Header.Set("Origin", "http://localhost")
@@ -153,6 +160,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	for _, name := range []string{
 		"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake",
 		"POST /agent/v1/session/name", "review.session.name", "review.session.lookup_title", "review.session.report_title",
+		"POST /agent/v1/session/mode", "review.session.mode",
 		"POST /api/sessions/{id}/close", "review.session.close",
 	} {
 		if !found[name] {

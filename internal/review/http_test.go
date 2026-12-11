@@ -115,3 +115,38 @@ func TestAuthenticatedBrowserReceivesLiveEvents(t *testing.T) {
 		t.Fatalf("live stream: %q %v", got, err)
 	}
 }
+
+func TestAgentSessionModeRequiresOwnCredential(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	newTestAgent(t, s, "a")
+	other := newTestAgent(t, s, "b")
+	token := strings.Repeat("a", 32)
+	api := s.AgentAPI()
+	for _, tc := range []struct {
+		token, body string
+		status      int
+	}{
+		{"", `{"mode":"non-blocking"}`, http.StatusForbidden},
+		{token, `{"mode":"off"}`, http.StatusBadRequest},
+		{token, `{"mode":"non-blocking","sessionId":"` + other.ID + `"}`, http.StatusBadRequest},
+		{token, `{"mode":"non-blocking"}`, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/agent/v1/session/mode", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, req)
+		if response.Code != tc.status {
+			t.Fatalf("set mode with %s: got %d, want %d", tc.body, response.Code, tc.status)
+		}
+	}
+	for credential, mode := range map[string]string{token: NonBlocking, strings.Repeat("b", 32): Blocking} {
+		session, err := s.Agent(credential)
+		if err != nil || session.Mode != mode {
+			t.Errorf("session mode %q, want %q: %v", session.Mode, mode, err)
+		}
+	}
+}

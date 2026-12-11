@@ -98,6 +98,7 @@ func agentCommands() *urfavecli.Command {
 		},
 		agentRequest("register", "Register a session from JSON", "sessions", false),
 		agentNameCommand(),
+		agentModeCommand(),
 		agentNoteCommand(),
 		agentRequest("submit", "Submit an edit proposal or asynchronous Markdown from JSON", "reviews", false),
 		agentRequest("applied", "Report whether a released edit was applied", "reviews/%s/applied", true),
@@ -144,6 +145,34 @@ func agentNameCommand() *urfavecli.Command {
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.Root().Writer, result.Name)
+			return err
+		},
+	}
+}
+
+func agentModeCommand() *urfavecli.Command {
+	return &urfavecli.Command{
+		Name: "mode", Usage: "Set human review mode for this session", ArgsUsage: "blocking|non-blocking",
+		Flags: agentIdentityFlags(),
+		Action: func(ctx context.Context, cmd *urfavecli.Command) error {
+			mode := cmd.Args().First()
+			if cmd.Args().Len() != 1 || (mode != review.Blocking && mode != review.NonBlocking) {
+				return errors.New("agent mode requires blocking or non-blocking")
+			}
+			cfg, err := cli.LoadConfig(cmd)
+			if err != nil {
+				return err
+			}
+			token, err := requestToken(ctx, cfg, cmd)
+			if err != nil {
+				return err
+			}
+			update := review.SessionModeUpdate{Mode: mode}
+			var result review.SessionModeUpdate
+			if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, "session/mode", update, &result); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.Root().Writer, result.Mode)
 			return err
 		},
 	}

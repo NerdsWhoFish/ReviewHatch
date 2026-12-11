@@ -15,6 +15,7 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
@@ -293,11 +294,16 @@ func (s *Service) Agent(token string) (Session, error) {
 	return session, err
 }
 
-func (s *Service) SetMode(sessionID, mode string) error {
+func (s *Service) SetMode(ctx context.Context, sessionID, mode string) error {
+	ctx, span := s.ops.Tracer.Start(ctx, "review.session.mode")
+	defer span.End()
 	if mode != Blocking && mode != NonBlocking {
+		span.SetAttributes(attribute.String("reviewhatch.outcome", "invalid"))
 		return ErrInvalid
 	}
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	span.SetAttributes(attribute.String("reviewhatch.review.mode", mode))
+	changed := false
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		session, err := get[Session](tx, sessions, sessionID)
 		if err != nil {
 			return err
@@ -307,14 +313,19 @@ func (s *Service) SetMode(sessionID, mode string) error {
 			return err
 		}
 		for _, peer := range group {
+			if peer.Mode == mode {
+				continue
+			}
 			peer.Mode = mode
 			if err := put(tx, sessions, peer.ID, peer); err != nil {
 				return err
 			}
+			changed = true
 		}
 		return nil
 	})
-	if err == nil {
+	recordChangeOutcome(span, changed, err)
+	if err == nil && changed {
 		s.changed()
 	}
 	return err

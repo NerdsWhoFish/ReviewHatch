@@ -69,14 +69,14 @@ func TestNativeThreadSharesInboxAcrossWorkingDirectories(t *testing.T) {
 	if review, err := s.Review(sideReview); err != nil || review.SessionID != side.ID {
 		t.Fatalf("grouping must preserve the original review owner: %+v, %v", review, err)
 	}
-	if err := s.SetMode(side.ID, Blocking); err != nil {
+	if err := s.SetMode(t.Context(), side.ID, Blocking); err != nil {
 		t.Fatal(err)
 	}
 	held, _, err := s.begin(t.Context(), main, testProposal())
 	if err != nil || held.Mode != Blocking {
 		t.Fatalf("alternate root mode change did not reach the main root: %+v, %v", held, err)
 	}
-	if err := s.SetMode(main.ID, NonBlocking); err != nil {
+	if err := s.SetMode(t.Context(), main.ID, NonBlocking); err != nil {
 		t.Fatal(err)
 	}
 	moved := register("d", "same-thread", "/future")
