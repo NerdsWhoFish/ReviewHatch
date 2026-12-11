@@ -171,6 +171,7 @@ When all file decisions carry forward, the response includes a `discussionId`. O
 
 1. Read the pinned diff and the imported unresolved threads and PR-wide comments. GitHub comments keep their original author and source link. ReviewHatch reads the PR and discussion and prepares code tools in the background. Lint findings are advisory.
 2. Run `reviewhatch agent annotate <review-id>` with the returned file revision and the existing comment format to explain a range or leave a general note. Wait for reviewer decisions or claim local feedback from the originating session as appropriate.
+   The reviewer can save inline or general notes and choose **Send to agent** while a file is still awaiting review. Treat these notes as questions or feedback to answer in the session. The file stays open for a separate decision.
 3. If the reviewer wants to respond on GitHub, show the proposed inline comments, summary, and overall action for approval. Use the local feedback to draft them and avoid repeating existing threads. Match each proposed inline comment to a valid side and line of the pinned GitHub diff. Revisit comments whose anchors no longer match.
 4. After explicit approval of the text and action, check the current head with `gh pr view <url> --json headRefOid --jq .headRefOid`. If it differs from the reviewed `head`, refresh the review first. Use `gh` to post only the approved review. ReviewHatch keeps the decisions local and performs read-only GitHub requests.
 

@@ -134,6 +134,13 @@ PR files SHALL open and accept decisions as soon as their diff is available, ind
 
 Human decisions and comments SHALL stay in ReviewHatch. Marking a file reviewed, requesting changes, or submitting feedback SHALL target the exact file revision and SHALL use the existing feedback delivery and prompt library for the originating agent. GitHub access for this workflow SHALL be read-only.
 
+#### Scenario: Ask the agent a question before deciding on a file
+
+- **WHEN** a reviewer sends saved inline or general notes from a pending file using **Send to agent**
+- **THEN** ReviewHatch delivers those notes with the pinned PR revision and file context to the originating agent
+- **AND** the notes appear on the file review, which remains open and pending a separate decision
+- **AND** if the item no longer accepts questions, the submission conflicts and the draft remains available
+
 #### Scenario: Request changes on one file from a phone
 
 - **WHEN** a reviewer submits a range comment and requests changes on one file

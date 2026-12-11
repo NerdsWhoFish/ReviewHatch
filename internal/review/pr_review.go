@@ -303,9 +303,12 @@ func (s *Service) prReviewAllowed(item Review) bool {
 	return true
 }
 
+// PRQuestionEvent identifies feedback sent while a PR file is awaiting review.
+const PRQuestionEvent = "pr_question"
+
 func (state prState) allowsFeedback(item Review) bool {
 	pr := item.PullRequest
-	return !pr.DiscussionOnly && (item.Status == Approved || item.Status == Denied) &&
+	return !pr.DiscussionOnly && (item.Status == Pending || item.Status == Approved || item.Status == Denied) &&
 		state.Files[pr.Path].ID == item.ID && pr.SnapshotKey == state.Snapshot &&
 		(state.SessionID == "" || state.SessionID == item.SessionID)
 }
@@ -330,6 +333,20 @@ func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error
 		if decision.Action == "request_changes" {
 			item.Status = Denied
 		}
+	case "ask_agent":
+		if item.Status != Pending {
+			return "", ErrConflict
+		}
+		if len(decision.Comments) == 0 {
+			return "", ErrInvalid
+		}
+		if !state.allowsFeedback(item.Review) {
+			return "", errPRStaleFeedback
+		}
+		if err := queueFeedback(tx, &item.Review, PRQuestionEvent, decision.Comments); err != nil {
+			return "", err
+		}
+		return "", saveReview(tx, *item)
 	case "feedback":
 		if (item.Status != Approved && item.Status != Denied) || len(decision.Comments) == 0 {
 			return "", ErrInvalid

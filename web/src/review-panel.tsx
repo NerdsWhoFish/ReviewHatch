@@ -779,14 +779,20 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
 
   async function submit(action: Decision) {
     if (busy || editing) return
+    const submitted = draft.comments
     setError('')
     setBusy(action)
     try {
       await post(reviewURL(review.id) + '/decision', {
         revision: review.revision,
         action,
-        comments: draft.comments.map(({ path, side, line, endLine, body }) => ({ path, side, line, endLine, body })),
+        comments: submitted.map(({ path, side, line, endLine, body }) => ({ path, side, line, endLine, body })),
       })
+      if (action === 'ask_agent') {
+        setDraft(previous => ({ ...previous, comments: previous.comments.filter(note => !submitted.includes(note)) }))
+        onRefresh()
+        return
+      }
       try {
         sessionStorage.removeItem(storageKey)
       } catch {
@@ -822,7 +828,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
           <span className="status-badge" data-status={review.status}>{statusTitle(review.status, undefined, review.kind)}</span>
           {isPullRequest && <span>Local review</span>}
           {pullRequestURL && <a className="review-github-link" href={pullRequestURL} target="_blank" rel="noreferrer">View pull request</a>}
-          {review.deliveryStatus && <span className="delivery">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
+          {review.deliveryStatus && <span className="delivery" role="status">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
         </div>
         <h2 ref={title} tabIndex={-1}>{review.title || 'Untitled review'}</h2>
         {review.reason && review.reason !== advisoryFailure && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
@@ -909,6 +915,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
               ? <>
                 <button className="button" type="button" onClick={() => void submit('approve')} disabled={busy !== null || editing}>{busy === 'approve' ? (isPullRequest ? 'Saving…' : 'Approving…') : approveLabel}</button>
                 <button className="button button-outline" type="button" onClick={() => void submit('request_changes')} disabled={busy !== null || editing}>{busy === 'request_changes' ? 'Sending…' : 'Request changes'}</button>
+                {isPullRequest && canSendFeedback && <button className="button button-outline" type="button" onClick={() => void submit('ask_agent')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'ask_agent' ? 'Sending…' : 'Send to agent'}</button>}
               </>
               : <button className="button" type="button" onClick={() => void submit('feedback')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'feedback' ? 'Sending…' : 'Send feedback'}</button>}
             {editing && <small>Save or cancel the open comment first.</small>}

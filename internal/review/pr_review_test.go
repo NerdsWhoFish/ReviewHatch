@@ -47,6 +47,64 @@ func awaitPRDetails(t *testing.T, s *Service, id string, done func(Review) bool)
 	}
 }
 
+func TestPRQuestionKeepsFilePending(t *testing.T) {
+	file := prsource.File{Path: "review.go", Identity: "review", After: new("package review\n\nfunc run() {}\n")}
+	s, err := OpenService(filepath.Join(t.TempDir(), "db"), Operations{
+		AuthorizeRoot: filepath.Abs,
+		LoadPR: func(context.Context, string) (prsource.Revision, error) {
+			return prFixture("a", file), nil
+		},
+		Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
+			if delivery.Event != PRQuestionEvent || len(delivery.Comments) != 1 {
+				return "", errors.New("expected one question and no prior annotations")
+			}
+			return delivery.Comments[0].Body, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	owner, other := newTestAgent(t, s, "a"), newTestAgent(t, s, "b")
+	opened, err := s.SubmitPR(t.Context(), owner, localPRRequest("open"))
+	if err != nil || len(opened.Files) != 1 {
+		t.Fatalf("open: %+v, %v", opened, err)
+	}
+	item := opened.Files[0]
+	if err := s.Annotate(owner, item.ID, item.Revision, []Comment{{Body: "Agent walkthrough"}}); err != nil {
+		t.Fatal(err)
+	}
+	question := Decision{Revision: item.Revision, Action: "ask_agent", Comments: []Comment{
+		{Path: file.Path, Side: "new", Line: 2, EndLine: 3, Body: "When does this run?"},
+	}}
+	if _, err := s.Decide(t.Context(), item.ID, Decision{Revision: item.Revision, Action: question.Action}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty question: %v", err)
+	}
+	asked, err := s.Decide(t.Context(), item.ID, question)
+	if err != nil || asked.Status != Pending || asked.Reason != "" || asked.DeliveryStatus != deliveryPending ||
+		len(asked.Annotations) != 2 || asked.Annotations[1].Author != "human" || asked.Annotations[1].Comment != question.Comments[0] {
+		t.Fatalf("question changed file disposition or lost the annotation: %+v, %v", asked, err)
+	}
+	refreshed, err := s.SubmitPR(t.Context(), owner, localPRRequest("refresh"))
+	if err != nil || len(refreshed.Carried) != 0 || len(refreshed.Files) != 1 || refreshed.Files[0].ID != item.ID {
+		t.Fatalf("question changed persisted PR progress: %+v, %v", refreshed, err)
+	}
+	approved, err := s.Decide(t.Context(), item.ID, Decision{Revision: item.Revision, Action: "approve"})
+	if err != nil || approved.Status != Approved {
+		t.Fatalf("approve after asking: %v, %v", approved.Status, err)
+	}
+	if _, err := s.Decide(t.Context(), item.ID, question); !errors.Is(err, ErrConflict) {
+		t.Fatalf("question after completion: %v", err)
+	}
+	if _, err := s.ClaimFeedback(t.Context(), other, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("question was claimable by another agent: %v", err)
+	}
+	feedback, err := s.ClaimFeedback(t.Context(), owner, "")
+	if err != nil || feedback.Text != question.Comments[0].Body {
+		t.Fatalf("claim question after approval: %+v, %v", feedback, err)
+	}
+}
+
 func TestPullRequestResumeAndRecoverCheckpoint(t *testing.T) {
 	base := t.TempDir()
 	progress := filepath.Join(base, "github")

@@ -130,7 +130,7 @@ func (s *Service) refreshPRDiscussion(ctx context.Context, key string, state prS
 
 func showPRDetails(tx *bolt.Tx, item *Review) error {
 	pr := item.PullRequest
-	if item.Status == Approved || item.Status == Denied {
+	if !pr.DiscussionOnly {
 		key := pullRequestKey(pr.RepositoryID, pr.Number)
 		state, err := get[prState](tx, prProgress, key)
 		if err != nil && !errors.Is(err, errMissing) {

@@ -48,7 +48,7 @@ Files in `~/.config/reviewhatch/prompts/` use Go text templates.
 | File | Event | Event variables |
 | --- | --- | --- |
 | `request-changes.md` | Reviewer asks for changes before release | `.Comments`, `.Message` |
-| `review-feedback.md` | Reviewer leaves feedback on a released edit or Markdown, or approves after the waiting hook ends | `.Comments`, `.Message` |
+| `review-feedback.md` | Reviewer sends PR notes or a local file decision, leaves feedback on a released edit or Markdown, or approves after the waiting hook ends | `.Comments`, `.Message` |
 | `approve-with-notes.md` | Reviewer approves an edit with comments | `.Comments`, `.Message` |
 | `linter-issue.md` | A required check reports blocking findings | `.Findings`, `.Message` |
 | `operational-message.md` | A review cannot proceed, such as a stale baseline or unavailable tool | `.Message` |

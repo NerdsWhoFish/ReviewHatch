@@ -281,6 +281,9 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		if item.Revision != verdict.Revision {
 			return ErrConflict
 		}
+		if item.PullRequest != nil && verdict.Action == "ask_agent" {
+			span.SetAttributes(attribute.String("reviewhatch.action", PRQuestionEvent))
+		}
 		if err := addAnnotations(&item.Review, "human", verdict.Comments); err != nil {
 			return err
 		}
@@ -324,6 +327,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		return saveReviewDecision(tx, item)
 	})
 	s.mu.Unlock()
+	recordChangeOutcome(span, err == nil, err)
 	if err == nil {
 		if prKey != "" {
 			s.syncPRCheckpoint(ctx, prKey)

@@ -3,7 +3,7 @@ import type { ThemeSettings } from './appearance'
 
 export type Side = 'old' | 'new'
 export type Mode = 'blocking' | 'non-blocking'
-export type Decision = 'approve' | 'request_changes' | 'feedback'
+export type Decision = 'approve' | 'request_changes' | 'feedback' | 'ask_agent'
 
 export interface SessionTask {
   step: string

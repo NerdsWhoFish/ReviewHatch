@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -266,13 +267,19 @@ func renderFeedback(dir string, session review.Session, item review.Review, deli
 	}
 	library := prompts.Library{Dir: dir}
 	event := prompts.Event(delivery.Event)
-	if event == prompts.ApprovedWithNotes && item.Status == review.Approved {
+	requireMessage := false
+	switch {
+	case delivery.Event == review.PRQuestionEvent && item.PullRequest != nil:
+		pr := item.PullRequest
+		vars.Message = fmt.Sprintf("The reviewer sent questions or notes while reviewing pull request %s at %s, file %s. Respond to the reviewer in this session and wait for a separate review decision.", pr.URL, pr.Head, pr.Path)
+		event, requireMessage = prompts.ReviewFeedback, true
+	case event == prompts.ApprovedWithNotes && item.Status == review.Approved:
 		vars.Message = "The reviewer approved this revision after the hook ended. The original edit stayed blocked. If the edit is still needed, verify the current files and submit a new edit through the normal review gate."
-		body, err := library.Render(prompts.ReviewFeedback, vars)
-		if err == nil && !strings.Contains(body, vars.Message) {
-			body = vars.Message + "\n\n" + body
-		}
-		return body, err
+		event, requireMessage = prompts.ReviewFeedback, true
 	}
-	return library.Render(event, vars)
+	body, err := library.Render(event, vars)
+	if err == nil && requireMessage && !strings.Contains(body, vars.Message) {
+		body = vars.Message + "\n\n" + body
+	}
+	return body, err
 }
