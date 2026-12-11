@@ -205,14 +205,17 @@ func openProject(directory string, filesOnly bool) (*os.Root, error) {
 }
 
 func FullWorkspaceAllowed(root string) bool {
-	home, _ := os.UserHomeDir()
-	home, _ = filepath.EvalSymlinks(home)
-	return root != string(filepath.Separator) && (home == "" || !beneath(root, home))
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || !filepath.IsAbs(root) || root == string(filepath.Separator) {
+		return false
+	}
+	info, err := os.Stat(home)
+	return err == nil && info.IsDir() && !beneath(root, home)
 }
 
 func beneath(directory, name string) bool {
-	relative, err := filepath.Rel(directory, name)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+	inside, err := reviewpath.ContainsDirectory(directory, name)
+	return err != nil || inside
 }
 
 func proposedFiles(input []File) (map[string]File, error) {

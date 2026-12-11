@@ -80,48 +80,10 @@ func allowedReviewPath(cfg config.Config, path string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return review.ErrForbidden
 	}
-	if inside, err := insideDirectory(cfg.DataDir, path); err != nil || inside {
+	if inside, err := reviewpath.ContainsDirectory(cfg.DataDir, path); err != nil || inside {
 		return review.ErrForbidden
 	}
 	return nil
-}
-
-// Filesystem identity covers symlinked config paths and case-insensitive hosts.
-func insideDirectory(directory, target string) (bool, error) {
-	if relative, err := filepath.Rel(directory, target); err == nil && filepath.IsLocal(relative) {
-		return true, nil
-	}
-	info, err := os.Stat(directory)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	current := filepath.Clean(target)
-	for {
-		resolved, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			current = resolved
-			break
-		}
-		if !errors.Is(err, fs.ErrNotExist) || current == filepath.Dir(current) {
-			return false, err
-		}
-		current = filepath.Dir(current)
-	}
-	for ; ; current = filepath.Dir(current) {
-		entry, err := os.Stat(current)
-		if err != nil {
-			return false, err
-		}
-		if os.SameFile(info, entry) {
-			return true, nil
-		}
-		if current == filepath.Dir(current) {
-			return false, nil
-		}
-	}
 }
 
 func authorizeScopedPath(cfg config.Config, path string) error {

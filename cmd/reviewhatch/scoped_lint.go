@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
@@ -35,7 +36,7 @@ func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, re
 		root, err := projects.WorkingRoot(parent)
 		standalone := err != nil || !reviewtools.FullWorkspaceAllowed(root)
 		if !standalone {
-			containsData, err := insideDirectory(root, cfg.DataDir)
+			containsData, err := reviewpath.ContainsDirectory(root, cfg.DataDir)
 			if err != nil {
 				return nil, err
 			}

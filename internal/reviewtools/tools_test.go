@@ -21,6 +21,58 @@ func writeFixture(t *testing.T, root, name, content string) {
 	}
 }
 
+func TestFullSnapshotRequiresKnownHome(t *testing.T) {
+	root := t.TempDir()
+	for _, home := range []string{"", "relative-home", filepath.Join(root, "absent")} {
+		t.Setenv("HOME", home)
+		if FullWorkspaceAllowed(root) {
+			t.Fatalf("full snapshot allowed with unavailable home %q", home)
+		}
+	}
+	target := filepath.Join(t.TempDir(), "snapshot")
+	revision := Revision{Root: root, FilesOnly: true, Files: []File{{Path: "only.txt", After: new("fixture")}}}
+	if _, err := CaptureAt(target, revision); err != nil {
+		t.Fatalf("bounded files-only capture: %v", err)
+	}
+}
+
+func TestSnapshotContainmentUsesFilesystemIdentity(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "ReviewHome")
+	project := filepath.Join(home, "Workspace")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	alias := filepath.Join(base, "AliasHome")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	testAlias := func(t *testing.T, homeAlias string) {
+		t.Helper()
+		if FullWorkspaceAllowed(homeAlias) || !FullWorkspaceAllowed(project) {
+			t.Fatal("full capture failed to distinguish the home from a project")
+		}
+		revision := Revision{Root: filepath.Join(homeAlias, "Workspace"), Files: []File{{Path: "only.txt", After: new("fixture")}}}
+		if _, err := CaptureAt(filepath.Join(project, "snapshot"), revision); err == nil || !strings.Contains(err.Error(), "outside the project") {
+			t.Fatalf("did not reject a nested snapshot destination: %v", err)
+		}
+	}
+	t.Run("symlink", func(t *testing.T) { testAlias(t, alias) })
+	t.Run("case alias", func(t *testing.T) {
+		caseAlias := filepath.Join(base, "reviewhome")
+		if _, err := os.Stat(caseAlias); os.IsNotExist(err) {
+			t.Skip("case-sensitive filesystem")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		testAlias(t, caseAlias)
+	})
+}
+
 func TestFrozenRevision(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "pkg/change.go", "old")

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
@@ -109,7 +110,7 @@ func TestProtectedDirectoryMatchesItsPhysicalPath(t *testing.T) {
 	if err := os.Symlink(nested, operator); err != nil {
 		t.Fatal(err)
 	}
-	if inside, err := insideDirectory(project, filepath.Join(operator, "new", "data")); !inside || err != nil {
+	if inside, err := reviewpath.ContainsDirectory(project, filepath.Join(operator, "new", "data")); !inside || err != nil {
 		t.Fatalf("missed nested private directory under project: %t, %v", inside, err)
 	}
 }
