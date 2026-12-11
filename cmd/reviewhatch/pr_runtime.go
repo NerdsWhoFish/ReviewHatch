@@ -111,7 +111,10 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 	for _, items := range findings {
 		total += len(items)
 	}
-	logger.InfoContext(ctx, "Finished GitHub PR advisory lint", "findings", total, "failures", len(reasons))
+	traceContext := span.SpanContext()
+	logger.InfoContext(ctx, "Finished GitHub PR advisory lint",
+		"findings", total, "failures", len(reasons),
+		"trace_id", traceContext.TraceID().String(), "span_id", traceContext.SpanID().String())
 }
 
 func runPRLinters(ctx context.Context, snapshot *reviewtools.Snapshot, profiles []reviewtools.LintProfile,
