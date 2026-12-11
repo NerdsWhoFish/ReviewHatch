@@ -697,7 +697,18 @@ export function ReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefr
   }
 
   function closeEditor() {
-    focusNoteControl(editor?.target ?? null)
+    if (editor?.target) {
+      const end = commentDisplayLocation(editor.target, editor.endLine)
+      setSelection(null)
+      window.requestAnimationFrame(() => {
+        const file = review.kind === 'markdown' ? source.current
+          : document.getElementById(fileHeadingID(end.path))?.closest('.review-file-section')
+        file?.querySelector<HTMLButtonElement>(`[data-line-${end.side}="${end.line}"] .comment-gutter`)
+          ?.focus({ preventScroll: true })
+      })
+    } else {
+      focusNoteControl(null)
+    }
     setNoteError('')
     setDraft(previous => ({ ...previous, editor: null }))
   }
