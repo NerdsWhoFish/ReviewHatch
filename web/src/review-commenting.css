@@ -27,6 +27,34 @@ button.comment-gutter {
   background: var(--selected);
 }
 
+.review [data-comment-outline] > :is(.diff-line, .markdown-line) {
+  box-shadow: none;
+}
+
+:is([data-comment-outline='start'], [data-comment-outline='middle']),
+:is([data-comment-outline='end'], [data-comment-outline='single']) > :is(.diff-line, .markdown-line) {
+  position: relative;
+}
+
+:is([data-comment-outline='start'], [data-comment-outline='middle'])::after,
+:is([data-comment-outline='end'], [data-comment-outline='single']) > :is(.diff-line, .markdown-line)::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-inline: 1px solid var(--accent);
+  content: '';
+  pointer-events: none;
+}
+
+[data-comment-outline='start']::after,
+[data-comment-outline='single'] > :is(.diff-line, .markdown-line)::after {
+  border-block-start: 1px solid var(--accent);
+}
+
+:is([data-comment-outline='end'], [data-comment-outline='single']) > :is(.diff-line, .markdown-line)::after {
+  border-block-end: 1px solid var(--accent);
+}
+
 [data-comment-row]:focus-visible:has(> [data-comment-range]) {
   outline: none;
 }

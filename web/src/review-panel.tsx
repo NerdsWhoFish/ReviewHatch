@@ -94,7 +94,13 @@ function LineNumber({ target, alternate, label, notes }: { target: Location; alt
   )
 }
 
-function LineRow({ line, path, comments, findings, notes, onInspect, selected, tokens }: {
+function outlinePart(line: number, first: number, last: number) {
+  if (line < first || line > last) return undefined
+  if (line === first) return line === last ? 'single' : 'start'
+  return line === last ? 'end' : 'middle'
+}
+
+function LineRow({ line, path, comments, findings, notes, onInspect, selected, outline, tokens }: {
   line: Line
   path: string
   comments: Annotation[]
@@ -102,6 +108,7 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
   notes: ReviewNotes
   onInspect?: InspectCode
   selected: LineSelection | null
+  outline: ReturnType<typeof outlinePart>
   tokens?: readonly SyntaxToken[]
 }) {
   const side: Side = line.new === undefined ? 'old' : 'new'
@@ -112,7 +119,8 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, t
   const after = line.new === undefined ? undefined : { path, side: 'new' as const, line: line.new, column: 1 }
 
   return (
-    <div data-comment-row="" tabIndex={highlighted ? -1 : undefined} data-line-old={line.old} data-line-new={line.new}>
+    <div data-comment-row="" data-comment-outline={outline} tabIndex={highlighted ? -1 : undefined}
+      data-line-old={line.old} data-line-new={line.new}>
       <div className="diff-line" data-kind={line.kind} data-selected={highlighted || undefined}
         data-code-path={onInspect ? path : undefined} data-code-side={side} data-code-line={onInspect ? number : undefined}
         data-comment-range={highlighted && selected?.endLine !== undefined || undefined}>
@@ -152,12 +160,22 @@ function LineHunk({ hunk, path, comments, findings, notes, onInspect, selected, 
   const page = jumpIndex < 0 ? Math.min(view.page, lastPage) : Math.floor(jumpIndex / linesPerPage)
   const start = page * linesPerPage
   const end = Math.min(start + linesPerPage, hunk.lines.length)
+  const visible = hunk.lines.slice(start, end)
+  let first = -1
+  let last = -1
+  if (selected?.endLine !== undefined) {
+    visible.forEach((line, index) => {
+      if (!selectedRow(selected, line.old, line.new)) return
+      if (first < 0) first = index
+      last = index
+    })
+  }
   return (
     <div data-comment-group="">
       {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ destination, page: page - 1 })}>Show preceding lines</button>}
-      {hunk.lines.slice(start, end).map((line, index) => (
+      {visible.map((line, index) => (
         <LineRow key={hunk.key + start + index} line={line} path={path} comments={comments} selected={selected}
-          notes={notes} onInspect={onInspect}
+          notes={notes} onInspect={onInspect} outline={outlinePart(index, first, last)}
           findings={line.new === undefined ? undefined : findings?.get(line.new)}
           tokens={line.new === undefined ? syntax.old?.[(line.old ?? 1) - 1] : syntax.new?.[line.new - 1]} />
       ))}
@@ -267,6 +285,8 @@ function MarkdownReview({ text, annotations, findings, notes, destination, selec
   const page = destination?.path === markdownPath && destination !== view.destination
     ? Math.floor((destination.line - 1) / linesPerPage) : view.page
   const start = page * linesPerPage
+  const first = selected?.side === 'new' ? Math.max(start + 1, selected.line) : 0
+  const last = selected?.side === 'new' ? Math.min(start + linesPerPage, lines.length, selected.endLine ?? 0) : 0
   useEffect(() => {
     if (destination?.path !== markdownPath) return
     const row = visible.current?.querySelector<HTMLElement>(`[data-line-new="${destination.line}"]`)
@@ -285,7 +305,8 @@ function MarkdownReview({ text, annotations, findings, notes, destination, selec
           const target: Location = { path: markdownPath, side: 'new', line, column: 1 }
           const highlighted = selectedRow(selected, undefined, line)
           return (
-            <div key={line} data-comment-row="" data-line-new={line} tabIndex={-1}>
+            <div key={line} data-comment-row="" data-comment-outline={outlinePart(line, first, last)}
+              data-line-new={line} tabIndex={-1}>
               <div className="markdown-line" data-selected={highlighted || undefined}
                 data-comment-range={highlighted && selected?.endLine !== undefined || undefined}>
                 <LineNumber target={target} label={`Comment on document line ${line}`} notes={notes} />
