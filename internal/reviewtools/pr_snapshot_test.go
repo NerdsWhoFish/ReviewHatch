@@ -14,16 +14,19 @@ import (
 
 func TestPRSnapshotKeepsExactSidesAndSkipsLinks(t *testing.T) {
 	old := prArchiveFixture(t, []prArchiveEntry{
-		{name: "release-abc/old.go", body: "old revision"},
+		{name: "release-abc/old.go", body: "archive expanded the old LFS pointer"},
 		{name: "release-abc/shared.go", body: "shared old source"},
 		{name: "release-abc/.env", body: "excluded"},
 		{name: "release-abc/link.go", link: "../../outside.go"},
 	})
 	newSide := prArchiveFixture(t, []prArchiveEntry{
-		{name: "release-def/new.go", body: "new revision"},
 		{name: "release-def/shared.go", body: "shared new source"},
 	})
-	snapshot, err := CapturePRSnapshot(t.Context(), filepath.Join(t.TempDir(), "pr"), []string{"new.go", ".env"},
+	verified := PRSnapshotFiles{
+		Before: map[string]string{"old.go": "old revision"},
+		After:  map[string]string{"new.go": "new revision"},
+	}
+	snapshot, err := CapturePRSnapshot(t.Context(), filepath.Join(t.TempDir(), "pr"), []string{"new.go", ".env"}, verified,
 		func(_ context.Context, side string) (io.ReadCloser, error) {
 			if side == "old" {
 				return io.NopCloser(bytes.NewReader(old)), nil
@@ -58,7 +61,7 @@ func TestPRSnapshotKeepsExactSidesAndSkipsLinks(t *testing.T) {
 func TestPRSnapshotRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	archive := prArchiveFixture(t, []prArchiveEntry{{name: "release-abc/../outside.go", body: "unsafe"}})
-	if err := extractPRArchive(t.Context(), bytes.NewReader(archive), root); err == nil {
+	if err := extractPRArchive(t.Context(), bytes.NewReader(archive), root, nil); err == nil {
 		t.Fatal("archive accepted a path outside the revision root")
 	}
 }

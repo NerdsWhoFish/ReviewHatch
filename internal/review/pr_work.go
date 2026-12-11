@@ -173,13 +173,10 @@ func (s *Service) savePRTools(ctx context.Context, key, snapshot, path string, r
 			if item.PullRequest == nil || item.PullRequest.SnapshotKey != snapshot {
 				continue
 			}
-			item.PullRequest.NavigationReady = item.PullRequest.NavigationReady || result.NavigationReady
+			item.PullRequest.NavigationReady = result.NavigationReady
+			item.PullRequest.ToolError = result.Reason
 			if result.Findings != nil {
 				item.Findings = result.Findings
-				item.PullRequest.ToolError = ""
-			}
-			if result.Reason != "" {
-				item.PullRequest.ToolError = result.Reason
 			}
 			if err := put(tx, reviews, item.ID, item); err != nil {
 				return err
