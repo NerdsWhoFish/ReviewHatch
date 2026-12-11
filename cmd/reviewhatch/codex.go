@@ -16,9 +16,10 @@ import (
 )
 
 type codexRPC struct {
-	ctx  context.Context
-	conn *websocket.Conn
-	next int
+	ctx     context.Context
+	conn    *websocket.Conn
+	next    int
+	observe func(questionRPCMessage)
 }
 
 type codexRPCError struct {
@@ -44,13 +45,15 @@ func (c *codexRPC) call(method string, params any, result any) error {
 	}
 	for {
 		var response struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
+			questionRPCMessage
 			Result json.RawMessage `json:"result"`
 			Error  *codexRPCError  `json:"error"`
 		}
 		if err := wsjson.Read(c.ctx, c.conn, &response); err != nil {
 			return err
+		}
+		if response.Method != "" && c.observe != nil {
+			c.observe(response.questionRPCMessage)
 		}
 		var id int
 		if response.Method != "" || json.Unmarshal(response.ID, &id) != nil || id != c.next {

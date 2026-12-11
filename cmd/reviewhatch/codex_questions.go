@@ -28,6 +28,9 @@ func watchCodexQuestion(ctx context.Context, cfg config.Config, session review.S
 	if !authenticatedCodexHook(cfg, session) {
 		return review.QuestionResolution{}, review.ErrForbidden
 	}
+	if call.Async {
+		return watchCodexAsyncQuestion(ctx, cfg.Agent.CodexSocket, session, call, publish)
+	}
 	attach, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	client, err := connectCodex(attach, cfg.Agent.CodexSocket)

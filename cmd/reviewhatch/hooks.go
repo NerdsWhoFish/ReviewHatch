@@ -77,7 +77,8 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	if event.IsNativeQuestion() {
 		observe, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		_ = client.send(observe, "questions", review.NativeQuestionCall{TurnID: event.TurnID, ToolUseID: event.ToolUseID}, nil)
+		call := review.NativeQuestionCall{TurnID: event.TurnID, ToolUseID: event.ToolUseID, Async: event.ToolName == "request_user_input_async"}
+		_ = client.send(observe, "questions", call, nil)
 		return response, nil
 	}
 	if event.IsNativeTaskUpdate() {

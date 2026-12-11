@@ -23,6 +23,7 @@ const (
 type NativeQuestionCall struct {
 	TurnID    string `json:"turnId"`
 	ToolUseID string `json:"toolUseId"`
+	Async     bool   `json:"async,omitempty"`
 }
 
 type QuestionPrompt struct {
@@ -169,6 +170,7 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 	defer cancel()
 	ctx, span := s.ops.Tracer.Start(ctx, "review.question.observe")
 	defer span.End()
+	span.SetAttributes(attribute.Bool("reviewhatch.question.async", key.Async))
 	var record *questionRecord
 	resolution, err := s.ops.WatchQuestion(ctx, session, key.NativeQuestionCall, func(prompts []QuestionPrompt) <-chan map[string]string {
 		if record != nil || !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
