@@ -112,7 +112,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	var item storedReview
 	isNew := false
 	reopened := false
-	var queuedAttached, queuedInvalid int
+	var queuedAttached, queuedInvalid, carriedNotes int
 	revision := proposalDigest(p)
 	key := session.ID + ":" + p.RequestID
 	s.mu.Lock()
@@ -156,6 +156,12 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 				return err
 			}
 		}
+		if item.Kind == "edit" && current.Credential != "" && current.Credential == session.Credential {
+			carriedNotes, err = carryDetachedNotes(tx, &item.Review)
+			if err != nil {
+				return err
+			}
+		}
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
@@ -173,6 +179,9 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		s.waiters[item.ID] = ctx
 	}
 	s.mu.Unlock()
+	if err == nil && carriedNotes > 0 {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Int("reviewhatch.retry_notes.attached", carriedNotes))
+	}
 	if err == nil && isNew && p.NoteKey != "" {
 		trace.SpanFromContext(ctx).SetAttributes(
 			attribute.Int("reviewhatch.queued_notes.attached", queuedAttached),
@@ -307,7 +316,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 				return err
 			}
 		}
-		return saveReview(tx, item)
+		return saveReviewDecision(tx, item)
 	})
 	s.mu.Unlock()
 	if err == nil {
@@ -413,7 +422,7 @@ func disconnectReview(tx *bolt.Tx, item storedReview) error {
 	default:
 		return nil
 	}
-	return saveReview(tx, item)
+	return saveReviewDecision(tx, item)
 }
 
 func (s *Service) ReportApply(session Session, id, revision string, applied bool) error {
@@ -467,8 +476,10 @@ func (s *Service) Annotate(session Session, id, revision string, comments []Comm
 	return err
 }
 
+const maxReviewAnnotations = 2000
+
 func addAnnotations(item *Review, author string, comments []Comment) error {
-	if len(comments) > 200 || len(item.Annotations)+len(comments) > 2000 {
+	if len(comments) > 200 || len(item.Annotations)+len(comments) > maxReviewAnnotations {
 		return ErrInvalid
 	}
 	for _, comment := range comments {

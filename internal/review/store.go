@@ -24,14 +24,15 @@ func (s *Service) write(ctx context.Context, mutate func(*bolt.Tx) error) error 
 }
 
 var (
-	errMissing  = errors.New("record not found")
-	sessions    = []byte("sessions-v1")
-	reviews     = []byte("reviews-v1")
-	requests    = []byte("requests-v1")
-	deliveries  = []byte("deliveries-v1")
-	credentials = []byte("credentials-v1")
-	sessionKeys = []byte("session-keys-v1")
-	queuedNotes = []byte("queued-notes-v1")
+	errMissing        = errors.New("record not found")
+	sessions          = []byte("sessions-v1")
+	reviews           = []byte("reviews-v1")
+	requests          = []byte("requests-v1")
+	deliveries        = []byte("deliveries-v1")
+	credentials       = []byte("credentials-v1")
+	sessionKeys       = []byte("session-keys-v1")
+	queuedNotes       = []byte("queued-notes-v1")
+	detachedApprovals = []byte("detached-approvals-v1")
 )
 
 func openStore(directory string) (*bolt.DB, error) {
@@ -60,7 +61,7 @@ func openStore(directory string) (*bolt.DB, error) {
 				return err
 			}
 		}
-		return nil
+		return initializeDetachedApprovals(tx)
 	}); err != nil {
 		_ = db.Close()
 		return nil, err

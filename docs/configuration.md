@@ -16,7 +16,7 @@ Recent activity shows the newest 10 completed or asynchronous items by default, 
 
 Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
 
-A blocking review that passed its checks stays in the Inbox if the waiting hook ends, including when Codex reaches the configured hook timeout. The Inbox shows **Hook ended** and keeps your current review and notes. Send approval or request changes to deliver your decision and inline comments to the original agent. A late approval records the decision as feedback. The agent must submit a fresh edit through its normal review gate to make the change.
+A blocking review that passed its checks stays in the Inbox if the waiting hook ends, including when Codex reaches the configured hook timeout. The Inbox shows **Hook ended** and keeps your current review and notes. Send approval or request changes to deliver your decision and inline comments to the original agent. A late approval records the decision as feedback. The agent must submit a fresh edit through its normal review gate to make the change. When the same session retries the same edit with matching before and after contents, ReviewHatch brings the old reviewer and agent annotations into the fresh review.
 
 A session appears after it sends its first Inbox item.
 On macOS the bundled app opens the local Inbox for a new edit when no browser is connected.
