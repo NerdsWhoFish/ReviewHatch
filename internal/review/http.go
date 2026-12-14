@@ -181,6 +181,13 @@ func (s *Service) AgentAPI() http.Handler {
 			reply(w, value, err)
 		}
 	}))
+	mux.HandleFunc("POST /agent/v1/session/description", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input SessionDescriptionUpdate
+		if decode(w, r, &input) {
+			value, err := s.SetSessionDescription(r.Context(), session, input)
+			reply(w, value, err)
+		}
+	}))
 	mux.HandleFunc("POST /agent/v1/session/mode", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
 		var input SessionModeUpdate
 		if decode(w, r, &input) {

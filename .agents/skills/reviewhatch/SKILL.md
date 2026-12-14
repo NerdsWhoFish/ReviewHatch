@@ -1,11 +1,21 @@
 ---
 name: reviewhatch
-description: Use ReviewHatch to send native agent questions, publish a live Codex checklist, queue inline agent notes, or work through lint and review feedback on a proposed edit.
+description: Use ReviewHatch to describe the current work, send native agent questions, publish a live Codex checklist, queue inline agent notes, or work through lint and review feedback on a proposed edit.
 ---
 
 # ReviewHatch
 
 ReviewHatch routes work to the Inbox for the current agent session. Use the configured native file tools for edits so the broker can preview, check, and route them.
+
+## Maintain the session description
+
+Run `reviewhatch agent describe` once the task is clear. Give the human one short sentence identifying the work they will find in this session's Inbox. Run the command again whenever the task or focus changes, including when you resume a session for different work. Keep todos and progress checklists in the native task list. Leave credentials and sensitive details out of the description.
+
+```sh
+reviewhatch agent describe "Add retry handling to failed imports"
+```
+
+Run it from the originating session's trusted directory. Codex uses `CODEX_THREAD_ID` automatically. Use `--host claude --session <native-session-id>` for Claude Code or the registered `REVIEWHATCH_AGENT_TOKEN` for a custom adapter. Keep the description while the session is idle so the reviewer can recognize the work. Use `reviewhatch agent describe --clear` when the reviewer wants it removed.
 
 ## Questions and tasks
 

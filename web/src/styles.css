@@ -179,7 +179,11 @@ h1, h2, h3, p { margin: 0; }
 .rail-link:hover { color: var(--ink); background: var(--raised); }
 .rail-link[aria-current] { color: var(--selection-ink); background: var(--selected); border-color: var(--line); }
 .rail-link:focus-visible { outline-offset: -2px; }
-.rail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .84rem; }
+.rail-session-copy { min-width: 0; display: grid; gap: .12rem; }
+.rail-session-label { min-width: 0; display: flex; align-items: baseline; gap: .45rem; }
+.rail-name, .rail-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-name { font-size: .84rem; }
+.rail-description { color: var(--muted); font-size: .72rem; }
 .rail-suffix { flex: none; color: var(--muted); font: .66rem/1 var(--mono); }
 .rail-count {
   margin-left: auto;
@@ -208,6 +212,8 @@ h1, h2, h3, p { margin: 0; }
   overflow-wrap: anywhere;
 }
 .queue-header h2:focus { outline: none; }
+.queue-heading { min-width: 0; }
+.session-description { max-width: 65ch; margin-top: .42rem; color: var(--muted); font-size: .9rem; line-height: 1.45; overflow-wrap: anywhere; }
 .mobile-inbox-nav { display: none; }
 .mobile-inbox-nav { align-items: center; gap: .55rem; color: var(--muted); font-size: .78rem; }
 .mobile-inbox-nav select { min-height: 2.75rem; font-size: .8rem; }

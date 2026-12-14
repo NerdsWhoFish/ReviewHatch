@@ -87,6 +87,13 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	if rename.Code != http.StatusOK {
 		t.Fatalf("rename status %d", rename.Code)
 	}
+	descriptionRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/description", strings.NewReader(`{"description":"private-fixture current work"}`))
+	descriptionRequest.Header.Set("Authorization", "Bearer "+token)
+	described := httptest.NewRecorder()
+	diag.Handler(s.AgentAPI()).ServeHTTP(described, descriptionRequest)
+	if described.Code != http.StatusOK {
+		t.Fatalf("describe status %d", described.Code)
+	}
 	modeRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/mode", strings.NewReader(`{"mode":"non-blocking"}`))
 	modeRequest.Header.Set("Authorization", "Bearer "+token)
 	mode := httptest.NewRecorder()
@@ -177,6 +184,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	for _, name := range []string{
 		"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake",
 		"POST /agent/v1/session/name", "review.session.name", "review.session.lookup_title", "review.session.report_title",
+		"POST /agent/v1/session/description", "review.session.description",
 		"POST /agent/v1/session/mode", "review.session.mode",
 		"POST /agent/v1/session/start", "review.session.start",
 		"POST /api/sessions/{id}/close", "POST /agent/v1/session/end", "review.session.close",

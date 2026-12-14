@@ -29,6 +29,12 @@ New items SHALL appear in that window without opening another tab or replacing t
 - **THEN** the session appears in the Inbox before its first review
 - **AND** the reviewer can change its review mode from the session menu
 
+#### Scenario: Identify a session's current work
+
+- **WHEN** an authenticated agent sets or updates its session description
+- **THEN** the Inbox shows the latest description for that session across its trusted directories
+- **AND** the description is stored separately from the session's name and checklist
+
 #### Scenario: Multiple agents submit changes
 
 - **WHEN** two agent sessions submit changes while a review is open

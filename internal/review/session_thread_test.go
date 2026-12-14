@@ -45,6 +45,9 @@ func TestNativeThreadSharesInboxAcrossWorkingDirectories(t *testing.T) {
 	if _, err := s.SetSessionName(t.Context(), side, SessionNameUpdate{Name: new("Shared name")}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.SetSessionDescription(t.Context(), side, SessionDescriptionUpdate{Description: new(" Trace the review flow ")}); err != nil {
+		t.Fatal(err)
+	}
 	inbox, err := s.Inbox()
 	if err != nil || len(inbox.Sessions) != 2 || inbox.SessionAliases[side.ID] != main.ID {
 		t.Fatalf("expected two threads and a working directory alias: %+v, %v", inbox, err)
@@ -52,6 +55,10 @@ func TestNativeThreadSharesInboxAcrossWorkingDirectories(t *testing.T) {
 	for _, session := range inbox.Sessions {
 		if session.ID == main.ID && session.Name != "Shared name" {
 			t.Fatalf("renaming through an alternate root did not update the group: %+v", session)
+		}
+		if (session.ID == main.ID && session.Description != "Trace the review flow") ||
+			(session.ID == independent.ID && session.Description != "") {
+			t.Fatalf("description did not stay with its thread: %+v", session)
 		}
 	}
 	for _, item := range inbox.Reviews {
@@ -80,8 +87,16 @@ func TestNativeThreadSharesInboxAcrossWorkingDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := register("d", "same-thread", "/future")
-	if moved.Mode != NonBlocking {
-		t.Fatalf("new working directory lost the thread mode: %+v", moved)
+	if moved.Mode != NonBlocking || moved.Description != "Trace the review flow" {
+		t.Fatalf("new working directory lost the thread mode or description: %+v", moved)
+	}
+	if _, err := s.SetSessionDescription(t.Context(), moved, SessionDescriptionUpdate{Description: new("Verify the fix")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{strings.Repeat("a", 32), strings.Repeat("b", 32)} {
+		if agent, err := s.Agent(token); err != nil || agent.Description != "Verify the fix" {
+			t.Fatalf("description update did not reach another directory: %+v, %v", agent, err)
+		}
 	}
 	for _, agent := range []Session{side, moved} {
 		verdict, err := s.Submit(t.Context(), agent, testProposal())

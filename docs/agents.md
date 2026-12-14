@@ -140,6 +140,17 @@ reviewhatch agent name --clear
 
 The Inbox uses an explicit ReviewHatch name first, then the current native title, then the original registration name. Names are single-line text up to 160 UTF-8 bytes after trimming spaces. Changing a name updates the Inbox immediately without requiring approval or moving any reviews.
 
+## Describe the current work
+
+Give the reviewer a short description of what the session is working on. Run the command again as the focus changes. Keep the task checklist in the agent's native task tool.
+
+```sh
+reviewhatch agent describe "Add retry handling to failed imports"
+reviewhatch agent describe --clear
+```
+
+Use the same session credentials as `agent name`. Descriptions appear in the session list and the selected session's Inbox. They follow the thread across trusted directories and accept a single line of up to 240 UTF-8 bytes after trimming spaces.
+
 ## Subagent attribution
 
 When a Codex or Claude Code edit hook identifies a subagent, ReviewHatch shows the author on the review and in the Inbox.
@@ -205,6 +216,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | --- | --- |
 | `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
 | `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
+| `/session/description` | `{"description":"Current work"}` or `{"clear":true}` |
 | `/session/mode` | `{"mode":"blocking"}` or `{"mode":"non-blocking"}` for the authenticated session |
 | `/session/start` | `{}` to show the authenticated session before its first Inbox item |
 | `/session/end` | `{}` to close the authenticated session |

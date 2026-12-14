@@ -13,7 +13,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const maxSessionNameBytes = 160
+const (
+	maxSessionNameBytes        = 160
+	MaxSessionDescriptionBytes = 240
+)
 
 func (s Session) displayName() string {
 	if s.ExplicitName != "" {
@@ -27,37 +30,90 @@ func (s Session) displayName() string {
 
 // NormalizeSessionName accepts a single line of display text.
 func NormalizeSessionName(name string) (string, error) {
-	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool {
+	return normalizeSessionText(name, maxSessionNameBytes)
+}
+
+func NormalizeSessionDescription(description string) (string, error) {
+	return normalizeSessionText(description, MaxSessionDescriptionBytes)
+}
+
+func normalizeSessionText(value string, maxBytes int) (string, error) {
+	if !utf8.ValidString(value) || strings.ContainsFunc(value, func(r rune) bool {
 		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 	}) {
 		return "", ErrInvalid
 	}
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > maxSessionNameBytes {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > maxBytes {
 		return "", ErrInvalid
 	}
-	return name, nil
+	return value, nil
+}
+
+func normalizeSessionUpdate(value *string, clear bool, maxBytes int) (string, error) {
+	if (value != nil) == clear {
+		return "", ErrInvalid
+	}
+	if clear {
+		return "", nil
+	}
+	return normalizeSessionText(*value, maxBytes)
 }
 
 func (s *Service) SetSessionName(ctx context.Context, session Session, update SessionNameUpdate) (Session, error) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.session.name")
 	defer span.End()
-	var name string
-	if (update.Name != nil) == update.Clear {
+	name, err := normalizeSessionUpdate(update.Name, update.Clear, maxSessionNameBytes)
+	if err != nil {
 		span.SetAttributes(attribute.String("reviewhatch.outcome", "invalid"))
-		return Session{}, ErrInvalid
-	}
-	if update.Name != nil {
-		var err error
-		name, err = NormalizeSessionName(*update.Name)
-		if err != nil {
-			span.SetAttributes(attribute.String("reviewhatch.outcome", "invalid"))
-			return Session{}, err
-		}
+		return Session{}, err
 	}
 	current, changed, err := s.updateSessionName(ctx, session, name, false)
 	recordChangeOutcome(span, changed, err)
 	return current.public(), err
+}
+
+func (s *Service) SetSessionDescription(ctx context.Context, session Session, update SessionDescriptionUpdate) (Session, error) {
+	ctx, span := s.ops.Tracer.Start(ctx, "review.session.description")
+	defer span.End()
+	description, err := normalizeSessionUpdate(update.Description, update.Clear, MaxSessionDescriptionBytes)
+	if err != nil {
+		span.SetAttributes(attribute.String("reviewhatch.outcome", "invalid"))
+		return Session{}, err
+	}
+	var current Session
+	changed := false
+	err = s.write(ctx, func(tx *bolt.Tx) error {
+		var err error
+		current, err = authorizedSessionRecord(tx, session)
+		if err != nil {
+			return err
+		}
+		group, err := s.threadSessions(tx, current)
+		if err != nil {
+			return err
+		}
+		for _, peer := range group {
+			if peer.Description == description {
+				continue
+			}
+			peer.Description = description
+			if err := put(tx, sessions, peer.ID, peer); err != nil {
+				return err
+			}
+			changed = true
+		}
+		return nil
+	})
+	recordChangeOutcome(span, changed, err)
+	if err != nil {
+		return Session{}, err
+	}
+	if changed {
+		s.changed()
+	}
+	current.Description = description
+	return current.public(), nil
 }
 
 func recordChangeOutcome(span trace.Span, changed bool, err error) {
@@ -77,12 +133,9 @@ func (s *Service) updateSessionName(ctx context.Context, session Session, name s
 	var visibleChange bool
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		var err error
-		current, err = get[Session](tx, sessions, session.ID)
+		current, err = authorizedSessionRecord(tx, session)
 		if err != nil {
 			return err
-		}
-		if session.Credential == "" || current.Credential != session.Credential {
-			return ErrForbidden
 		}
 		if !native {
 			group, err := s.threadSessions(tx, current)
@@ -115,6 +168,17 @@ func (s *Service) updateSessionName(ctx context.Context, session Session, name s
 		s.changed()
 	}
 	return current, changed, err
+}
+
+func authorizedSessionRecord(tx *bolt.Tx, session Session) (Session, error) {
+	current, err := get[Session](tx, sessions, session.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	if session.Credential == "" || current.Credential != session.Credential {
+		return Session{}, ErrForbidden
+	}
+	return current, nil
 }
 
 func (s *Service) scheduleTitleRefresh(session Session) {

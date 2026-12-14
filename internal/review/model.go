@@ -29,6 +29,7 @@ type Session struct {
 	Name             string    `json:"name"`
 	NativeTitle      string    `json:"nativeTitle,omitempty"`
 	ExplicitName     string    `json:"explicitName,omitempty"`
+	Description      string    `json:"description,omitempty"`
 	Mode             string    `json:"mode"`
 	CreatedAt        time.Time `json:"createdAt,omitzero"`
 	Hidden           bool      `json:"hidden,omitempty"`
@@ -63,6 +64,11 @@ type Registration struct {
 type SessionNameUpdate struct {
 	Name  *string `json:"name,omitempty"`
 	Clear bool    `json:"clear,omitempty"`
+}
+
+type SessionDescriptionUpdate struct {
+	Description *string `json:"description,omitempty"`
+	Clear       bool    `json:"clear,omitempty"`
 }
 
 type SessionModeUpdate struct {

@@ -110,6 +110,7 @@ func agentCommands() *urfavecli.Command {
 		},
 		agentRequest("register", "Register a session from JSON", "sessions", false),
 		agentNameCommand(),
+		agentDescribeCommand(),
 		agentModeCommand(),
 		agentNoteCommand(),
 		agentRequest("submit", "Submit an edit, Markdown, or GitHub pull request from JSON", "reviews", false),
@@ -144,22 +145,53 @@ func agentNameCommand() *urfavecli.Command {
 			default:
 				return errors.New("provide a session name or --clear")
 			}
-			cfg, err := cli.LoadConfig(cmd)
-			if err != nil {
-				return err
-			}
-			token, err := requestToken(ctx, cfg, cmd)
-			if err != nil {
-				return err
-			}
 			var result review.Session
-			if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, "session/name", update, &result); err != nil {
+			if err := sendSessionUpdate(ctx, cmd, "session/name", update, &result); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.Root().Writer, result.Name)
+			_, err := fmt.Fprintln(cmd.Root().Writer, result.Name)
 			return err
 		},
 	}
+}
+
+func agentDescribeCommand() *urfavecli.Command {
+	return &urfavecli.Command{
+		Name: "describe", Usage: "Set or clear this session's current work description", ArgsUsage: "[DESCRIPTION]",
+		Flags: append(agentIdentityFlags(), &urfavecli.BoolFlag{Name: "clear", Usage: "Remove the current work description"}),
+		Action: func(ctx context.Context, cmd *urfavecli.Command) error {
+			update := review.SessionDescriptionUpdate{Clear: cmd.Bool("clear")}
+			switch {
+			case update.Clear && cmd.Args().Len() == 0:
+			case !update.Clear && cmd.Args().Len() == 1:
+				description, err := review.NormalizeSessionDescription(cmd.Args().First())
+				if err != nil {
+					return fmt.Errorf("session description must be single-line text up to %d bytes", review.MaxSessionDescriptionBytes)
+				}
+				update.Description = &description
+			default:
+				return errors.New("provide a session description or --clear")
+			}
+			var result review.Session
+			if err := sendSessionUpdate(ctx, cmd, "session/description", update, &result); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintln(cmd.Root().Writer, result.Description)
+			return err
+		},
+	}
+}
+
+func sendSessionUpdate(ctx context.Context, cmd *urfavecli.Command, path string, update, result any) error {
+	cfg, err := cli.LoadConfig(cmd)
+	if err != nil {
+		return err
+	}
+	token, err := requestToken(ctx, cfg, cmd)
+	if err != nil {
+		return err
+	}
+	return newAgentClient(cfg.Agent.Socket, token).send(ctx, path, update, result)
 }
 
 func agentModeCommand() *urfavecli.Command {

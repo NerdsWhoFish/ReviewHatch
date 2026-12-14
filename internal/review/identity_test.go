@@ -107,3 +107,43 @@ func TestSessionNamePrecedenceAndAuthorization(t *testing.T) {
 	register(&unnamed, "a", true)
 	expectName("a")
 }
+
+func TestSessionDescriptionAuthorizationAndVisibility(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	a := newTestAgent(t, s, "a")
+	b := newTestAgent(t, s, "b")
+	update := func(token, body string, wantStatus int, wantChanged bool) {
+		t.Helper()
+		before := s.Changed()
+		req := httptest.NewRequest(http.MethodPost, "/agent/v1/session/description", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat(token, 32))
+		resp := httptest.NewRecorder()
+		s.AgentAPI().ServeHTTP(resp, req)
+		if resp.Code != wantStatus || (before != s.Changed()) != wantChanged {
+			t.Fatalf("description update got status %d, changed %t: %s", resp.Code, before != s.Changed(), resp.Body)
+		}
+	}
+	update("x", `{"description":"Unauthenticated"}`, http.StatusForbidden, false)
+	update("b", `{"description":"Other","sessionId":"`+a.ID+`"}`, http.StatusBadRequest, false)
+	update("a", `{"description":"Line 1\nLine 2"}`, http.StatusBadRequest, false)
+	update("a", `{"description":"`+strings.Repeat("界", 81)+`"}`, http.StatusBadRequest, false)
+	update("a", `{"description":"Ambiguous","clear":true}`, http.StatusBadRequest, false)
+	update("a", `{"description":"Trace a check failure"}`, http.StatusOK, true)
+	update("a", `{"description":" Trace a check failure "}`, http.StatusOK, false)
+	view, err := s.Inbox()
+	if err != nil || len(view.Sessions) != 1 || view.Sessions[0].ID != a.ID || view.Sessions[0].Description != "Trace a check failure" {
+		t.Fatalf("unexpected Inbox after describing a session: %+v, %v", view.Sessions, err)
+	}
+	if other, err := s.Agent(strings.Repeat("b", 32)); err != nil || other.ID != b.ID || other.Description != "" {
+		t.Fatalf("the other session received a description: %+v, %v", other, err)
+	}
+	update("a", `{"clear":true}`, http.StatusOK, true)
+	view, err = s.Inbox()
+	if err != nil || len(view.Sessions) != 0 {
+		t.Fatalf("clearing the description left an idle session visible: %+v, %v", view.Sessions, err)
+	}
+}

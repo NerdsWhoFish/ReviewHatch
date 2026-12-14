@@ -76,11 +76,17 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, onClose
             const label = labels.get(session.id)
             const count = waiting.get(session.id) ?? 0
             const name = formatSessionLabel(label) ?? session.name
+            const title = session.description ? name + '\n' + session.description : name
             const link = <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
-              href={inboxLink(session.id)} title={name} aria-keyshortcuts={session.hidden ? undefined : 'Shift+F10'}>
+              href={inboxLink(session.id)} title={title} aria-keyshortcuts={session.hidden ? undefined : 'Shift+F10'}>
               <ProviderMark agent={session.agent} />
-              <span className="rail-name">{label?.name}</span>
-              {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
+              <span className="rail-session-copy">
+                <span className="rail-session-label">
+                  <span className="rail-name">{label?.name}</span>
+                  {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
+                </span>
+                {session.description && <span className="rail-description">{session.description}</span>}
+              </span>
               {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
             </a>
             return <li key={session.id}>
@@ -236,7 +242,10 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
   return (
     <section className="queue" aria-label="Review queue">
       <header className="queue-header">
-        <h2 ref={heading} tabIndex={-1}>{label ?? 'Agent sessions'}</h2>
+        <div className="queue-heading">
+          <h2 ref={heading} tabIndex={-1}>{label ?? 'Agent sessions'}</h2>
+          {activeSession?.description && <p className="session-description">{activeSession.description}</p>}
+        </div>
         <div className="mobile-session-controls">
           <MobileInboxNavigation {...navigation} />
           {activeSession && !activeSession.hidden && <SessionMenu key={activeSession.id} session={activeSession}

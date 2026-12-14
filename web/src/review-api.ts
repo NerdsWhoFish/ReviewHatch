@@ -14,6 +14,7 @@ export interface Session {
   id: string
   agent: string
   name: string
+  description?: string
   mode: Mode
   hidden?: boolean
   capabilities?: string[]

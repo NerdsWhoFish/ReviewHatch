@@ -278,7 +278,8 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 		if len(group) != 0 {
 			session.Mode = threadMode(group)
 			session.Hidden = !slices.ContainsFunc(group, func(peer Session) bool { return !peer.Hidden })
-			session.ExplicitName = slices.MinFunc(group, compareSessionAge).ExplicitName
+			primary := slices.MinFunc(group, compareSessionAge)
+			session.ExplicitName, session.Description = primary.ExplicitName, primary.Description
 		}
 		if err := put(tx, sessions, session.ID, session); err != nil {
 			return err
