@@ -1,4 +1,4 @@
-import { diffLines } from 'diff'
+import { diffChars, diffLines } from 'diff'
 import type { Location } from './review-api'
 
 export type LineSelection = Location & { endLine?: number }
@@ -26,7 +26,23 @@ export interface Line {
   text: string
   crlf: boolean
   noNewline: boolean
+  changes?: InlineRange[]
 }
+
+export interface InlineRange {
+  start: number
+  end: number
+}
+
+interface InlineMatch {
+  score: number
+  old: InlineRange[]
+  new: InlineRange[]
+}
+
+const maxInlineLineLength = 1024
+const maxInlinePairsPerBlock = 1024
+const inlineTimeLimit = 40
 
 export interface Hunk {
   key: number
@@ -56,7 +72,7 @@ export function linesForDiff(before: string | null, after: string | null): Line[
   ]
   let old = 1
   let next = 1
-  return changes.flatMap(({ value, added, removed }) => tokens(value).map(token => ({
+  const lines = changes.flatMap(({ value, added, removed }) => tokens(value).map((token): Line => ({
     kind: added ? 'add' : removed ? 'remove' : 'context',
     old: added ? undefined : old++,
     new: removed ? undefined : next++,
@@ -64,6 +80,81 @@ export function linesForDiff(before: string | null, after: string | null): Line[
     crlf: token.endsWith('\r\n'),
     noNewline: !token.endsWith('\n'),
   })))
+  const deadline = performance.now() + inlineTimeLimit
+  for (let start = 0; start < lines.length;) {
+    if (lines[start].kind !== 'remove') {
+      start++
+      continue
+    }
+    let middle = start + 1
+    while (lines[middle]?.kind === 'remove') middle++
+    let end = middle
+    while (lines[end]?.kind === 'add') end++
+    if (end > middle && (middle - start) * (end - middle) <= maxInlinePairsPerBlock) {
+      if (performance.now() >= deadline) break
+      highlightBlock(lines.slice(start, middle), lines.slice(middle, end), deadline)
+    }
+    start = end
+  }
+  return lines
+}
+
+function similarLineChanges(before: string, after: string): InlineMatch | undefined {
+  if (before.length > maxInlineLineLength || after.length > maxInlineLineLength) return
+  const length = Math.max(before.replace(/\s/g, '').length, after.replace(/\s/g, '').length)
+  if (length < 2) return
+  const chunks = diffChars(before, after, { maxEditLength: 96 })
+  if (!chunks) return
+
+  const match: InlineMatch = { score: 0, old: [], new: [] }
+  let old = 0
+  let next = 0
+  let shared = 0
+  for (const { value, removed, added } of chunks) {
+    if (removed) appendInlineRange(match.old, old, old + value.length, before)
+    else if (added) appendInlineRange(match.new, next, next + value.length, after)
+    else shared += value.replace(/\s/g, '').length
+    if (!added) old += value.length
+    if (!removed) next += value.length
+  }
+  match.score = shared / length
+  if (shared >= 2 && match.score >= 0.6) return match
+}
+
+function appendInlineRange(ranges: InlineRange[], start: number, end: number, text: string) {
+  const previous = ranges.at(-1)
+  // Tiny matches inside a renamed word make the replacement harder to read.
+  if (previous && /^\p{L}{1,2}$/u.test(text.slice(previous.end, start))) previous.end = end
+  else ranges.push({ start, end })
+}
+
+function highlightBlock(removed: Line[], added: Line[], deadline: number) {
+  const scores = Array.from({ length: removed.length + 1 }, () => new Float64Array(added.length + 1))
+  const picks = removed.map(() => new Array<InlineMatch | undefined>(added.length))
+  // Order the pairs so an inserted line cannot shift the remaining matches.
+  for (let old = removed.length - 1; old >= 0; old--) {
+    for (let next = added.length - 1; next >= 0; next--) {
+      if (performance.now() >= deadline) return
+      const match = similarLineChanges(removed[old].text, added[next].text)
+      const skip = Math.max(scores[old + 1][next], scores[old][next + 1])
+      const pair = match ? match.score + scores[old + 1][next + 1] : 0
+      scores[old][next] = Math.max(pair, skip)
+      if (match && pair >= skip) picks[old][next] = match
+    }
+  }
+
+  let old = 0
+  let next = 0
+  while (old < removed.length && next < added.length) {
+    const match = picks[old][next]
+    if (match) {
+      if (match.old.length) removed[old].changes = match.old
+      if (match.new.length) added[next].changes = match.new
+      old++
+      next++
+    } else if (scores[old + 1][next] >= scores[old][next + 1]) old++
+    else next++
+  }
 }
 
 export function hunksForDiff(lines: Line[], anchored: ReadonlySet<string>, selection: LineSelection | null = null): Hunk[] {

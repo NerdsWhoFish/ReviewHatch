@@ -128,7 +128,7 @@ function LineRow({ line, path, comments, findings, notes, onInspect, selected, o
           label={`Comment on ${side === 'old' ? 'before' : 'after'} line ${number}`} notes={notes} />
         <span className="line-mark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ' '}</span>
         <code>
-          <CodeSymbols text={line.text || ' '} tokens={tokens}
+          <CodeSymbols text={line.text || ' '} tokens={tokens} changes={line.changes}
             onInspect={onInspect && ((column, symbol) => onInspect({ ...target, column }, symbol))} />
         </code>
         {onInspect && <span data-line-actions="" />}

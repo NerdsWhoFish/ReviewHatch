@@ -62,6 +62,12 @@ The reviewer SHALL be able to attach comments to lines and ranges, add a general
 - **WHEN** the reviewer opens an already released non-blocking edit
 - **THEN** the reviewer can submit anchored feedback without changing the edit's recorded disposition
 
+#### Scenario: Compare similar lines within a diff
+
+- **WHEN** a removed line and an added line share enough text to compare reliably
+- **THEN** the diff gives the changed portions stronger removal and addition backgrounds within their respective lines
+- **AND** the reviewer can still use syntax highlighting, symbol inspection, and line comments
+
 ### Requirement: Non-blocking agent annotations
 
 An agent SHALL be able to attach attributed line, range, or general annotations to a review revision and submit a Markdown artifact for asynchronous annotation.

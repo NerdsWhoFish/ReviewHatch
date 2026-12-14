@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { InlineRange } from './diff'
 import { maxSourceLength, syntaxLanguage } from './syntax-language'
 import type { SyntaxLines, SyntaxRequest, SyntaxToken } from './syntax-language'
 import { captureError } from './telemetry'
@@ -65,15 +66,45 @@ export function useSyntax(path: string, source: string | null | undefined, enabl
   return enabled && result?.path === path && result.source === source ? result.lines : undefined
 }
 
-export function SyntaxText({ text, tokens }: { text: string; tokens?: readonly SyntaxToken[] }) {
-  if (!tokens?.length) return <>{text}</>
-  const parts: ReactNode[] = []
-  let column = 0
-  for (const token of tokens) {
-    if (token.start > column) parts.push(text.slice(column, token.start))
-    parts.push(<span className={'syntax-' + token.kind} key={token.start}>{text.slice(token.start, token.end)}</span>)
-    column = token.end
+export function SyntaxText({ text, tokens, changes, start = 0, end = text.length }: {
+  text: string
+  tokens?: readonly SyntaxToken[]
+  changes?: readonly InlineRange[]
+  start?: number
+  end?: number
+}) {
+  let tokenIndex = 0
+  function syntaxPart(from: number, to: number): ReactNode {
+    if (!tokens?.length) return text.slice(from, to)
+    const parts: ReactNode[] = []
+    let column = from
+    while (tokenIndex < tokens.length && tokens[tokenIndex].start < to) {
+      const token = tokens[tokenIndex]
+      if (token.end > column) {
+        const left = Math.max(column, token.start)
+        const right = Math.min(to, token.end)
+        if (left > column) parts.push(text.slice(column, left))
+        parts.push(<span className={'syntax-' + token.kind} key={left}>{text.slice(left, right)}</span>)
+        column = right
+      }
+      if (token.end > to) break
+      tokenIndex++
+    }
+    if (column < to) parts.push(text.slice(column, to))
+    return parts
   }
-  if (column < text.length) parts.push(text.slice(column))
+
+  if (!changes?.length) return <>{syntaxPart(start, end)}</>
+  const parts: ReactNode[] = []
+  let column = start
+  for (const change of changes) {
+    const left = Math.max(start, change.start)
+    const right = Math.min(end, change.end)
+    if (left >= right) continue
+    if (left > column) parts.push(syntaxPart(column, left))
+    parts.push(<span className="diff-change" key={left}>{syntaxPart(left, right)}</span>)
+    column = right
+  }
+  if (column < end) parts.push(syntaxPart(column, end))
   return <>{parts}</>
 }

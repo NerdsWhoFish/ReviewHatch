@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { codeSymbolRanges } from './code-symbol-ranges'
+import type { InlineRange } from './diff'
 import type { SyntaxToken } from './syntax-language'
 import { SyntaxText } from './syntax'
 
@@ -9,22 +10,18 @@ export interface SymbolAnchor {
   lineActions?: Record<string, unknown>[]
 }
 
-export function CodeSymbols({ text, tokens, onInspect }: {
+export function CodeSymbols({ text, tokens, changes, onInspect }: {
   text: string
   tokens?: readonly SyntaxToken[]
+  changes?: readonly InlineRange[]
   onInspect?: (column: number, symbol: SymbolAnchor) => void
 }) {
-  if (!onInspect) return <SyntaxText text={text} tokens={tokens} />
+  if (!onInspect) return <SyntaxText text={text} tokens={tokens} changes={changes} />
   const symbols = codeSymbolRanges(text, tokens)
-  if (!symbols.length) return <SyntaxText text={text} tokens={tokens} />
+  if (!symbols.length) return <SyntaxText text={text} tokens={tokens} changes={changes} />
 
   function fragment(start: number, end: number) {
-    const styles = tokens?.filter(token => token.start < end && token.end > start).map(token => ({
-      kind: token.kind,
-      start: Math.max(start, token.start) - start,
-      end: Math.min(end, token.end) - start,
-    }))
-    return <SyntaxText text={text.slice(start, end)} tokens={styles} />
+    return <SyntaxText text={text} tokens={tokens} changes={changes} start={start} end={end} />
   }
 
   const parts: ReactNode[] = []

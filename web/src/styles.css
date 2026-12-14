@@ -314,6 +314,8 @@ select, input, textarea {
 .source-line { grid-template-columns: auto minmax(0, 1fr) auto; }
 .diff-line[data-kind='add'] { background: var(--success-surface); }
 .diff-line[data-kind='remove'] { background: var(--danger-surface); }
+.diff-line[data-kind='add'] .diff-change { background: color-mix(in srgb, var(--paper), var(--success) 34%); }
+.diff-line[data-kind='remove'] .diff-change { background: color-mix(in srgb, var(--paper), var(--danger) 35%); }
 .diff-line[data-kind='add'] .line-mark { color: var(--success); }
 .diff-line[data-kind='remove'] .line-mark { color: var(--danger); }
 .diff-line[data-selected], .markdown-line[data-selected] { box-shadow: inset 0 0 0 1px var(--accent); }

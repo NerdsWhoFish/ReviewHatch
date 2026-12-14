@@ -13,6 +13,35 @@ test('modified lines retain independent before and after positions', () => {
   ])
 })
 
+test('inline highlights cover only diverging characters, including whole Unicode code points', () => {
+  const lines = linesForDiff('const retries = 3; // 🧪\n', 'const retries = 5; // ✅\n')
+  assert.deepEqual(lines.map(line => line.changes?.map(({ start, end }) => line.text.slice(start, end))), [
+    ['3', '🧪'],
+    ['5', '✅'],
+  ])
+})
+
+test('inline highlights align similar lines across an unrelated insertion', () => {
+  const lines = linesForDiff('const retries = 3;\nconst timeout = 100;\n',
+    'const retries = 5;\nmetrics.record();\nconst timeout = 200;\n')
+  assert.deepEqual(lines.map(line => line.changes?.map(({ start, end }) => line.text.slice(start, end))), [
+    ['3'], ['1'], ['5'], undefined, ['2'],
+  ])
+})
+
+test('incidental matching letters do not fragment a renamed part of an identifier', () => {
+  const lines = linesForDiff('const previousAccount = getAccount(userId)\n',
+    'const currentAccount = getAccount(userId)\n')
+  assert.deepEqual(lines.map(line => line.changes?.map(({ start, end }) => line.text.slice(start, end))), [
+    ['previous'], ['current'],
+  ])
+})
+
+test('unrelated replacements and line ending changes retain only the line highlight', () => {
+  const lines = linesForDiff('    yellow\nkeep\nreturn status;\r\n', '    crimson\nkeep\nreturn status;\n')
+  assert.ok(lines.every(line => line.changes === undefined))
+})
+
 test('empty files, blank lines, CRLF and EOF changes remain distinguishable', () => {
   assert.deepEqual(linesForDiff('', null), [])
   assert.equal(lineCount('\n\nlast'), 3)
