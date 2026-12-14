@@ -128,6 +128,8 @@ For lint, `rootMarkers` and `configFiles` select the closest matching directory 
 
 File-scoped checks use changed files and the declared lint configuration. For project-scoped checks, `contextFiles` adds required paths or globs relative to each matched root. Declare an ignored input by its exact relative path to include it. Normal Git ignore rules apply to discovered files, while tracked files remain eligible. Proposed paths remain part of the review even when ignored.
 
+When an edit touches a checked-out Git submodule, project checks and navigation use that submodule's working files and ignore rules. Paths stay relative to the review workspace. ReviewHatch does not initialize submodules or fetch their contents.
+
 Unrelated large files can be left out of context. They do not prevent a review from opening. Required inputs that exceed snapshot limits block the check. Navigation can return a context-limit message when it cannot resolve a result from the captured source.
 
 For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.

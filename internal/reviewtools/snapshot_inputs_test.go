@@ -85,6 +85,68 @@ func TestProjectLintReservesSpaceForDeclaredInputs(t *testing.T) {
 	}
 }
 
+func TestProjectInputsInSubmodule(t *testing.T) {
+	root := t.TempDir()
+	runSnapshotGit(t, root, "init", "-q")
+	module := filepath.Join(root, "backend")
+	runSnapshotGit(t, root, "init", "-q", "--separate-git-dir", filepath.Join(root, ".git", "backend"), "backend")
+	writeFixture(t, module, "go.mod", "module example.test/backend\n")
+	writeFixture(t, module, "go.sum", "tracked\n")
+	writeFixture(t, module, "db/neighbor.go", "package db\n")
+	runSnapshotGit(t, module, "add", ".")
+	runSnapshotGit(t, module, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "-qm", "module")
+	runSnapshotGit(t, root, "add", "backend")
+	writeFixture(t, module, ".gitignore", "go.sum\nignored.go\n")
+	writeFixture(t, module, "go.sum", "working tree\n")
+	writeFixture(t, module, "db/new.go", "package db\n")
+	writeFixture(t, module, "db/ignored.go", "package db\n")
+	writeFixture(t, module, "db/lint.cfg", "config\n")
+	writeFixture(t, module, "db/.env", "excluded\n")
+	writeFixture(t, root, "parent.go", "package parent\n")
+
+	target := "backend/db/change.go"
+	revision := Revision{Root: root, Files: []File{{Path: target, After: new("package db\n")}}}
+	for _, tc := range []struct {
+		name    string
+		markers []string
+		want    string
+		absent  string
+	}{
+		{"module root", []string{"go.mod"}, "backend/go.sum", "parent.go"},
+		{"below module root", []string{"lint.cfg"}, "backend/db/lint.cfg", "backend/go.sum"},
+		{"workspace root", nil, "parent.go", "backend/db/.env"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := LintProfile{
+				Name: "go", Scope: "project", Files: []string{"**/*.go"},
+				RootMarkers: tc.markers, ContextFiles: []string{"**/*"},
+			}
+			inputs, err := lintSnapshotInputs(t.Context(), revision, profile, []string{target})
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := capture(revision, inputs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = snapshot.Close() }()
+			for _, name := range []string{target, "backend/db/neighbor.go", "backend/db/new.go", tc.want} {
+				data, err := snapshot.ReadFile("after", name)
+				if err != nil {
+					t.Errorf("missing %s: %v", name, err)
+				} else if name == "backend/go.sum" && string(data) != "working tree\n" {
+					t.Errorf("stale go.sum: %q", data)
+				}
+			}
+			for _, name := range []string{"backend/.git", "backend/db/ignored.go", tc.absent} {
+				if _, err := os.Lstat(filepath.Join(snapshot.directory, "after", name)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("expected %s to be absent, got %v", name, err)
+				}
+			}
+		})
+	}
+}
+
 func TestOptionalNavigationNeverBlocksTheDiff(t *testing.T) {
 	root := t.TempDir()
 	runSnapshotGit(t, root, "init", "-q")

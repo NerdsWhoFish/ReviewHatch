@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type snapshotInputs struct {
@@ -201,7 +205,7 @@ func inputNames(root *os.Root, changes map[string]File, inputs *snapshotInputs) 
 	}
 	var err error
 	if inputs.discover {
-		err = gitInputs(inputs.ctx, root.Name(), inputs.directories, add)
+		err = gitInputs(inputs.ctx, root, inputs.directories, changes, add)
 		if errors.Is(err, errOutsideGit) {
 			err = walkInputs(root, inputs, add)
 		}
@@ -241,8 +245,8 @@ func walkInputs(root *os.Root, inputs *snapshotInputs, add func(string) error) e
 
 var errOutsideGit = errors.New("snapshot root is outside Git")
 
-func gitInputs(parent context.Context, root string, directories []string, add func(string) error) error {
-	for current := root; ; current = filepath.Dir(current) {
+func gitInputs(parent context.Context, root *os.Root, directories []string, changes map[string]File, add func(string) error) error {
+	for current := root.Name(); ; current = filepath.Dir(current) {
 		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
 			break
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -257,6 +261,75 @@ func gitInputs(parent context.Context, root string, directories []string, add fu
 	if len(directories) == 0 {
 		directories = []string{"."}
 	}
+	groups, err := gitInputGroups(root, directories, changes)
+	if err != nil {
+		return err
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.snapshot.nested_worktree", len(groups) > 1 || groups["."] == nil))
+	for _, dir := range slices.Sorted(maps.Keys(groups)) {
+		prefix := ""
+		if dir != "." {
+			prefix = dir + "/"
+		}
+		err := listGitInputs(ctx, filepath.Join(root.Name(), dir), groups[dir], func(name string) error {
+			if _, gitlink := groups[prefix+name]; gitlink {
+				return nil
+			}
+			return add(prefix + name)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The parent index lists a submodule as one gitlink. Only enter nested
+// worktrees on changed paths, and keep each pathspec relative to its index.
+func gitInputGroups(root *os.Root, directories []string, changes map[string]File) (map[string][]string, error) {
+	worktrees := map[string]bool{".": true}
+	for name := range changes {
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if _, visited := worktrees[dir]; visited {
+				break
+			}
+			info, err := root.Lstat(path.Join(dir, ".git"))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+			worktrees[dir] = err == nil && (info.IsDir() || info.Mode().IsRegular())
+		}
+	}
+	groups := make(map[string][]string)
+	for _, dir := range directories {
+		base := dir
+		for !worktrees[base] {
+			base = path.Dir(base)
+		}
+		relative := "."
+		if base != dir {
+			relative, _ = withinLintProject(dir, base)
+		}
+		groups[base] = append(groups[base], relative)
+	}
+	// A profile without a local marker can select a project above a gitlink.
+	for dir, isWorktree := range worktrees {
+		if !isWorktree || dir == "." {
+			continue
+		}
+		for _, scope := range directories {
+			if _, inside := withinLintProject(dir, scope); inside {
+				groups[dir] = []string{"."}
+				break
+			}
+		}
+	}
+	return groups, nil
+}
+
+func listGitInputs(parent context.Context, root string, directories []string, add func(string) error) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	args := []string{"--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files",
 		"--cached", "--others", "--exclude-standard", "--deduplicate", "-z", "--"}
 	cmd := exec.CommandContext(ctx, "git", append(args, directories...)...)
