@@ -135,22 +135,21 @@ function App() {
   const inboxSessionID = (id: string) => inbox?.data?.sessionAliases?.[id] ?? id
   const activeSessionID = sessionID && inboxSessionID(sessionID)
   const allSessions = sessionsWithInboxActivity(inbox?.data?.sessions ?? [], reviews)
-  const sessions = allSessions.filter(session => !session.hidden).sort(compareSessions)
   const waiting = new Map<string, number>()
-  let totalWaiting = 0
   for (const item of reviews) {
     if (item.status !== 'pending') continue
     waiting.set(item.sessionId, (waiting.get(item.sessionId) ?? 0) + 1)
-    totalWaiting++
   }
-  useReviewFavicon(totalWaiting > 0)
-  const activeSession = allSessions.find(session => session.id === activeSessionID)
+  const sessions = allSessions.filter(session => !session.hidden || waiting.has(session.id)).sort(compareSessions)
+  useReviewFavicon(waiting.size > 0)
+  const activeSession = sessions.find(session => session.id === activeSessionID)
+    ?? sessions.find(session => waiting.has(session.id)) ?? sessions[0]
   const labels = sessionLabels(allSessions)
-  const navigation = { sessions, labels, activeSession, waiting, totalWaiting, onCloseSession: setClosingSession, onRefresh: reload }
+  const navigation = { sessions, labels, activeSession, waiting, onCloseSession: setClosingSession, onRefresh: reload }
   const selected = review?.data?.id === reviewID ? review?.data : undefined
   const current = selected?.status === 'linting' ? undefined : selected
   const reviewSession = current && allSessions.find(session => session.id === inboxSessionID(current.sessionId))
-  const backTo = inboxLink(activeSessionID)
+  const backTo = inboxLink(reviewSession?.id ?? activeSession?.id)
 
   function completeReview(session: string, action: Decision, kind: Review['kind']) {
     const approval = kind === 'github-pr' ? 'File marked reviewed.' : 'Approval submitted.'

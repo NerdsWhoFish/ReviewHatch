@@ -82,7 +82,7 @@ func brokerFailure(stage string, err error) hookFailure {
 }
 
 func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (hookResponse, error) {
-	if !event.IsEdit() && !event.CanDeliver() {
+	if event.Name != agenthook.SessionEnd && !event.IsEdit() && !event.CanDeliver() {
 		return hookResponse{}, nil
 	}
 	root, err := trustedWorkingRoot(cfg, event.CWD)
@@ -100,6 +100,12 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	response := hookResponse{client: client}
 	if err := registerHook(ctx, client, event, root); err != nil {
 		return response, brokerFailure("session registration", err)
+	}
+	if event.Name == agenthook.SessionEnd {
+		if err := client.send(ctx, "session/end", struct{}{}, nil); err != nil {
+			return response, brokerFailure("session close", err)
+		}
+		return response, nil
 	}
 	if event.IsNativeQuestion() {
 		observe, cancel := context.WithTimeout(ctx, time.Second)

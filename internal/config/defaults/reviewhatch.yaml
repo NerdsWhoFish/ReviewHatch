@@ -1,7 +1,8 @@
 # This file lists ReviewHatch's built-in defaults.
 ---
-# The standalone HTTP listener remains on loopback.
+# Use the host's private IP address to allow direct access on a trusted LAN.
 listen:
+  address: 127.0.0.1
   port: 41871
 
 # Set endpoint to enable OTLP export, or use REVIEWHATCH_OTLP_ENDPOINT.

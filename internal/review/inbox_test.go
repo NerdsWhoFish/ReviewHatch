@@ -275,7 +275,7 @@ func TestSessionCloseRequiresAuthorizedBrowserOrigin(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	session := newTestAgent(t, s, "a")
 	origin, _ := url.Parse("https://review.example.test")
-	browser := s.Browser(http.NotFoundHandler(), origin)
+	browser := s.Browser(http.NotFoundHandler(), BrowserAccess{ProxyOrigin: origin})
 	for _, tc := range []struct {
 		id, identity, origin, body string
 		status                     int

@@ -82,7 +82,7 @@ func TestNativeQuestionInboxAndAnswer(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/reviews/"+waiting.ID+"/answer", bytes.NewReader(data))
 		req.Header.Set("Origin", origin)
 		out := httptest.NewRecorder()
-		s.Browser(http.NotFoundHandler(), nil).ServeHTTP(out, req)
+		s.Browser(http.NotFoundHandler(), BrowserAccess{}).ServeHTTP(out, req)
 		return out.Code
 	}
 	for _, tc := range []struct {

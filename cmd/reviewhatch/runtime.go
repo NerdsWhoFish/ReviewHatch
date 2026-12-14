@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -34,11 +35,12 @@ func serveWith(logger *slog.Logger) func(context.Context, config.Config) error {
 }
 
 func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
-	loopback, err := server.Listen(cfg.Listen.Port)
+	listener, err := server.Listen(cfg.Listen.Address, cfg.Listen.Port)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = loopback.Close() }()
+	defer func() { _ = listener.Close() }()
+	inboxURL := "http://" + listener.Addr().String()
 	if _, err := os.Lstat(cfg.PromptsDir); errors.Is(err, os.ErrNotExist) {
 		if err := (prompts.Library{Dir: cfg.PromptsDir}).Seed(); err != nil {
 			return err
@@ -62,9 +64,8 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	configurePullRequests(cfg, &ops)
 	assets := web.Assets()
 	if runtime.GOOS == "darwin" && assets != nil && (cfg.Inbox.AutoOpen == nil || *cfg.Inbox.AutoOpen) {
-		inboxURL := "http://" + loopback.Addr().String() + "/"
 		ops.OpenInbox = func(ctx context.Context) error {
-			return exec.CommandContext(ctx, "/usr/bin/open", inboxURL).Run()
+			return exec.CommandContext(ctx, "/usr/bin/open", inboxURL+"/").Run()
 		}
 	}
 	ops.LookupCodexTitle = func(ctx context.Context, session review.Session) (string, error) {
@@ -113,9 +114,10 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 			return err
 		}
 		defer func() { _ = remote.Close() }()
-		start(remote, service.Browser(frontend, origin))
+		start(remote, service.Browser(frontend, review.BrowserAccess{ProxyOrigin: origin}))
 	}
-	start(loopback, service.Browser(frontend, nil))
+	address := netip.MustParseAddr(cfg.Listen.Address)
+	start(listener, service.Browser(frontend, review.BrowserAccess{ListenAddress: address}))
 	start(agent, service.AgentAPI())
 	group.Go(func() error {
 		service.RefreshNativeTitles(run)
@@ -127,7 +129,11 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 		})
 		return nil
 	})
-	logger.Info("ReviewHatch is listening", "url", "http://"+loopback.Addr().String())
+	access := "loopback"
+	if !address.IsLoopback() {
+		access = "trusted_lan"
+	}
+	logger.Info("ReviewHatch is listening", "url", inboxURL, "access", access)
 	return group.Wait()
 }
 

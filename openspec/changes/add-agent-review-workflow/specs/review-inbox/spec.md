@@ -11,6 +11,18 @@ Provide one browser Inbox for reviewing agent submissions and finding the decisi
 ReviewHatch SHALL show one Inbox with submissions grouped by originating agent session.
 New items SHALL appear in that window without opening another tab or replacing the review someone is already reading.
 
+#### Scenario: Choose a session to review
+
+- **WHEN** a reviewer opens the Inbox
+- **THEN** the reviewer can choose an agent session on desktop or mobile
+- **AND** the Inbox shows reviews for one session at a time, starting with a session awaiting a decision when none was selected
+
+#### Scenario: An agent session ends
+
+- **WHEN** ReviewHatch receives an authenticated session-end event
+- **THEN** the Inbox hides the matching session once it has no reviews awaiting decisions
+- **AND** its review history, feedback, and settings remain available if it submits another review
+
 #### Scenario: Multiple agents submit changes
 
 - **WHEN** two agent sessions submit changes while a review is open

@@ -12,7 +12,7 @@ export function inboxGroups(reviews: Item[], scope: string | undefined, recentLi
   const recent: Item[] = []
   // Preserve the broker's ordering for sub-millisecond timestamps.
   for (const item of reviews) {
-    if (item.status === 'linting' || (scope && item.sessionId !== scope)) continue
+    if (item.status === 'linting' || item.sessionId !== scope) continue
     if (item.status === 'pending') waiting.push(item)
     else if (recent.length < recentLimit) recent.push(item)
   }

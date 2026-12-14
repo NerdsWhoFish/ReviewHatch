@@ -62,21 +62,13 @@ interface InboxNavigation {
   labels: ReadonlyMap<string, SessionLabel>
   waiting: ReadonlyMap<string, number>
   activeSession: Session | undefined
-  totalWaiting: number
   onCloseSession: (session: Session) => void
   onRefresh: () => void
 }
 
-export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWaiting, onCloseSession, onRefresh }: InboxNavigation) {
+export function InboxSidebar({ sessions, labels, activeSession, waiting, onCloseSession, onRefresh }: InboxNavigation) {
   return (
-    <nav className="inbox-rail" aria-label="Review inbox">
-      <div className="rail-home">
-        <a className="rail-link" aria-current={!activeSession ? 'page' : undefined} href={inboxLink()}>
-          <span className="rail-icon inbox-icon" aria-hidden="true" />
-          <span className="rail-name">Inbox</span>
-          {totalWaiting > 0 && <span className="rail-count" aria-label={totalWaiting + ' waiting'}>{totalWaiting}</span>}
-        </a>
-      </div>
+    <nav className="inbox-rail" aria-label="Agent sessions">
       <div className="rail-sessions">
         <h2>Agent sessions</h2>
         <ul className="rail-list">
@@ -84,16 +76,17 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, totalWa
             const label = labels.get(session.id)
             const count = waiting.get(session.id) ?? 0
             const name = formatSessionLabel(label) ?? session.name
+            const link = <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
+              href={inboxLink(session.id)} title={name} aria-keyshortcuts={session.hidden ? undefined : 'Shift+F10'}>
+              <ProviderMark agent={session.agent} />
+              <span className="rail-name">{label?.name}</span>
+              {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
+              {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
+            </a>
             return <li key={session.id}>
-              <SessionMenu session={session} label={name} onRefresh={onRefresh} onClose={onCloseSession}>
-                <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
-                  href={inboxLink(session.id)} title={name} aria-keyshortcuts="Shift+F10">
-                  <ProviderMark agent={session.agent} />
-                  <span className="rail-name">{label?.name}</span>
-                  {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
-                  {count > 0 && <span className="rail-count" aria-label={count + ' waiting'}>{count}</span>}
-                </a>
-              </SessionMenu>
+              {session.hidden ? link : <SessionMenu session={session} label={name} onRefresh={onRefresh} onClose={onCloseSession}>
+                {link}
+              </SessionMenu>}
             </li>
           })}
         </ul>
@@ -140,7 +133,7 @@ export function ConfirmCloseSession({ session, label, onDismiss, onClosed }: {
     <dialog className="session-dialog" ref={dialog} aria-labelledby="close-session-title"
       onCancel={event => { event.preventDefault(); if (!saving) dismiss() }}>
       <h2 id="close-session-title">Close {label}?</h2>
-      <p>The session will return when the agent submits another review. Any review already waiting stays in the Inbox.</p>
+      <p>The session stays visible while a review needs your decision. It returns when the agent submits another review.</p>
       {error && <p className="notice" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button className="quiet-button" type="button" autoFocus disabled={saving} onClick={dismiss}>Cancel</button>
@@ -158,8 +151,6 @@ export function MobileInboxNavigation({ sessions, labels, activeSession, waiting
     <label className="mobile-inbox-nav">
       <span>Show reviews for</span>
       <select value={activeSession?.id ?? ''} onChange={event => { window.location.hash = inboxLink(event.target.value) }}>
-        <option value="">All sessions</option>
-        {activeSession?.hidden && <option value={activeSession.id}>{formatSessionLabel(labels.get(activeSession.id))}</option>}
         {sessions.map(session => {
           const count = waiting.get(session.id) ?? 0
           const label = labels.get(session.id)
@@ -172,10 +163,9 @@ export function MobileInboxNavigation({ sessions, labels, activeSession, waiting
   )
 }
 
-function ReviewGroup({ title, items, labels, scope }: {
+function ReviewGroup({ title, items, scope }: {
   title: string
   items: Item[]
-  labels: ReadonlyMap<string, SessionLabel>
   scope?: string
 }) {
   if (items.length === 0) return null
@@ -185,14 +175,12 @@ function ReviewGroup({ title, items, labels, scope }: {
       <ul>
         {items.map(item => {
           const date = new Date(item.updatedAt)
-          const name = scope ? undefined : formatSessionLabel(labels.get(item.sessionId))
           return <li key={item.id}>
             <a className="queue-item" href={inboxLink(scope, item.id)}>
               <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{itemKinds[item.kind].icon}</span>
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
-                <span>{name && <>{name} <span aria-hidden="true">·</span> </>}
-                  {item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
+                <span>{item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
                   {itemKinds[item.kind].label}</span>
                 {item.workingDirectory && <span className="queue-working-directory">
                   Different working directory <code>{item.workingDirectory}</code>
@@ -248,7 +236,7 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
   return (
     <section className="queue" aria-label="Review queue">
       <header className="queue-header">
-        <h2 ref={heading} tabIndex={-1}>{label ?? 'Inbox'}</h2>
+        <h2 ref={heading} tabIndex={-1}>{label ?? 'Agent sessions'}</h2>
         <div className="mobile-session-controls">
           <MobileInboxNavigation {...navigation} />
           {activeSession && !activeSession.hidden && <SessionMenu key={activeSession.id} session={activeSession}
@@ -257,8 +245,8 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
       </header>
       {message && <p className="confirmation" role="status">{message}</p>}
       {activeSession?.tasks?.length ? <AgentTasks tasks={activeSession.tasks} /> : null}
-      <ReviewGroup title="Needs review" items={waiting} labels={labels} scope={activeSession?.id} />
-      <ReviewGroup title="Recent activity" items={recent} labels={labels} scope={activeSession?.id} />
+      <ReviewGroup title="Needs review" items={waiting} scope={activeSession?.id} />
+      <ReviewGroup title="Recent activity" items={recent} scope={activeSession?.id} />
       {waiting.length === 0 && recent.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
     </section>
   )

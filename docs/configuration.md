@@ -15,6 +15,10 @@ agent:
 
 Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewhatch agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
 
+## Browser listener
+
+ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remote-access.md#direct-http-on-a-trusted-lan) to the host's private IP to opt into direct LAN access. Use `listen.port` to change the port. `REVIEWHATCH_PORT` overrides the configured port, and `0` lets the OS pick an available port.
+
 ## Inbox
 
 ```yaml
@@ -25,9 +29,9 @@ inbox:
   theme: dracula
 ```
 
-Recent activity shows the newest 10 completed or asynchronous items by default, including lint rejections and failed checks. The limit applies to the overall Inbox and to each session's Inbox. Use a value from 0 to 1000. Zero hides recent activity. Edits appear after linting finishes. Pending human reviews stay visible, and older review links still open.
+Recent activity shows each session's newest 10 completed or asynchronous items by default, including lint rejections and failed checks. Use a value from 0 to 1000. Zero hides recent activity. Edits appear after linting finishes. Pending human reviews stay visible, and older review links still open.
 
-Closing a session hides it from the sidebar and hides its recent activity. Active work remains visible in the overall Inbox. A new review submission brings the session back. The session keeps its name, review history, and feedback.
+Closing a session from its menu or with a [`SessionEnd` hook](agents.md#close-finished-sessions) hides its recent activity. The session remains selectable while it has a review awaiting a decision. A new review submission brings the session back. The session keeps its name, review history, and feedback.
 
 A blocking review that passed its checks stays in the Inbox if the waiting hook ends, including when Codex reaches the configured hook timeout. The Inbox shows **Hook ended** and keeps your current review and notes. Send approval or request changes to deliver your decision and inline comments to the original agent. A late approval records the decision as feedback. The agent must submit a fresh edit through its normal review gate to make the change. When the same session retries the same edit with matching before and after contents, ReviewHatch brings the old reviewer and agent annotations into the fresh review.
 

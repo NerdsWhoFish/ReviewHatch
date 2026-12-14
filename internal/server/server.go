@@ -12,19 +12,14 @@ import (
 	"time"
 )
 
-const defaultPort = "41871"
-
-func Listen(port string) (net.Listener, error) {
-	if port == "" {
-		port = defaultPort
-	}
+func Listen(host, port string) (net.Listener, error) {
 	number, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
 		return nil, errors.New("REVIEWHATCH_PORT must be a number from 0 to 65535")
 	}
 
-	address := net.JoinHostPort("127.0.0.1", strconv.FormatUint(number, 10))
-	listener, err := net.Listen("tcp4", address)
+	address := net.JoinHostPort(host, strconv.FormatUint(number, 10))
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", address, err)
 	}

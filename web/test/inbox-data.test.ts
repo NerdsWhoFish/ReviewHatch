@@ -15,11 +15,11 @@ test('Inbox merges check failures and other history under the same limit and nev
     review('applied', 'applied', 'beta'),
     review('check-failed', 'check_failed', 'alpha', 'failed'),
   ]
-  const all = inboxGroups(reviews, undefined, 2)
-  assert.deepEqual(all.waiting.map(item => item.id), ['waiting'])
-  assert.deepEqual(all.recent.map(item => item.id), ['lint-rejected', 'applied'])
-  assert.deepEqual(inboxGroups(reviews, 'alpha', 2).recent.map(item => item.id), ['lint-rejected', 'check-failed'])
-  assert.deepEqual(inboxGroups(reviews, undefined, 0), { waiting: all.waiting, recent: [] })
+  const alpha = inboxGroups(reviews, 'alpha', 2)
+  assert.deepEqual(alpha.waiting.map(item => item.id), ['waiting'])
+  assert.deepEqual(alpha.recent.map(item => item.id), ['lint-rejected', 'check-failed'])
+  assert.deepEqual(inboxGroups(reviews, 'alpha', 0), { waiting: alpha.waiting, recent: [] })
+  assert.deepEqual(inboxGroups(reviews, undefined, 2), { waiting: [], recent: [] })
 })
 
 test('compatibility with older brokers hides only sessions with activity known to be exclusively linting', () => {

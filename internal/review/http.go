@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -14,7 +14,12 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
-func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
+type BrowserAccess struct {
+	ListenAddress netip.Addr
+	ProxyOrigin   *url.URL
+}
+
+func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/inbox", func(w http.ResponseWriter, _ *http.Request) {
 		inbox, err := s.Inbox()
@@ -78,13 +83,13 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
 		origin := "http://" + r.Host
-		if remote != nil {
+		if remote := access.ProxyOrigin; remote != nil {
 			if r.Host != remote.Host || strings.TrimSpace(r.Header.Get("X-ReviewHatch-User")) == "" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			origin = remote.String()
-		} else if !loopbackHost(r.Host) {
+		} else if !directBrowserHost(r.Host, access.ListenAddress) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -96,12 +101,17 @@ func (s *Service) Browser(fallback http.Handler, remote *url.URL) http.Handler {
 	})
 }
 
-func loopbackHost(address string) bool {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		host = address
+func directBrowserHost(host string, address netip.Addr) bool {
+	requestURL := url.URL{Host: host}
+	name := requestURL.Hostname()
+	if !address.IsValid() {
+		return name == "127.0.0.1" || name == "localhost"
 	}
-	return host == "127.0.0.1" || host == "localhost"
+	if name == "localhost" {
+		return address.IsLoopback()
+	}
+	ip, err := netip.ParseAddr(name)
+	return err == nil && ip == address
 }
 
 func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +174,12 @@ func (s *Service) AgentAPI() http.Handler {
 		var input SessionModeUpdate
 		if decode(w, r, &input) {
 			reply(w, input, s.SetMode(r.Context(), session.ID, input.Mode))
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/session/end", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct{}
+		if decode(w, r, &input) {
+			reply(w, nil, s.CloseSession(r.Context(), session.ID))
 		}
 	}))
 	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {

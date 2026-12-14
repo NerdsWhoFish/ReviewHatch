@@ -97,9 +97,16 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	closeRequest := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/"+session.ID+"/close", strings.NewReader("{}"))
 	closeRequest.Header.Set("Origin", "http://localhost")
 	closed := httptest.NewRecorder()
-	diag.Handler(s.Browser(http.NotFoundHandler(), nil)).ServeHTTP(closed, closeRequest)
+	diag.Handler(s.Browser(http.NotFoundHandler(), BrowserAccess{})).ServeHTTP(closed, closeRequest)
 	if closed.Code != http.StatusOK {
 		t.Fatalf("close status %d", closed.Code)
+	}
+	endRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/end", strings.NewReader("{}"))
+	endRequest.Header.Set("Authorization", "Bearer "+token)
+	ended := httptest.NewRecorder()
+	diag.Handler(s.AgentAPI()).ServeHTTP(ended, endRequest)
+	if ended.Code != http.StatusOK {
+		t.Fatalf("session end status %d", ended.Code)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews?private-fixture", strings.NewReader(
 		`{"requestId":"r","title":"private-fixture","subagent":"private-fixture subagent","kind":"edit","files":[{"path":"private-fixture.txt","after":"private-fixture"}]}`))
@@ -161,7 +168,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 		"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake",
 		"POST /agent/v1/session/name", "review.session.name", "review.session.lookup_title", "review.session.report_title",
 		"POST /agent/v1/session/mode", "review.session.mode",
-		"POST /api/sessions/{id}/close", "review.session.close",
+		"POST /api/sessions/{id}/close", "POST /agent/v1/session/end", "review.session.close",
 	} {
 		if !found[name] {
 			t.Errorf("missing span %s", name)

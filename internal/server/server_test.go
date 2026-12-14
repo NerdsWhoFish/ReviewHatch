@@ -32,7 +32,7 @@ func TestUnknownAPIRoute(t *testing.T) {
 }
 
 func TestListenPortInUse(t *testing.T) {
-	listener, err := Listen("0")
+	listener, err := Listen("127.0.0.1", "0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestListenPortInUse(t *testing.T) {
 	if err != nil || host != "127.0.0.1" {
 		t.Fatalf("listener = %q, split error = %v", listener.Addr(), err)
 	}
-	other, err := Listen(port)
+	other, err := Listen(host, port)
 	if err == nil {
 		_ = other.Close()
 		t.Fatal("second listener bound to an occupied port")

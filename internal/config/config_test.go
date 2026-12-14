@@ -15,7 +15,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen.Port != "41871" || cfg.Agent.DefaultMode != "blocking" || cfg.Remote.Socket != "" {
+	if cfg.Listen.Address != "127.0.0.1" || cfg.Listen.Port != "41871" || cfg.Agent.DefaultMode != "blocking" || cfg.Remote.Socket != "" {
 		t.Fatalf("unexpected config defaults: %+v", cfg)
 	}
 	if cfg.Inbox.SelectedTheme().Base != "dracula" || cfg.Inbox.ReviewSound != nil {
@@ -55,6 +55,7 @@ func TestLoadProfilesAndEnvironmentOverrides(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, fileName)
 	writeConfig(t, path, `listen:
+  address: 192.168.1.20
   port: 77
 telemetry:
   endpoint: https://other.example/v1
@@ -78,7 +79,7 @@ language_servers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen.Port != "34567" || cfg.Telemetry.Endpoint != "http://127.0.0.1:4318" ||
+	if cfg.Listen.Address != "192.168.1.20" || cfg.Listen.Port != "34567" || cfg.Telemetry.Endpoint != "http://127.0.0.1:4318" ||
 		cfg.Agent.DefaultMode != "non-blocking" || cfg.Remote.Origin != "https://review.lan:8443" ||
 		cfg.Inbox.RecentActivityLimit == nil || *cfg.Inbox.RecentActivityLimit != 0 ||
 		cfg.Remote.Socket != filepath.Join(dir, "data", "browser.sock") ||
@@ -99,6 +100,9 @@ func TestLoadRejectsInvalidConfigWithoutEchoingValues(t *testing.T) {
 		"duplicate": {"listen:\n  port: 42\n  port: 88\n", "line 3"},
 		"value":     {"listen:\n  port: [private-secret]\n", "line 2"},
 		"port":      {"listen:\n  port: private-secret\n", "listen.port"},
+		"hostname":  {"listen:\n  address: private-secret\n", "listen.address"},
+		"wildcard":  {"listen:\n  address: 0.0.0.0\n", "listen.address"},
+		"public-ip": {"listen:\n  address: 8.8.8.8\n", "listen.address"},
 		"limit-low": {"inbox:\n  recent_activity_limit: -1\n", "inbox.recent_activity_limit"},
 		"limit-big": {"inbox:\n  recent_activity_limit: 1001\n", "inbox.recent_activity_limit"},
 		"origin":    {"remote:\n  origin: https://private-secret@host/\n", "remote.origin"},

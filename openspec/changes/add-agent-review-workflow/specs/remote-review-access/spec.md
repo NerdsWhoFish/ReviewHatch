@@ -9,7 +9,7 @@ Allow an operator to use a remote agent host's Inbox from an ordinary phone or d
 ### Requirement: Opt-in authenticated remote access
 
 ReviewHatch SHALL retain loopback local startup and support an explicitly configured authenticated HTTPS browser URL for each agent host.
-Remote requests SHALL be authorized before they can access review data, events, or decisions.
+The authenticated HTTPS entry point SHALL authorize requests before they can access review data, events, or decisions.
 
 #### Scenario: Review work on a remote agent host
 
@@ -19,8 +19,18 @@ Remote requests SHALL be authorized before they can access review data, events, 
 
 #### Scenario: Unauthenticated remote request
 
-- **WHEN** a request reaches the remote Inbox without valid authentication
+- **WHEN** a request reaches the authenticated HTTPS entry point without valid authentication
 - **THEN** it cannot read review contents or event streams, submit decisions, or impersonate an agent
+
+### Requirement: Opt-in direct access on a trusted LAN
+
+ReviewHatch SHALL allow an operator to bind the browser listener to a specified private IP for direct HTTP on a trusted LAN. Direct browser requests SHALL use the configured host, and browser writes SHALL use the same origin.
+
+#### Scenario: Enable direct LAN access
+
+- **WHEN** the operator configures a private IP address and restarts ReviewHatch
+- **THEN** the Inbox is reachable over HTTP on that IP
+- **AND** the agent API remains on its private socket
 
 ### Requirement: Host and role isolation
 

@@ -14,6 +14,7 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 3}]}],
     "PreToolUse": [
       {
         "matcher": "^apply_patch$",
@@ -80,6 +81,7 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
       {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"},
       {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook --rewake claude", "asyncRewake": true, "timeout": 86400}
     ]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 3}]}],
     "PreToolUse": [{
       "matcher": "^(Edit|Write|MultiEdit)$",
       "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 600, "onFailure": "block"}]
@@ -98,6 +100,15 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
 The structured file tools are supported. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
+
+## Close finished sessions
+
+Add the `SessionEnd` entry shown above to close the session automatically when the agent host emits that event. ReviewHatch closes the matching thread across its trusted directories. A review awaiting your decision keeps the session selectable until you resolve it. A new review submission brings back a closed session with its previous mode and feedback. `Stop` still handles feedback at the end of each turn.
+
+Switching threads in Codex leaves the previous thread visible until Codex ends it.
+
+- [Codex `SessionEnd` hook](https://learn.chatgpt.com/docs/hooks#sessionend)
+- [Claude Code `SessionEnd` hook](https://code.claude.com/docs/en/hooks#sessionend)
 
 ## Set a session's review mode
 
@@ -193,6 +204,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
 | `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
 | `/session/mode` | `{"mode":"blocking"}` or `{"mode":"non-blocking"}` for the authenticated session |
+| `/session/end` | `{}` to close the authenticated session |
 | `/reviews` | Unique `requestId` and `kind`. Use `url` for `github-pr`. Use `title`, `files` or `markdown`, and optional `comments` and `subagent` for `edit` or `markdown`. |
 | `/reviews/{id}/applied` | `revision` and Boolean `applied` |
 | `/reviews/{id}/annotations` | `revision` and `comments` |

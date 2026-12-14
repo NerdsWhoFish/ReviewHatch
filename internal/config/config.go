@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,7 +26,8 @@ const (
 )
 
 type Listen struct {
-	Port string `yaml:"port"`
+	Address string `yaml:"address"`
+	Port    string `yaml:"port"`
 }
 
 type Telemetry struct {
@@ -127,7 +129,7 @@ func Load(path string) (Config, error) {
 	}
 	base := filepath.Dir(path)
 	cfg := Config{
-		Listen:     Listen{Port: "41871"},
+		Listen:     Listen{Address: "127.0.0.1", Port: "41871"},
 		Agent:      Agent{DefaultMode: "blocking"},
 		Inbox:      Inbox{Theme: "dracula"},
 		DataDir:    filepath.Join(base, "data"),
@@ -202,6 +204,11 @@ func yamlError(err error) error {
 }
 
 func (cfg *Config) validate() error {
+	ip, err := netip.ParseAddr(cfg.Listen.Address)
+	if err != nil || ip.Zone() != "" || ip.Is4In6() || (!ip.IsLoopback() && !ip.IsPrivate()) {
+		return errors.New("listen.address: expected a loopback or private IP address")
+	}
+	cfg.Listen.Address = ip.String()
 	if _, err := strconv.ParseUint(cfg.Listen.Port, 10, 16); err != nil {
 		return errors.New("listen.port: expected a number from 0 to 65535")
 	}

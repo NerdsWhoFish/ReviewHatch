@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -42,7 +43,7 @@ func TestBrowserAndAgentTrustBoundaries(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	session := newTestAgent(t, s, "a")
 	origin, _ := url.Parse("https://review.example.test")
-	browser := s.Browser(http.NotFoundHandler(), origin)
+	browser := s.Browser(http.NotFoundHandler(), BrowserAccess{ProxyOrigin: origin})
 	modePath := "/api/sessions/" + session.ID + "/mode"
 	for _, tc := range []struct {
 		method, path, host, identity, origin string
@@ -67,11 +68,31 @@ func TestBrowserAndAgentTrustBoundaries(t *testing.T) {
 			t.Errorf("%s %s: status %d, want %d", tc.method, tc.path, resp.Code, tc.status)
 		}
 	}
-	local := s.Browser(http.NotFoundHandler(), nil)
+	local := s.Browser(http.NotFoundHandler(), BrowserAccess{})
 	resp := httptest.NewRecorder()
 	local.ServeHTTP(resp, httptest.NewRequest("GET", "http://review.example.test/api/inbox", nil))
 	if resp.Code != http.StatusForbidden {
 		t.Fatalf("loopback accepted external host: %d", resp.Code)
+	}
+	lan := s.Browser(http.NotFoundHandler(), BrowserAccess{ListenAddress: netip.MustParseAddr("192.168.1.20")})
+	const lanOrigin = "http://192.168.1.20:41871"
+	for _, tc := range []struct {
+		method, url, origin string
+		status              int
+	}{
+		{http.MethodGet, lanOrigin + "/api/inbox", "", http.StatusOK},
+		{http.MethodGet, "http://review.example.test/api/inbox", "", http.StatusForbidden},
+		{http.MethodPost, lanOrigin + modePath, "http://review.example.test", http.StatusForbidden},
+		{http.MethodPost, lanOrigin + modePath, lanOrigin, http.StatusOK},
+		{http.MethodPost, lanOrigin + "/agent/v1/feedback/claim", lanOrigin, http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(`{"mode":"non-blocking"}`))
+		req.Header.Set("Origin", tc.origin)
+		resp := httptest.NewRecorder()
+		lan.ServeHTTP(resp, req)
+		if resp.Code != tc.status {
+			t.Errorf("LAN %s %s: status %d, want %d", tc.method, tc.url, resp.Code, tc.status)
+		}
 	}
 	agent := s.AgentAPI()
 	req := httptest.NewRequest("POST", "http://localhost/agent/v1/feedback/claim", strings.NewReader("{}"))
@@ -91,7 +112,7 @@ func TestAuthenticatedBrowserReceivesLiveEvents(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	origin, _ := url.Parse("https://review.example.test")
-	httpServer := httptest.NewTLSServer(s.Browser(http.NotFoundHandler(), origin))
+	httpServer := httptest.NewTLSServer(s.Browser(http.NotFoundHandler(), BrowserAccess{ProxyOrigin: origin}))
 	defer httpServer.Close()
 	req, err := http.NewRequestWithContext(t.Context(), "GET", httpServer.URL+"/api/events", nil)
 	if err != nil {

@@ -8,7 +8,7 @@ Provide a local application runtime that serves the ReviewHatch browser interfac
 
 ### Requirement: Local application startup
 
-ReviewHatch SHALL serve the browser interface and API from one loopback origin when started from its built executable.
+ReviewHatch SHALL serve the browser interface and API from one loopback origin by default when started from its built executable.
 Running the executable SHALL require neither a source checkout nor a frontend toolchain.
 
 #### Scenario: Start a built executable

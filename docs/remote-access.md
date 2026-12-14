@@ -1,6 +1,22 @@
 # Access an agent host remotely
 
-Each agent host can serve its own Inbox. Keep the HTTP listener on loopback, and put an authenticated HTTPS reverse proxy in front of the private browser socket.
+Each agent host can serve its own Inbox. The browser listener binds to loopback by default.
+
+## Direct HTTP on a trusted LAN
+
+Set `listen.address` to the host's private IPv4 address or IPv6 unique local address.
+
+```yaml
+listen:
+  address: 192.168.1.20
+  port: 41871
+```
+
+Run `reviewhatch config check`, restart the server, and open the logged URL from the other device. Use the configured IP in the browser URL. Direct HTTP grants anyone who can reach the listener access to review contents and decisions, so choose this only on a trusted LAN. Keep the listener on loopback and use the authenticated proxy below when you need authentication or encryption.
+
+## Authenticated HTTPS through a reverse proxy
+
+Put an authenticated HTTPS reverse proxy in front of the private browser socket.
 
 ```yaml
 remote:
