@@ -1,0 +1,10 @@
+---
+extends: default
+rules:
+  # Mise checksums the generated graph, including its integrity lines.
+  document-start:
+    ignore:
+      - .mise/locks/**/aube-lock.yaml
+  line-length:
+    ignore:
+      - .mise/locks/**/aube-lock.yaml
