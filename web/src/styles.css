@@ -183,6 +183,7 @@ h1, h2, h3, p { margin: 0; }
 .rail-session-label { min-width: 0; display: flex; align-items: baseline; gap: .45rem; }
 .rail-name, .rail-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-name { font-size: .84rem; }
+.rail-mode { flex: none; font-size: .75rem; }
 .rail-description { color: var(--muted); font-size: .72rem; }
 .rail-suffix { flex: none; color: var(--muted); font: .66rem/1 var(--mono); }
 .rail-count {

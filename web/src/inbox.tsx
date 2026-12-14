@@ -77,12 +77,17 @@ export function InboxSidebar({ sessions, labels, activeSession, waiting, onClose
             const count = waiting.get(session.id) ?? 0
             const name = formatSessionLabel(label) ?? session.name
             const title = session.description ? name + '\n' + session.description : name
+            const blocking = session.mode === 'blocking'
+            const modeLabel = blocking ? 'Blocking' : 'Non-blocking'
             const link = <a className="rail-link" aria-current={session.id === activeSession?.id ? 'page' : undefined}
               href={inboxLink(session.id)} title={title} aria-keyshortcuts={session.hidden ? undefined : 'Shift+F10'}>
               <ProviderMark agent={session.agent} />
               <span className="rail-session-copy">
                 <span className="rail-session-label">
                   <span className="rail-name">{label?.name}</span>
+                  <span className="rail-mode" role="img" aria-label={modeLabel} title={modeLabel}>
+                    {blocking ? '🔒' : '🔓'}
+                  </span>
                   {label?.suffix && <span className="rail-suffix">{label.suffix}</span>}
                 </span>
                 {session.description && <span className="rail-description">{session.description}</span>}
