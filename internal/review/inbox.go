@@ -21,6 +21,26 @@ func (s *Service) closeSessionRequest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Service) StartSession(ctx context.Context, sessionID string) error {
+	ctx, span := s.ops.Tracer.Start(ctx, "review.session.start")
+	defer span.End()
+	changed := false
+	err := s.write(ctx, func(tx *bolt.Tx) error {
+		session, err := get[Session](tx, sessions, sessionID)
+		if err != nil || (session.Started && !session.Hidden) {
+			return err
+		}
+		session.Started, session.Hidden = true, false
+		changed = true
+		return put(tx, sessions, sessionID, session)
+	})
+	recordChangeOutcome(span, changed, err)
+	if err == nil && changed {
+		s.changed()
+	}
+	return err
+}
+
 func (s *Service) CloseSession(ctx context.Context, sessionID string) error {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.session.close")
 	defer span.End()

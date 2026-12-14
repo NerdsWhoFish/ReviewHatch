@@ -75,7 +75,7 @@ func (s *Service) inboxThreads(records []Session, tasks map[string][]Task) ([]Se
 			if primary.NativeTitle == "" {
 				primary.NativeTitle = session.NativeTitle
 			}
-			if session.QuestionActivity {
+			if session.QuestionActivity || (session.Started && !session.Hidden) {
 				activity[primary.ID] = true
 			}
 		}

@@ -4,6 +4,8 @@ Build `reviewhatch`, run `reviewhatch setup`, add the project root to `trusted_p
 
 Activity from the same native Codex or Claude thread stays in one Inbox session when its working directory changes. The activity item shows the other working directory, and the session's review mode and checklist follow the thread.
 
+The `SessionStart` command adds a new or resumed session to the Inbox before its first edit. Use the session menu to choose its review mode. A context compaction leaves the session's visibility alone.
+
 The browser tab alternates between the ReviewHatch icon and an exclamation mark while a human review is waiting. With reduced motion enabled, it shows a steady exclamation mark. When a required check cannot finish, the Inbox and agent feedback identify the check that failed.
 
 ## Codex
@@ -105,7 +107,7 @@ ReviewHatch uses the `session_title` field when Claude sends it through `Session
 
 Add the `SessionEnd` entry shown above to close the session automatically when the agent host emits that event. ReviewHatch closes the matching thread across its trusted directories. A review awaiting your decision keeps the session selectable until you resolve it. A new review submission brings back a closed session with its previous mode and feedback. `Stop` still handles feedback at the end of each turn.
 
-Switching threads in Codex leaves the previous thread visible until Codex ends it.
+When Codex runs with `--no-daemon`, quitting the terminal client with Ctrl+C runs its native `SessionEnd` hook. With the shared daemon, a thread can stay active after you disconnect or switch away.
 
 - [Codex `SessionEnd` hook](https://learn.chatgpt.com/docs/hooks#sessionend)
 - [Claude Code `SessionEnd` hook](https://code.claude.com/docs/en/hooks#sessionend)
@@ -204,6 +206,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | `/sessions` | `agent`, `name`, absolute trusted `root`, `nativeId`, `capabilities`, and optional `nativeTitle` |
 | `/session/name` | `{"name":"New name"}` or `{"clear":true}` |
 | `/session/mode` | `{"mode":"blocking"}` or `{"mode":"non-blocking"}` for the authenticated session |
+| `/session/start` | `{}` to show the authenticated session before its first Inbox item |
 | `/session/end` | `{}` to close the authenticated session |
 | `/reviews` | Unique `requestId` and `kind`. Use `url` for `github-pr`. Use `title`, `files` or `markdown`, and optional `comments` and `subagent` for `edit` or `markdown`. |
 | `/reviews/{id}/applied` | `revision` and Boolean `applied` |

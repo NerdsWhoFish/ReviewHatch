@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,7 +125,48 @@ func TestAgentModeBeforeFirstEdit(t *testing.T) {
 	if mode, err := run(review.NonBlocking); err != nil || mode != review.NonBlocking {
 		t.Fatalf("set mode before SessionStart: %q, %v", mode, err)
 	}
-	event := agenthook.Event{Host: agenthook.Codex, SessionID: "new-native-thread"}
+	inbox, err := service.Inbox()
+	if err != nil || len(inbox.Sessions) != 0 {
+		t.Fatalf("registering for a mode change made the session visible before it started: %+v, %v", inbox.Sessions, err)
+	}
+	event := agenthook.Event{Host: agenthook.Codex, Name: agenthook.SessionStart, Source: "startup", SessionID: "new-native-thread", CWD: root}
+	if _, err := handleHook(ctx, cfg, event); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = service.Inbox()
+	if err != nil || len(inbox.Sessions) != 1 || inbox.Sessions[0].Mode != review.NonBlocking || len(inbox.Reviews) != 0 {
+		t.Fatalf("SessionStart did not show the session before its first edit: %+v, %v", inbox, err)
+	}
+	sessionID := inbox.Sessions[0].ID
+	if err := service.CloseSession(ctx, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	event.Source = "compact"
+	if _, err := handleHook(ctx, cfg, event); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = service.Inbox()
+	if err != nil || len(inbox.Sessions) != 0 {
+		t.Fatalf("compaction reopened a closed session: %+v, %v", inbox.Sessions, err)
+	}
+	event.Source = "resume"
+	if _, err := handleHook(ctx, cfg, event); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = service.Inbox()
+	if err != nil || len(inbox.Sessions) != 1 || inbox.Sessions[0].ID != sessionID || inbox.Sessions[0].Mode != review.NonBlocking {
+		t.Fatalf("resuming did not reopen the same session with its saved mode: %+v, %v", inbox.Sessions, err)
+	}
+	modeRequest := httptest.NewRequest(http.MethodPost, "http://localhost/api/sessions/"+sessionID+"/mode", strings.NewReader(`{"mode":"blocking"}`))
+	modeRequest.Header.Set("Origin", "http://localhost")
+	modeResponse := httptest.NewRecorder()
+	service.Browser(http.NotFoundHandler(), review.BrowserAccess{}).ServeHTTP(modeResponse, modeRequest)
+	if modeResponse.Code != http.StatusOK {
+		t.Fatalf("Inbox could not change the mode before the first edit: %d %s", modeResponse.Code, modeResponse.Body)
+	}
+	if mode, err := run(review.NonBlocking); err != nil || mode != review.NonBlocking {
+		t.Fatalf("restore non-blocking: %q, %v", mode, err)
+	}
 	token, err := sessionToken(cfg, event, root)
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +184,7 @@ func TestAgentModeBeforeFirstEdit(t *testing.T) {
 	if mode, err := run(review.Blocking); err != nil || mode != review.Blocking {
 		t.Fatalf("switch back to blocking: %q, %v", mode, err)
 	}
-	inbox, err := service.Inbox()
+	inbox, err = service.Inbox()
 	if err != nil || len(inbox.Sessions) != 1 || inbox.Sessions[0].Mode != review.Blocking {
 		t.Fatalf("Inbox did not reflect the mode change: %+v, %v", inbox.Sessions, err)
 	}

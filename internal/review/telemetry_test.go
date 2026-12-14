@@ -108,6 +108,16 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	if ended.Code != http.StatusOK {
 		t.Fatalf("session end status %d", ended.Code)
 	}
+	startRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/start", strings.NewReader("{}"))
+	startRequest.Header.Set("Authorization", "Bearer "+token)
+	started := httptest.NewRecorder()
+	diag.Handler(s.AgentAPI()).ServeHTTP(started, startRequest)
+	if started.Code != http.StatusOK {
+		t.Fatalf("session start status %d", started.Code)
+	}
+	if err := s.CloseSession(t.Context(), session.ID); err != nil {
+		t.Fatal(err)
+	}
 	request := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews?private-fixture", strings.NewReader(
 		`{"requestId":"r","title":"private-fixture","subagent":"private-fixture subagent","kind":"edit","files":[{"path":"private-fixture.txt","after":"private-fixture"}]}`))
 	request.Header.Set("Authorization", "Bearer "+token)
@@ -168,6 +178,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 		"POST /agent/v1/reviews", "review.intake", "review.lint", "review.storage.write", "review.feedback.wake",
 		"POST /agent/v1/session/name", "review.session.name", "review.session.lookup_title", "review.session.report_title",
 		"POST /agent/v1/session/mode", "review.session.mode",
+		"POST /agent/v1/session/start", "review.session.start",
 		"POST /api/sessions/{id}/close", "POST /agent/v1/session/end", "review.session.close",
 	} {
 		if !found[name] {

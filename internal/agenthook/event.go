@@ -32,6 +32,7 @@ type Event struct {
 	Host           Host            `json:"-"`
 	Name           string          `json:"hook_event_name"`
 	SessionID      string          `json:"session_id"`
+	Source         string          `json:"source"`
 	SessionTitle   json.RawMessage `json:"session_title"`
 	AgentID        json.RawMessage `json:"agent_id"`
 	AgentType      json.RawMessage `json:"agent_type"`

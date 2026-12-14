@@ -23,6 +23,12 @@ New items SHALL appear in that window without opening another tab or replacing t
 - **THEN** the Inbox hides the matching session once it has no reviews awaiting decisions
 - **AND** its review history, feedback, and settings remain available if it submits another review
 
+#### Scenario: Set review mode at session start
+
+- **WHEN** ReviewHatch receives an authenticated session-start event for a new or resumed session
+- **THEN** the session appears in the Inbox before its first review
+- **AND** the reviewer can change its review mode from the session menu
+
 #### Scenario: Multiple agents submit changes
 
 - **WHEN** two agent sessions submit changes while a review is open

@@ -101,6 +101,11 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	if err := registerHook(ctx, client, event, root); err != nil {
 		return response, brokerFailure("session registration", err)
 	}
+	if event.Name == agenthook.SessionStart && event.Source != "compact" {
+		if err := client.send(ctx, "session/start", struct{}{}, nil); err != nil && !errors.Is(err, agentStatus(http.StatusNotFound)) {
+			return response, brokerFailure("session start", err)
+		}
+	}
 	if event.Name == agenthook.SessionEnd {
 		if err := client.send(ctx, "session/end", struct{}{}, nil); err != nil {
 			return response, brokerFailure("session close", err)

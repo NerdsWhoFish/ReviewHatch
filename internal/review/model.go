@@ -32,6 +32,7 @@ type Session struct {
 	Mode             string    `json:"mode"`
 	CreatedAt        time.Time `json:"createdAt,omitzero"`
 	Hidden           bool      `json:"hidden,omitempty"`
+	Started          bool      `json:"started,omitempty"`
 	QuestionActivity bool      `json:"questionActivity,omitempty"`
 	Capabilities     []string  `json:"capabilities,omitempty"`
 	Root             string    `json:"root,omitempty"`
@@ -45,6 +46,7 @@ func (s Session) public() Session {
 	s.NativeTitle, s.ExplicitName = "", ""
 	s.Credential, s.Root, s.NativeID = "", "", ""
 	s.CreatedAt = time.Time{}
+	s.Started = false
 	s.QuestionActivity = false
 	return s
 }
