@@ -3,6 +3,7 @@ package review
 import (
 	"bufio"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -102,6 +103,44 @@ func TestBrowserAndAgentTrustBoundaries(t *testing.T) {
 	agent.ServeHTTP(resp, req)
 	if resp.Code != http.StatusForbidden {
 		t.Fatalf("agent endpoint accepted browser request: %d", resp.Code)
+	}
+}
+
+func TestWildcardBrowserUsesConnectionAddress(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	session := newTestAgent(t, s, "a")
+	browser := s.Browser(http.NotFoundHandler(), BrowserAccess{ListenAddress: netip.IPv4Unspecified()})
+	modePath := "/api/sessions/" + session.ID + "/mode"
+	for _, tc := range []struct {
+		method, local, host, path, origin string
+		status                            int
+	}{
+		{http.MethodGet, "192.168.1.20", "192.168.1.20", "/api/inbox", "", http.StatusOK},
+		{http.MethodGet, "192.168.1.21", "192.168.1.21", "/api/inbox", "", http.StatusOK},
+		{http.MethodGet, "192.168.1.21", "192.168.1.20", "/api/inbox", "", http.StatusForbidden},
+		{http.MethodGet, "192.168.1.21", "example.test", "/api/inbox", "", http.StatusForbidden},
+		{http.MethodGet, "192.168.1.21", "localhost", "/api/inbox", "", http.StatusForbidden},
+		{http.MethodGet, "", "192.168.1.21", "/api/inbox", "", http.StatusForbidden},
+		{http.MethodGet, "203.0.113.1", "203.0.113.1", "/api/inbox", "", http.StatusForbidden},
+		{http.MethodGet, "127.0.0.1", "localhost", "/api/inbox", "", http.StatusOK},
+		{http.MethodPost, "192.168.1.21", "192.168.1.21", modePath, "http://192.168.1.21:41871", http.StatusOK},
+		{http.MethodPost, "192.168.1.21", "192.168.1.21", modePath, "http://192.168.1.20:41871", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(tc.method, "http://"+tc.host+":41871"+tc.path, strings.NewReader(`{"mode":"non-blocking"}`))
+		req.Header.Set("Origin", tc.origin)
+		if tc.local != "" {
+			local := net.TCPAddrFromAddrPort(netip.MustParseAddrPort(tc.local + ":41871"))
+			req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, local))
+		}
+		resp := httptest.NewRecorder()
+		browser.ServeHTTP(resp, req)
+		if resp.Code != tc.status {
+			t.Errorf("wildcard %s host %s via %q with origin %q: status %d, want %d", tc.method, tc.host, tc.local, tc.origin, resp.Code, tc.status)
+		}
 	}
 }
 

@@ -49,6 +49,18 @@ func TestLoadInboxAppearance(t *testing.T) {
 	}
 }
 
+func TestLoadIPv4WildcardAddress(t *testing.T) {
+	path := filepath.Join(t.TempDir(), fileName)
+	writeConfig(t, path, "listen:\n  address: 0.0.0.0\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen.Address != "0.0.0.0" {
+		t.Fatalf("listen.address = %q, want 0.0.0.0", cfg.Listen.Address)
+	}
+}
+
 func TestLoadProfilesAndEnvironmentOverrides(t *testing.T) {
 	t.Setenv("REVIEWHATCH_PORT", "34567")
 	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "http://127.0.0.1:4318")
@@ -101,7 +113,7 @@ func TestLoadRejectsInvalidConfigWithoutEchoingValues(t *testing.T) {
 		"value":     {"listen:\n  port: [private-secret]\n", "line 2"},
 		"port":      {"listen:\n  port: private-secret\n", "listen.port"},
 		"hostname":  {"listen:\n  address: private-secret\n", "listen.address"},
-		"wildcard":  {"listen:\n  address: 0.0.0.0\n", "listen.address"},
+		"wildcard":  {"listen:\n  address: '::'\n", "listen.address"},
 		"public-ip": {"listen:\n  address: 8.8.8.8\n", "listen.address"},
 		"limit-low": {"inbox:\n  recent_activity_limit: -1\n", "inbox.recent_activity_limit"},
 		"limit-big": {"inbox:\n  recent_activity_limit: 1001\n", "inbox.recent_activity_limit"},

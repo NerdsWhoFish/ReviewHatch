@@ -40,7 +40,13 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	inboxURL := "http://" + listener.Addr().String()
+	bound := listener.Addr().(*net.TCPAddr).AddrPort()
+	address := bound.Addr().Unmap()
+	inboxAddress := address
+	if address == netip.IPv4Unspecified() {
+		inboxAddress = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	}
+	inboxURL := "http://" + netip.AddrPortFrom(inboxAddress, bound.Port()).String()
 	if _, err := os.Lstat(cfg.PromptsDir); errors.Is(err, os.ErrNotExist) {
 		if err := (prompts.Library{Dir: cfg.PromptsDir}).Seed(); err != nil {
 			return err
@@ -116,7 +122,6 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 		defer func() { _ = remote.Close() }()
 		start(remote, service.Browser(frontend, review.BrowserAccess{ProxyOrigin: origin}))
 	}
-	address := netip.MustParseAddr(cfg.Listen.Address)
 	start(listener, service.Browser(frontend, review.BrowserAccess{ListenAddress: address}))
 	start(agent, service.AgentAPI())
 	group.Go(func() error {
@@ -133,7 +138,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	if !address.IsLoopback() {
 		access = "trusted_lan"
 	}
-	logger.Info("ReviewHatch is listening", "url", inboxURL, "access", access)
+	logger.Info("ReviewHatch is listening", "url", inboxURL, "listen_address", listener.Addr().String(), "access", access)
 	return group.Wait()
 }
 

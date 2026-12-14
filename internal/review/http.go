@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -89,7 +90,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 				return
 			}
 			origin = remote.String()
-		} else if !directBrowserHost(r.Host, access.ListenAddress) {
+		} else if !directBrowserHost(r, access.ListenAddress) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -101,8 +102,18 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 	})
 }
 
-func directBrowserHost(host string, address netip.Addr) bool {
-	requestURL := url.URL{Host: host}
+func directBrowserHost(r *http.Request, address netip.Addr) bool {
+	if address == netip.IPv4Unspecified() {
+		local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+		if !ok {
+			return false
+		}
+		address = local.AddrPort().Addr().Unmap()
+		if !address.Is4() || (!address.IsLoopback() && !address.IsPrivate()) {
+			return false
+		}
+	}
+	requestURL := url.URL{Host: r.Host}
 	name := requestURL.Hostname()
 	if !address.IsValid() {
 		return name == "127.0.0.1" || name == "localhost"

@@ -19,7 +19,11 @@ func Listen(host, port string) (net.Listener, error) {
 	}
 
 	address := net.JoinHostPort(host, strconv.FormatUint(number, 10))
-	listener, err := net.Listen("tcp", address)
+	network := "tcp"
+	if host == "0.0.0.0" {
+		network = "tcp4"
+	}
+	listener, err := net.Listen(network, address)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", address, err)
 	}

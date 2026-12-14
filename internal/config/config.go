@@ -205,8 +205,8 @@ func yamlError(err error) error {
 
 func (cfg *Config) validate() error {
 	ip, err := netip.ParseAddr(cfg.Listen.Address)
-	if err != nil || ip.Zone() != "" || ip.Is4In6() || (!ip.IsLoopback() && !ip.IsPrivate()) {
-		return errors.New("listen.address: expected a loopback or private IP address")
+	if err != nil || ip.Zone() != "" || ip.Is4In6() || (!ip.IsLoopback() && !ip.IsPrivate() && ip != netip.IPv4Unspecified()) {
+		return errors.New("listen.address: expected a loopback or private IP address, or 0.0.0.0")
 	}
 	cfg.Listen.Address = ip.String()
 	if _, err := strconv.ParseUint(cfg.Listen.Port, 10, 16); err != nil {

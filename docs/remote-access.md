@@ -4,15 +4,17 @@ Each agent host can serve its own Inbox. The browser listener binds to loopback 
 
 ## Direct HTTP on a trusted LAN
 
-Set `listen.address` to the host's private IPv4 address or IPv6 unique local address.
+Set `listen.address` to `0.0.0.0` to keep the same configuration when the host's LAN IPv4 address changes.
 
 ```yaml
 listen:
-  address: 192.168.1.20
+  address: 0.0.0.0
   port: 41871
 ```
 
-Run `reviewhatch config check`, restart the server, and open the logged URL from the other device. Use the configured IP in the browser URL. Direct HTTP grants anyone who can reach the listener access to review contents and decisions, so choose this only on a trusted LAN. Keep the listener on loopback and use the authenticated proxy below when you need authentication or encryption.
+Run `reviewhatch config check` and restart the server. From the host, open the logged loopback URL. From another device, open the host's current private IPv4 address and configured port, such as `http://192.168.1.20:41871`. The wildcard binds every IPv4 interface and serves the Inbox on matching loopback and private IPv4 addresses. A browser bookmark still needs the host's current IP.
+
+To bind one interface, set `listen.address` to the host's private IPv4 address or IPv6 unique local address. Direct HTTP grants anyone who can reach an allowed address access to review contents and decisions, so choose this only on a trusted LAN. Keep the listener on loopback and use the authenticated proxy below when you need authentication or encryption.
 
 ## Authenticated HTTPS through a reverse proxy
 

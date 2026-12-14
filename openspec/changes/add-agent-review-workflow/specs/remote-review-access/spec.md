@@ -25,12 +25,19 @@ The authenticated HTTPS entry point SHALL authorize requests before they can acc
 ### Requirement: Opt-in direct access on a trusted LAN
 
 ReviewHatch SHALL allow an operator to bind the browser listener to a specified private IP for direct HTTP on a trusted LAN. Direct browser requests SHALL use the configured host, and browser writes SHALL use the same origin.
+When configured with `0.0.0.0`, the browser listener SHALL bind all IPv4 interfaces and accept requests whose host matches the connection's private or loopback IPv4 destination. It MAY accept `localhost` for a loopback destination.
 
 #### Scenario: Enable direct LAN access
 
 - **WHEN** the operator configures a private IP address and restarts ReviewHatch
 - **THEN** the Inbox is reachable over HTTP on that IP
 - **AND** the agent API remains on its private socket
+
+#### Scenario: Use the same configuration after a LAN address change
+
+- **WHEN** the configured listener is `0.0.0.0` and the host acquires a new private IPv4 address
+- **THEN** the Inbox accepts requests at the new address without a configuration change
+- **AND** browser writes still require the same origin
 
 ### Requirement: Host and role isolation
 

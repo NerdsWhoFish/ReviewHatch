@@ -15,7 +15,7 @@ ReviewHatch serves the browser locally and offers authenticated HTTPS through a 
 
 ## Decision outcome
 
-Allow `listen.address` to bind one loopback or private IP. Default to IPv4 loopback. For direct HTTP, accept browser requests for the configured host and require the exact browser origin for writes. Continue supporting authenticated HTTPS over the private browser socket and keep the agent API on its own Unix socket.
+~~Allow `listen.address` to bind one loopback or private IP.~~ [IPv4 wildcard decision](0002-allow-ipv4-wildcard-listener.md#decision-outcome) Default to IPv4 loopback. For direct HTTP, ~~accept browser requests for the configured host and~~ [IPv4 wildcard decision](0002-allow-ipv4-wildcard-listener.md#decision-outcome) require the exact browser origin for writes. Continue supporting authenticated HTTPS over the private browser socket and keep the agent API on its own Unix socket.
 
 ### Consequences
 

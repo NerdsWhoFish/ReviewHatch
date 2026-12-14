@@ -1,6 +1,6 @@
 # This file lists ReviewHatch's built-in defaults.
 ---
-# Use the host's private IP address to allow direct access on a trusted LAN.
+# Use a private IP address or 0.0.0.0 for direct access on a trusted LAN.
 listen:
   address: 127.0.0.1
   port: 41871

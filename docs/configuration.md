@@ -17,7 +17,7 @@ Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Exi
 
 ## Browser listener
 
-ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remote-access.md#direct-http-on-a-trusted-lan) to the host's private IP to opt into direct LAN access. Use `listen.port` to change the port. `REVIEWHATCH_PORT` overrides the configured port, and `0` lets the OS pick an available port.
+ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remote-access.md#direct-http-on-a-trusted-lan) to a private IP or `0.0.0.0` to opt into direct LAN access. Use `listen.port` to change the port. `REVIEWHATCH_PORT` overrides the configured port, and `0` lets the OS pick an available port.
 
 ## Inbox
 
