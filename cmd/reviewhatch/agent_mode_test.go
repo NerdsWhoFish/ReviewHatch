@@ -18,6 +18,54 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/server"
 )
 
+func TestConfiguredDefaultModeForNewSessions(t *testing.T) {
+	root := t.TempDir()
+	conf := filepath.Join(root, "reviewhatch.yaml")
+	open := func(t *testing.T, mode string) *review.Service {
+		t.Helper()
+		body := "agent:\n  default_mode: " + mode + "\ntrusted_projects: [" + root + "]\n"
+		if err := os.WriteFile(conf, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service, err := review.OpenService(cfg.DataDir, reviewOperations(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := service.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return service
+	}
+	checkMode := func(t *testing.T, service *review.Service, session, want string) {
+		t.Helper()
+		registered, err := service.Register(strings.Repeat(session, 8), review.Registration{
+			Agent: "test-adapter", NativeID: session, Name: session, Root: root,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if registered.Mode != want {
+			t.Fatalf("session %q has mode %q, want %q", session, registered.Mode, want)
+		}
+	}
+	if !t.Run("blocking startup", func(t *testing.T) {
+		checkMode(t, open(t, review.Blocking), "first", review.Blocking)
+	}) {
+		return
+	}
+	t.Run("non-blocking restart", func(t *testing.T) {
+		service := open(t, review.NonBlocking)
+		checkMode(t, service, "second", review.NonBlocking)
+		checkMode(t, service, "first", review.Blocking)
+	})
+}
+
 func TestAgentModeBeforeFirstEdit(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "rh-mode-")
 	if err != nil {

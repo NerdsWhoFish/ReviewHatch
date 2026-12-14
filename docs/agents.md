@@ -101,6 +101,8 @@ ReviewHatch uses the `session_title` field when Claude sends it through `Session
 
 ## Set a session's review mode
 
+Set [`agent.default_mode`](configuration.md#default-review-mode) in YAML to choose the starting mode for new sessions.
+
 Run the command from the agent's trusted project with the ReviewHatch server running.
 
 ```sh

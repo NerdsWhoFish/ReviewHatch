@@ -2,6 +2,19 @@
 
 Run `reviewhatch setup` for a starter configuration. Settings are read when the server starts. Prompts are read when an event is delivered, so Markdown edits take effect without restarting the server.
 
+## Default review mode
+
+Set the starting mode for new agent sessions in `~/.config/reviewhatch/reviewhatch.yaml` or the file passed to `--config`.
+
+```yaml
+agent:
+  default_mode: non-blocking
+```
+
+`blocking` is the default and waits for human approval after required checks pass. `non-blocking` releases the edit as soon as required checks pass.
+
+Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewhatch agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
+
 ## Inbox
 
 ```yaml

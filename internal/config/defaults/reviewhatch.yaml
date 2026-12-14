@@ -12,6 +12,7 @@ telemetry:
   # browser_environment: local
 
 agent:
+  # Start new sessions in blocking or non-blocking mode.
   default_mode: blocking
   review_git_worktrees: false
   trust_all_directories: false
