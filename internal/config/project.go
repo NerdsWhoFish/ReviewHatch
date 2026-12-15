@@ -103,6 +103,11 @@ func loadProject(directory string, base Project) (Project, error) {
 		}
 	}
 	if overlay.Linters != nil {
+		for _, profile := range *overlay.Linters {
+			if profile.GoBuildCache != "" {
+				return Project{}, errors.New("goBuildCache belongs in the operator lint configuration")
+			}
+		}
 		base.Linters = *overlay.Linters
 	}
 	if overlay.LanguageServers != nil {

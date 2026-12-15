@@ -200,7 +200,7 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 		return failure("timeout", fmt.Sprintf("Timed out after %s. Adjust timeoutSeconds or narrow the check's scope.", timeout), ctx.Err())
 	}
 	command := lintCommand(profile, files)
-	cmd, cleanup, err := isolatedCommand(ctx, tree, root, command, profile.RuntimePaths, profile.GoModuleCache)
+	cmd, cleanup, err := isolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextFailure()

@@ -13,6 +13,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const toolOutputLimit = 2 << 20
@@ -35,13 +38,18 @@ func toolTimeout(seconds int) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, goModuleCache string) (*exec.Cmd, func(), error) {
+type goCaches struct {
+	modules string
+	build   string
+}
+
+func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, caches goCaches) (*exec.Cmd, func(), error) {
 	select {
 	case toolSlots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	}
-	cmd, cleanup, err := newIsolatedCommand(ctx, source, cwd, command, runtimePaths, goModuleCache)
+	cmd, cleanup, err := newIsolatedCommand(ctx, source, cwd, command, runtimePaths, caches)
 	if err != nil {
 		<-toolSlots
 		return nil, nil, err
@@ -54,7 +62,7 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 
 // newIsolatedCommand grants read access to the frozen tree and named runtimes.
 // Writable storage and HOME belong to this invocation alone.
-func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, goModuleCache string) (*exec.Cmd, func(), error) {
+func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, caches goCaches) (*exec.Cmd, func(), error) {
 	executable, err := filepath.EvalSymlinks(command[0])
 	if err != nil {
 		return nil, nil, toolSetupError("The configured executable is unavailable. Check the command setting on the broker host.")
@@ -98,19 +106,29 @@ func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtim
 		}
 	}
 	var moduleCache string
-	if goModuleCache != "" {
-		moduleCache, err = filepath.EvalSymlinks(goModuleCache)
+	if caches.modules != "" {
+		moduleCache, err = filepath.EvalSymlinks(caches.modules)
 		if err != nil {
 			cleanup()
 			return nil, nil, toolSetupError("The configured Go module cache is unavailable. Check goModuleCache on the broker host.")
 		}
 		info, statErr := os.Stat(moduleCache)
-		if statErr != nil || !info.IsDir() || broadRuntime(goModuleCache, home) || broadRuntime(moduleCache, home) {
+		if statErr != nil || !info.IsDir() || broadRuntime(caches.modules, home) || broadRuntime(moduleCache, home) {
 			cleanup()
 			return nil, nil, toolSetupError("The configured Go module cache must be a specific directory. Check goModuleCache.")
 		}
-		readable = append(readable, goModuleCache, moduleCache)
+		readable = append(readable, caches.modules, moduleCache)
 	}
+
+	buildEnv, buildPaths, err := sandboxGoBuildCache(caches.build, home, scratch)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	if caches.build != "" {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.lint.go_build_cache.enabled", len(buildEnv) != 0))
+	}
+	readable = append(readable, buildPaths...)
 
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -140,6 +158,7 @@ func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtim
 	if moduleCache != "" {
 		cmd.Env = append(cmd.Env, "GOMODCACHE="+moduleCache)
 	}
+	cmd.Env = append(cmd.Env, buildEnv...)
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {

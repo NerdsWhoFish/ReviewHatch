@@ -13,6 +13,7 @@ type LintProfile struct {
 	Files              []string          `yaml:"files"`
 	RuntimePaths       []string          `yaml:"runtimePaths"`
 	GoModuleCache      string            `yaml:"goModuleCache"`
+	GoBuildCache       string            `yaml:"goBuildCache"`
 	RootMarkers        []string          `yaml:"rootMarkers"`
 	RequireRootMarker  bool              `yaml:"requireRootMarker"`
 	TimeoutSeconds     int               `yaml:"timeoutSeconds"`
@@ -57,6 +58,9 @@ func ValidateProfiles(lints []LintProfile, servers []LSPProfile) error {
 		}
 		if p.GoModuleCache != "" && !absolutePath(p.GoModuleCache) {
 			return fmt.Errorf("linters[%d]: goModuleCache must be an absolute directory", index)
+		}
+		if p.GoBuildCache != "" && !absolutePath(p.GoBuildCache) {
+			return fmt.Errorf("linters[%d]: goBuildCache must be an absolute directory", index)
 		}
 		if err := lintOptions(p); err != nil {
 			return fmt.Errorf("linters[%d]: %w", index, err)

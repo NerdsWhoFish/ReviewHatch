@@ -8,10 +8,17 @@ import (
 	"syscall"
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/cli"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 	"go.opentelemetry.io/otel"
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == reviewtools.GoBuildCacheCommand {
+		if err := reviewtools.RunGoBuildCache(os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {
 		logger.Warn("OpenTelemetry reported an error")

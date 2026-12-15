@@ -292,7 +292,7 @@ type lspClient struct {
 }
 
 func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, root string, profile LSPProfile) (*lspClient, func(), error) {
-	command, cleanup, err := newIsolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, profile.GoModuleCache)
+	command, cleanup, err := newIsolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache})
 	if err != nil {
 		return nil, nil, err
 	}
