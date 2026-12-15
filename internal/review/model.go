@@ -222,5 +222,6 @@ type Inbox struct {
 	Reviews             []Summary         `json:"reviews"`
 	RecentActivityLimit int               `json:"recentActivityLimit"`
 	ReviewSound         bool              `json:"reviewSound"`
+	WrapLines           bool              `json:"wrapLines"`
 	Theme               ThemeSettings     `json:"theme"`
 }

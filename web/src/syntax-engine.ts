@@ -37,6 +37,8 @@ const tokenKinds = new Map(Object.entries({
 
 type SyntaxNode = ReturnType<typeof refractor.highlight>['children'][number]
 
+export class SyntaxTokenLimit extends Error {}
+
 export function highlightSyntax({ language, source }: SyntaxRequest): SyntaxLines {
   if (!refractor.registered(language)) return []
   const rows: SyntaxLines = []
@@ -62,7 +64,7 @@ export function highlightSyntax({ language, source }: SyntaxRequest): SyntaxLine
       }
       const end = column + text.length
       if (parentKind && end > column) {
-        if (++tokenCount > 50_000) throw new RangeError('Syntax token limit exceeded')
+        if (++tokenCount > 50_000) throw new SyntaxTokenLimit('Syntax token limit exceeded')
         const tokens = rows[row] ??= []
         tokens.push({ start: column, end, kind: parentKind })
       }

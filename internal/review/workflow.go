@@ -16,6 +16,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+const EditQuestionEvent = "edit_question"
+
 func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal) (Verdict, error) {
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
@@ -56,7 +58,7 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 		if err != nil {
 			return Verdict{}, err
 		}
-		if current.Status != Linting && current.Status != Pending {
+		if current.Status != Linting && (current.Status != Pending || current.Detached) {
 			if ctx.Err() != nil {
 				return Verdict{}, ctx.Err()
 			}
@@ -327,6 +329,18 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 				return ErrInvalid
 			}
 			event = "feedback"
+		case "ask_agent":
+			if item.Status != Pending || item.Kind != "edit" {
+				return ErrConflict
+			}
+			if len(verdict.Comments) == 0 {
+				return ErrInvalid
+			}
+			// The edit hook must return before the same turn can answer.
+			item.Detached = true
+			item.Reason = "The agent can answer your question. This edit is still awaiting a decision."
+			event = EditQuestionEvent
+			span.SetAttributes(attribute.String("reviewhatch.action", event))
 		default:
 			return ErrInvalid
 		}
@@ -380,7 +394,8 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		var selected Delivery
 		err = each(tx, deliveries, func(delivery Delivery) error {
 			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
-				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational") {
+				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational" || delivery.Event == EditQuestionEvent) &&
+				(selected.ID == "" || delivery.CreatedAt.Before(selected.CreatedAt)) {
 				selected = delivery
 			}
 			return nil
@@ -567,12 +582,7 @@ func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (
 		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
 		return nil, ErrConflict
 	}
-	var session Session
-	err = s.db.View(func(tx *bolt.Tx) error {
-		var err error
-		session, err = get[Session](tx, sessions, item.SessionID)
-		return err
-	})
+	session, err := s.reviewOwner(item.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -593,14 +603,19 @@ func (s *Service) Source(ctx context.Context, id, revision, side, path string) (
 		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
 		return "", ErrConflict
 	}
-	var session Session
-	err = s.db.View(func(tx *bolt.Tx) error {
-		var err error
-		session, err = get[Session](tx, sessions, item.SessionID)
-		return err
-	})
+	session, err := s.reviewOwner(item.SessionID)
 	if err != nil {
 		return "", err
 	}
 	return s.ops.ReadSource(ctx, session, item, side, path)
+}
+
+func (s *Service) reviewOwner(id string) (Session, error) {
+	var session Session
+	err := s.db.View(func(tx *bolt.Tx) error {
+		var err error
+		session, err = get[Session](tx, sessions, id)
+		return err
+	})
+	return session, err
 }

@@ -221,6 +221,53 @@ func TestGateNeverReleasesViolationsFailuresOrStaleBaseline(t *testing.T) {
 	}
 }
 
+func TestEditQuestionEndsHookAndPreservesPendingReview(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot: filepath.Abs,
+		Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
+			return delivery.Event + ": " + delivery.Comments[0].Body, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	owner := newTestAgent(t, s, "a")
+	wrongOwner := newTestAgent(t, s, "b")
+	proposal := testProposal()
+	proposal.ReserveFeedback = true
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reply := submitAsync(ctx, s, owner, proposal)
+	pending := awaitReview(t, s, owner.ID, Pending)
+	result, err := s.Decide(ctx, pending.ID, Decision{
+		Revision: pending.Revision, Action: "ask_agent", Comments: []Comment{{Body: "Why this approach?"}},
+	})
+	if err != nil || result.Status != Pending || !result.Detached || len(result.Annotations) != 1 {
+		t.Fatalf("question changed review decision: %+v (%v)", result, err)
+	}
+	select {
+	case submitted := <-reply:
+		verdict := submitted.verdict
+		if submitted.err != nil || verdict.Released || verdict.Status != Pending || verdict.FeedbackID == "" {
+			t.Fatalf("question released the patch or lost feedback: %+v", submitted)
+		}
+		if _, err := s.ClaimFeedback(ctx, wrongOwner, verdict.FeedbackID); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("unrelated session could claim the question: %v", err)
+		}
+		feedback, err := s.ClaimFeedback(ctx, owner, verdict.FeedbackID)
+		if err != nil || feedback.Text != "edit_question: Why this approach?" {
+			t.Fatalf("edit hook did not receive the question: %+v (%v)", feedback, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("question did not release the waiting hook")
+	}
+	approval, err := s.Decide(ctx, pending.ID, Decision{Revision: pending.Revision, Action: "approve"})
+	if err != nil || approval.Status != Approved {
+		t.Fatalf("could not approve after the question: %+v (%v)", approval, err)
+	}
+}
+
 func TestAsynchronousMarkdownAnnotations(t *testing.T) {
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
 	if err != nil {

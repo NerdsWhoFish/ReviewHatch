@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
 import { errorMessage, githubSourceURL, post, request, reviewURL, statusTitle } from './review-api'
-import { fileSelections, hunksForDiff, lineCount, linesForDiff, selectedRow } from './diff'
+import { fileSelections, hunksForDiff, lineCount, reviewDiff, selectedRow } from './diff'
 import type { Hunk, Line, LineSelection } from './diff'
 import { CodeNavigation } from './code-navigation'
 import { FileOutline } from './file-outline'
@@ -19,7 +19,7 @@ import { LintFindings } from './review-lint'
 import { anchorText, AnnotationCard, commentLocation, CommentEditor, DraftNote, InlineNotes, PostedNotes, sameCommentStart } from './review-inline-notes'
 import type { Draft, Editor, NoteActions } from './review-inline-notes'
 import { useCommentDrag } from './use-comment-drag'
-import { SyntaxText, useSyntax } from './syntax'
+import { SyntaxLimitNotice, SyntaxText, useSyntax } from './syntax'
 import type { SyntaxLines, SyntaxToken } from './syntax-language'
 import './review-commenting.css'
 
@@ -198,7 +198,7 @@ interface FileReviewProps {
 
 function FileReview({ file, previousPath, comments, findings, notes, onInspect, selected, layoutSelection, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
-  const lines = useMemo(() => linesForDiff(file.before, file.after), [file.before, file.after])
+  const { lines, lineLimited, inlineLimited } = useMemo(() => reviewDiff(file.before, file.after), [file.before, file.after])
   const oldSyntax = useSyntax(previousPath ?? file.path, file.before)
   const newSyntax = useSyntax(file.path, file.after)
   const anchors = new Set<string>()
@@ -225,6 +225,9 @@ function FileReview({ file, previousPath, comments, findings, notes, onInspect, 
 
   return (
     <div className="diff-content" ref={visible}>
+      <SyntaxLimitNotice limits={[oldSyntax?.limit, newSyntax?.limit]} />
+      {lineLimited && <p className="review-file-detail" role="status">Showing whole-file changes because the line diff reached its limit.</p>}
+      {!lineLimited && inlineLimited && <p className="review-file-detail" role="status">Some inline change highlights were skipped because the diff reached its limit.</p>}
       {hunks.length === 0 && <p className="diff-empty">{file.after === null ? 'Empty file removed.' : 'Empty file.'}</p>}
       {hunks.map(hunk => (
         hunk.omitted && !expanded.has(hunk.key)
@@ -233,7 +236,7 @@ function FileReview({ file, previousPath, comments, findings, notes, onInspect, 
           </button>
           : <LineHunk key={hunk.key} hunk={hunk} path={file.path} comments={comments} selected={selected}
             findings={findings?.byLine} notes={notes} onInspect={onInspect} destination={destination}
-            syntax={{ old: oldSyntax, new: newSyntax }} />
+            syntax={{ old: oldSyntax?.lines, new: newSyntax?.lines }} />
       ))}
     </div>
   )
@@ -299,6 +302,7 @@ function MarkdownReview({ text, annotations, findings, notes, destination, selec
   return (
     <div className="diff-frame">
       <div className="file-label">Markdown attachment</div>
+      <SyntaxLimitNotice limits={[syntax?.limit]} />
       <LintFindings findings={findings?.unlocated} />
       <div className="markdown-lines" data-comment-group="" ref={visible}>
         {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ page: page - 1, destination })}>Show preceding lines</button>}
@@ -312,7 +316,7 @@ function MarkdownReview({ text, annotations, findings, notes, destination, selec
               <div className="markdown-line" data-selected={highlighted || undefined}
                 data-comment-range={highlighted && selected?.endLine !== undefined || undefined}>
                 <LineNumber target={target} label={`Comment on document line ${line}`} notes={notes} />
-                <code><SyntaxText text={body || ' '} tokens={syntax?.[line - 1]} /></code>
+                <code><SyntaxText text={body || ' '} tokens={syntax?.lines?.[line - 1]} /></code>
               </div>
               <LintFindings findings={findings?.byLine.get(line)} inline />
               <InlineNotes notes={notes} annotations={annotations} after={target} />
@@ -367,6 +371,7 @@ function SnapshotSource({ review, location, onInspect }: {
         <code>{path}</code><span className="source-label">{side === 'old' ? 'Before' : 'After'} snapshot</span>
       </div>
       {error && <p className="notice" role="alert">{error}</p>}
+      <SyntaxLimitNotice limits={[syntax?.limit]} />
       {!error && content === undefined && <p className="diff-empty" role="status">Loading source…</p>}
       {content !== undefined && <div className="diff-content">
         {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ location, page: page - 1 })}>
@@ -380,7 +385,7 @@ function SnapshotSource({ review, location, onInspect }: {
               data-code-path={source?.navigationAvailable ? path : undefined} data-code-side={side}
               data-code-line={source?.navigationAvailable ? number : undefined}>
               <span className="line-number">{number}</span>
-              <code><CodeSymbols text={body || ' '} tokens={syntax?.[number - 1]}
+              <code><CodeSymbols text={body || ' '} tokens={syntax?.lines?.[number - 1]}
                 onInspect={source?.navigationAvailable ? (column, symbol) => onInspect({ path, side, line: number, column }, symbol) : undefined} /></code>
               {source?.navigationAvailable && <span data-line-actions="" />}
             </div>
@@ -431,6 +436,8 @@ function GitHubDiscussion({ review, sessionLabel, backTo }: { review: Review; se
 
 type ReviewPanelProps = {
   review: Review
+  wrapLines: boolean
+  onWrapLinesChange: (wrap: boolean) => void
   sessionLabel: string | undefined
   sessionAgent?: string
   backTo: string
@@ -442,7 +449,7 @@ export function ReviewPanel(props: ReviewPanelProps) {
   return props.review.pullRequest?.discussionOnly ? <GitHubDiscussion {...props} /> : <FileReviewPanel {...props} />
 }
 
-function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete }: ReviewPanelProps) {
+function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete, wrapLines, onWrapLinesChange }: ReviewPanelProps) {
   const storageKey = `reviewhatch:draft:${JSON.stringify([review.id, review.revision])}`
   const [draft, setDraft] = useState(() => readDraft(storageKey))
   const tree = useMemo(() => buildReviewFileTree(review.files ?? []), [review.files])
@@ -492,6 +499,10 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
   const advisoryFailure = pullRequest?.toolError ?? (isPullRequest && review.check === 'failed' ? review.reason : undefined)
   const discussionNotice = githubDiscussionNotice(pullRequest?.discussionStatus)
   const canComment = pending || canSendFeedback
+  const queuedDecision = busy === 'approve' || busy === 'request_changes'
+  const displayedStatus = busy === 'approve' ? 'approved' : busy === 'request_changes' ? 'denied' : review.status
+  const displayedLabel = busy === 'approve' ? (isPullRequest ? 'Marked reviewed' : 'Approved')
+    : busy === 'request_changes' ? 'Changes requested' : statusTitle(displayedStatus, undefined, review.kind)
   const drag = useCommentDrag(lastLine, finishCommentDrag)
 
   useEffect(() => {
@@ -815,7 +826,8 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
   }
   const inlineDrafts = draft.comments.filter(note => commentLocation(note) !== null)
   return (
-    <article className="review" aria-label="Selected review" style={{ '--gutter-digits': gutterDigits } as React.CSSProperties}>
+    <article className="review" aria-label="Selected review" data-nowrap={!wrapLines || undefined}
+      style={{ '--gutter-digits': gutterDigits } as React.CSSProperties}>
       <LineCodeActions container={source} id={review.id} revision={review.revision} inspect={inspect} />
       <header className="review-header">
         <div className="review-links">
@@ -825,10 +837,14 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
         <div className="review-meta">
           {sessionLabel && <span>{sessionLabel}</span>}
           {review.subagent && <span>Subagent · {review.subagent}</span>}
-          <span className="status-badge" data-status={review.status}>{statusTitle(review.status, undefined, review.kind)}</span>
+          <span className="status-badge" data-status={displayedStatus} role="status">
+            {displayedLabel}{queuedDecision ? ' · Saving…' : ''}
+          </span>
           {isPullRequest && <span>Local review</span>}
           {pullRequestURL && <a className="review-github-link" href={pullRequestURL} target="_blank" rel="noreferrer">View pull request</a>}
           {review.deliveryStatus && <span className="delivery" role="status">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
+          {(file || review.kind === 'markdown') && <button className="text-button" type="button" aria-pressed={wrapLines}
+            onClick={() => onWrapLinesChange(!wrapLines)}>Wrap lines</button>}
         </div>
         <h2 ref={title} tabIndex={-1}>{review.title || 'Untitled review'}</h2>
         {review.reason && review.reason !== advisoryFailure && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
@@ -855,6 +871,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
           <div className="review-changes" id="review-changes-view" hidden={Boolean(snapshot)}
             role={sourceTabs.length ? 'tabpanel' : undefined} aria-labelledby={sourceTabs.length ? sourceTabID(null) : undefined}>
             {advisoryFailure && <p className="notice review-advisory" role="status">{advisoryFailure}</p>}
+            {review.navigationLimited && <p className="review-file-detail" role="status">Code navigation may be incomplete. Some supporting source was skipped when preparing this snapshot.</p>}
             <LintFindings findings={findings.unlocated} />
             {pullRequest && !file && <section className="diff-frame review-file-section" aria-label="Changed file">
               <h3 className="file-label"><code>{pullRequest.path}</code></h3>
@@ -915,7 +932,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
               ? <>
                 <button className="button" type="button" onClick={() => void submit('approve')} disabled={busy !== null || editing}>{busy === 'approve' ? (isPullRequest ? 'Saving…' : 'Approving…') : approveLabel}</button>
                 <button className="button button-outline" type="button" onClick={() => void submit('request_changes')} disabled={busy !== null || editing}>{busy === 'request_changes' ? 'Sending…' : 'Request changes'}</button>
-                {isPullRequest && canSendFeedback && <button className="button button-outline" type="button" onClick={() => void submit('ask_agent')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'ask_agent' ? 'Sending…' : 'Send to agent'}</button>}
+                {(!isPullRequest || canSendFeedback) && <button className="button button-outline" type="button" onClick={() => void submit('ask_agent')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'ask_agent' ? 'Sending…' : 'Send to agent'}</button>}
               </>
               : <button className="button" type="button" onClick={() => void submit('feedback')} disabled={busy !== null || editing || draft.comments.length === 0}>{busy === 'feedback' ? 'Sending…' : 'Send feedback'}</button>}
             {editing && <small>Save or cancel the open comment first.</small>}

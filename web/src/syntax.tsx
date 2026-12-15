@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { InlineRange } from './diff'
 import { maxSourceLength, syntaxLanguage } from './syntax-language'
-import type { SyntaxLines, SyntaxRequest, SyntaxToken } from './syntax-language'
+import type { SyntaxLimit, SyntaxRequest, SyntaxResult, SyntaxToken } from './syntax-language'
 import { captureError } from './telemetry'
 import './syntax.css'
 
 const workerTimeLimit = 3_000
 let pendingSyntax = Promise.resolve()
 
-function runWorker(input: SyntaxRequest, signal: AbortSignal): Promise<SyntaxLines | undefined> {
+function runWorker(input: SyntaxRequest, signal: AbortSignal): Promise<SyntaxResult | undefined> {
   if (signal.aborted) return Promise.resolve(undefined)
   return new Promise(resolve => {
     let worker: Worker
@@ -21,13 +21,13 @@ function runWorker(input: SyntaxRequest, signal: AbortSignal): Promise<SyntaxLin
       return
     }
     const stop = () => finish()
-    const timer = setTimeout(() => fail('Syntax worker timed out'), workerTimeLimit)
+    const timer = setTimeout(() => finish({ limit: 'time' }), workerTimeLimit)
 
-    function finish(lines?: SyntaxLines) {
+    function finish(result?: SyntaxResult) {
       clearTimeout(timer)
       signal.removeEventListener('abort', stop)
       worker.terminate()
-      resolve(lines)
+      resolve(result)
     }
 
     function fail(message: string) {
@@ -36,7 +36,7 @@ function runWorker(input: SyntaxRequest, signal: AbortSignal): Promise<SyntaxLin
     }
 
     signal.addEventListener('abort', stop, { once: true })
-    worker.onmessage = (event: MessageEvent<SyntaxLines | null>) => {
+    worker.onmessage = (event: MessageEvent<SyntaxResult | null>) => {
       if (event.data === null) fail('Syntax worker could not tokenize source')
       else finish(event.data)
     }
@@ -50,20 +50,34 @@ function runWorker(input: SyntaxRequest, signal: AbortSignal): Promise<SyntaxLin
 }
 
 export function useSyntax(path: string, source: string | null | undefined, enabled = true) {
-  const [result, setResult] = useState<{ path: string; source: string; lines: SyntaxLines }>()
+  const [result, setResult] = useState<{ path: string; source: string; syntax: SyntaxResult }>()
+  const language = syntaxLanguage(path)
+  const tooLong = Boolean(language && source && source.length > maxSourceLength)
   useEffect(() => {
-    const language = syntaxLanguage(path)
-    if (!enabled || !language || !source || source.length > maxSourceLength) return
+    if (!enabled || !language || !source || tooLong) return
     const controller = new AbortController()
     // Scrolling into many files should not start a worker for each file at once.
     const job = pendingSyntax.then(() => runWorker({ language, source }, controller.signal))
     pendingSyntax = job.then(() => undefined)
-    void job.then(lines => {
-      if (!controller.signal.aborted && lines) setResult({ path, source, lines })
+    void job.then(syntax => {
+      if (!controller.signal.aborted && syntax) setResult({ path, source, syntax })
     })
     return () => controller.abort()
-  }, [path, source, enabled])
-  return enabled && result?.path === path && result.source === source ? result.lines : undefined
+  }, [path, source, enabled, language, tooLong])
+  if (enabled && tooLong) return { limit: 'characters' } satisfies SyntaxResult
+  return enabled && result?.path === path && result.source === source ? result.syntax : undefined
+}
+
+const limitDescriptions: Record<SyntaxLimit, string> = {
+  characters: '250,000-character limit',
+  tokens: '50,000-token limit',
+  time: 'highlighting time limit',
+}
+
+export function SyntaxLimitNotice({ limits }: { limits: (SyntaxLimit | undefined)[] }) {
+  const causes = [...new Set(limits.filter(limit => limit !== undefined))].map(limit => limitDescriptions[limit])
+  if (!causes.length) return null
+  return <p className="review-file-detail" role="status">Syntax highlighting skipped due to the {causes.join(' and ')}.</p>
 }
 
 export function SyntaxText({ text, tokens, changes, start = 0, end = text.length }: {

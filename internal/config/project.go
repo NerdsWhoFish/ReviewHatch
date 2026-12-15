@@ -1,0 +1,170 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+)
+
+const ProjectConfigName = ".reviewhatch.yaml"
+
+type Project struct {
+	DefaultMode     string
+	IgnoredPaths    []string
+	Linters         []reviewtools.LintProfile
+	LanguageServers []reviewtools.LSPProfile
+	WrapLines       *bool
+}
+
+type projectOverlay struct {
+	Agent struct {
+		DefaultMode *string `yaml:"default_mode"`
+	} `yaml:"agent"`
+	Inbox struct {
+		WrapLines *bool `yaml:"wrap_lines"`
+	} `yaml:"inbox"`
+	IgnoredPaths    *[]string                  `yaml:"ignored_paths"`
+	Linters         *[]reviewtools.LintProfile `yaml:"linters"`
+	LanguageServers *[]reviewtools.LSPProfile  `yaml:"language_servers"`
+}
+
+func (cfg Config) Project(root string) Project {
+	if project, ok := cfg.projects[root]; ok {
+		return project
+	}
+	return Project{
+		DefaultMode: cfg.Agent.DefaultMode, IgnoredPaths: cfg.IgnoredPaths,
+		Linters: cfg.Linters, LanguageServers: cfg.LanguageServers,
+		WrapLines: cfg.Inbox.WrapLines,
+	}
+}
+
+func (cfg *Config) loadProjects() error {
+	if err := normalizeIgnoredPaths(cfg.IgnoredPaths); err != nil {
+		return err
+	}
+	cfg.projects = make(map[string]Project)
+	for index, path := range cfg.TrustedProjectConfigs {
+		root, err := cfg.AuthorizedRoot(path)
+		if err != nil {
+			return fmt.Errorf("trusted_project_configs[%d]: expected an authorized project root", index)
+		}
+		if _, ok := cfg.projects[root]; ok {
+			return fmt.Errorf("trusted_project_configs[%d]: duplicate project root", index)
+		}
+		project, err := loadProject(root, cfg.Project(root))
+		if err != nil {
+			return fmt.Errorf("%s: %w", filepath.Join(root, ProjectConfigName), err)
+		}
+		cfg.projects[root] = project
+	}
+	return nil
+}
+
+func loadProject(directory string, base Project) (Project, error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return Project{}, err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.OpenFile(ProjectConfigName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return base, nil
+	}
+	if err != nil {
+		return Project{}, errors.New("could not open project configuration as a regular file")
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || reviewpath.HasMultipleLinks(info) || info.Size() > configLimit {
+		return Project{}, errors.New("project configuration must be a regular YAML file no larger than 256 KiB")
+	}
+	var overlay projectOverlay
+	if err := decodeConfig(file, &overlay); err != nil {
+		return Project{}, err
+	}
+	if overlay.Agent.DefaultMode != nil {
+		base.DefaultMode = *overlay.Agent.DefaultMode
+	}
+	if base.DefaultMode != "blocking" && base.DefaultMode != "non-blocking" {
+		return Project{}, errors.New("agent.default_mode: expected blocking or non-blocking")
+	}
+	if overlay.IgnoredPaths != nil {
+		base.IgnoredPaths = *overlay.IgnoredPaths
+		if err := normalizeIgnoredPaths(base.IgnoredPaths); err != nil {
+			return Project{}, err
+		}
+	}
+	if overlay.Linters != nil {
+		base.Linters = *overlay.Linters
+	}
+	if overlay.LanguageServers != nil {
+		base.LanguageServers = *overlay.LanguageServers
+	}
+	if overlay.Inbox.WrapLines != nil {
+		base.WrapLines = overlay.Inbox.WrapLines
+	}
+	return base, reviewtools.ValidateProfiles(base.Linters, base.LanguageServers)
+}
+
+func normalizeIgnoredPaths(paths []string) error {
+	for index, path := range paths {
+		if strings.HasPrefix(path, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			path = home + path[1:]
+		}
+		clean := filepath.Clean(path)
+		if path == "" || clean == "." || clean == string(filepath.Separator) ||
+			strings.ContainsAny(path, "\\\x00\r\n") ||
+			(!filepath.IsAbs(path) && !filepath.IsLocal(path)) ||
+			strings.Contains("/"+filepath.ToSlash(path)+"/", "/../") {
+			return fmt.Errorf("ignored_paths[%d]: expected a file or directory within a project, or an absolute path", index)
+		}
+		paths[index] = clean
+	}
+	return nil
+}
+
+// Ignores checks component boundaries and uses the target project's rules for
+// a scoped edit, even when the session was launched from another project.
+func (cfg Config) Ignores(workspace, target string) bool {
+	if strings.EqualFold(filepath.Base(target), ProjectConfigName) {
+		return false
+	}
+	projectRoot := ""
+	if withinDirectory(workspace, target) {
+		projectRoot = workspace
+	}
+	for _, root := range cfg.TrustedProjects {
+		if withinDirectory(root, target) && len(root) > len(projectRoot) {
+			projectRoot = root
+		}
+	}
+	for root := range cfg.projects {
+		if withinDirectory(root, target) && len(root) > len(projectRoot) {
+			projectRoot = root
+		}
+	}
+	if projectRoot == "" {
+		projectRoot = workspace
+	}
+	for _, ignored := range cfg.Project(projectRoot).IgnoredPaths {
+		if !filepath.IsAbs(ignored) {
+			ignored = filepath.Join(projectRoot, ignored)
+		}
+		if withinDirectory(ignored, target) {
+			return true
+		}
+	}
+	return false
+}

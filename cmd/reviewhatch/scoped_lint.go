@@ -67,7 +67,7 @@ func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, re
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		results, err := reviewtools.LintScopedProject(ctx, groups[root], cfg.Linters)
+		results, err := reviewtools.LintScopedProject(ctx, groups[root], cfg.Project(root).Linters)
 		if err != nil {
 			return nil, err
 		}

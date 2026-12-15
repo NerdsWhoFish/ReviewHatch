@@ -30,6 +30,7 @@ var (
 
 type Operations struct {
 	DefaultMode         string
+	ProjectDefaultMode  func(string) string
 	PRProgressDir       string
 	LoadPR              func(context.Context, string) (prsource.Revision, error)
 	LoadPRDiscussion    func(context.Context, prsource.Revision) ([]prsource.Note, error)
@@ -37,6 +38,8 @@ type Operations struct {
 	AuthorizePrivatePR  func(string, string) bool
 	RecentActivityLimit *int
 	ReviewSound         *bool
+	WrapLines           *bool
+	ReviewWrapLines     func(Session, Review) *bool
 	Theme               ThemeSettings
 	OpenInbox           func(context.Context) error
 	AuthorizeRoot       func(string) (string, error)
@@ -48,7 +51,8 @@ type Operations struct {
 	Check               func(context.Context, Session, Review) ([]Finding, error)
 	Baseline            func(Session, Review) error
 	Render              func(Session, Review, Delivery) (string, error)
-	HasLanguageServer   func(string) bool
+	HasLanguageServer   func(Session, Review, string) bool
+	NavigationLimited   func(Review) bool
 	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
 	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
 	Logger              *slog.Logger
@@ -233,7 +237,13 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 		return Session{}, ErrForbidden
 	}
 	digest := tokenDigest(token)
-	candidate := Session{Agent: data.Agent, Name: data.Name, NativeTitle: title, Mode: s.ops.DefaultMode,
+	mode := s.ops.DefaultMode
+	if s.ops.ProjectDefaultMode != nil {
+		if configured := s.ops.ProjectDefaultMode(root); configured == Blocking || configured == NonBlocking {
+			mode = configured
+		}
+	}
+	candidate := Session{Agent: data.Agent, Name: data.Name, NativeTitle: title, Mode: mode,
 		Root: root, NativeID: data.NativeID, Credential: digest, Capabilities: data.Capabilities}
 	if !s.sessionAuthorized(candidate) {
 		return Session{}, ErrForbidden

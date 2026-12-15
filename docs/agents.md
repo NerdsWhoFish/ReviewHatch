@@ -20,7 +20,7 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
     "PreToolUse": [
       {
         "matcher": "^apply_patch$",
-        "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 600, "onFailure": "block"}]
+        "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 86400, "onFailure": "block"}]
       },
       {
         "matcher": "^request_user_input(_async)?$",
@@ -86,7 +86,7 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 3}]}],
     "PreToolUse": [{
       "matcher": "^(Edit|Write|MultiEdit)$",
-      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 600, "onFailure": "block"}]
+      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 86400, "onFailure": "block"}]
     }],
     "PostToolUse": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
     "PostToolUseFailure": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
@@ -102,6 +102,12 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
 The structured file tools are supported. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
+
+## Leave time for a blocking review
+
+The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing installation, set `"timeout": 86400` on that hook in the agent host settings and reload the hook configuration. In Codex, review any updated trust entry with `/hooks`. Keep `"onFailure": "block"` and leave the other hook timeouts short. The timeout belongs to the agent host. A closed client or restarted broker can still end a waiting hook. [Codex command hooks](https://learn.chatgpt.com/docs/hooks) · [Claude Code hook timeouts](https://code.claude.com/docs/en/hooks#timeouts)
+
+In a pending edit review, save a note and choose **Send to agent** to ask a question. The edit stays pending and the waiting tool invocation ends without applying it, so the agent can respond. A later approval of that review sends feedback to the agent. The agent submits a fresh edit to apply the change.
 
 ## Close finished sessions
 

@@ -47,6 +47,11 @@ func (e *inputLimitError) CheckMessage() string {
 
 const incompleteNavigation = "navigation-incomplete"
 
+func (s *Snapshot) NavigationLimited() bool {
+	_, err := os.Stat(filepath.Join(s.directory, incompleteNavigation))
+	return err == nil
+}
+
 func CaptureForReview(ctx context.Context, directory string, revision Revision, servers []LSPProfile) (*Snapshot, error) {
 	navigate := !revision.FilesOnly && slices.ContainsFunc(revision.Files, func(file File) bool {
 		return HasLanguageServer(servers, file.Path)

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -61,14 +60,18 @@ var lspActions = []lspAction{
 // Navigate runs a read-only LSP request against one side of the frozen tree.
 // Line and column are one-based UTF-16 positions, like the browser selection.
 func (n *Navigator) Navigate(parent context.Context, snapshot *Snapshot, request NavigationRequest) (NavigationResult, error) {
+	if n.configErr != nil {
+		return NavigationResult{}, n.configErr
+	}
+	return n.NavigateProject(parent, snapshot, request, "", n.profiles)
+}
+
+func (n *Navigator) NavigateProject(parent context.Context, snapshot *Snapshot, request NavigationRequest, project string, profiles []LSPProfile) (NavigationResult, error) {
 	empty := NavigationResult{Actions: []string{}}
 	if !sourcePath(request.Path) {
 		return empty, errors.New("invalid navigation path")
 	}
-	if n.configErr != nil {
-		return empty, n.configErr
-	}
-	profile := matchingServer(n.profiles, request.Path)
+	profile := matchingServer(profiles, request.Path)
 	if profile == nil {
 		if request.Action == "capabilities" {
 			return empty, nil
@@ -102,7 +105,7 @@ func (n *Navigator) Navigate(parent context.Context, snapshot *Snapshot, request
 	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
 	defer cancel()
 	workspace := languageWorkspace{
-		tree: tree, root: projectRoot(tree, request.Path, profile.RootMarkers), profile: profile.Name,
+		tree: tree, root: projectRoot(tree, request.Path, profile.RootMarkers), profile: profile.Name, project: project,
 	}
 	return n.run(ctx, workspace, *profile, func(session *languageSession) (NavigationResult, error) {
 		return session.navigate(ctx, snapshot, tree, string(source), request, params, atSymbol)
@@ -153,7 +156,7 @@ func (s *languageSession) navigate(ctx context.Context, snapshot *Snapshot, tree
 	empty.Result, err = sanitizeNavigation(tree, response)
 	if request.Action != "documentSymbol" && request.Action != "codeAction" &&
 		(errors.Is(err, ErrNavigationLocation) || err == nil && emptyNavigationResult(empty.Result)) {
-		if _, limitErr := os.Stat(filepath.Join(snapshot.directory, incompleteNavigation)); limitErr == nil {
+		if snapshot.NavigationLimited() {
 			return empty, ErrNavigationContext
 		}
 	}

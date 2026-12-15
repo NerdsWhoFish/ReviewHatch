@@ -30,6 +30,7 @@ type previewWorkspace struct {
 	workingDir string
 	nativeCWD  string
 	authorize  func(string) error
+	ignore     func(string) bool
 }
 
 // Only fixed, content-free preview messages may be returned to a native caller.
@@ -45,17 +46,22 @@ func PreviewFailureReason(err error) (string, bool) {
 const ErrOutsideRoot = previewError("edit path is outside the approved root")
 
 func (event Event) Prepare(approvedRoot string) ([]File, error) {
-	return event.prepare(approvedRoot, nil)
+	return event.prepare(approvedRoot, nil, nil)
 }
 
 func (event Event) PrepareScoped(root string, authorize func(string) error) ([]File, error) {
+	return event.PrepareFiltered(root, authorize, nil)
+}
+
+// PrepareFiltered excludes authorized targets before reading their baselines.
+func (event Event) PrepareFiltered(root string, authorize func(string) error, ignore func(string) bool) ([]File, error) {
 	if authorize == nil {
 		return nil, previewError("scoped preview requires authorization for each path")
 	}
-	return event.prepare(root, authorize)
+	return event.prepare(root, authorize, ignore)
 }
 
-func (event Event) prepare(approvedRoot string, authorize func(string) error) ([]File, error) {
+func (event Event) prepare(approvedRoot string, authorize func(string) error, ignore func(string) bool) ([]File, error) {
 	if event.Name != PreToolUse || !event.IsEdit() {
 		return nil, previewError("native hook does not describe a supported pre-tool edit")
 	}
@@ -75,7 +81,7 @@ func (event Event) prepare(approvedRoot string, authorize func(string) error) ([
 		return nil, previewError("could not open the approved root")
 	}
 	defer func() { _ = root.Close() }()
-	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD, authorize: authorize}
+	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD, authorize: authorize, ignore: ignore}
 	if event.Host == Codex {
 		patch, err := event.patchCommand()
 		if err != nil {
@@ -133,16 +139,37 @@ func (w previewWorkspace) path(raw string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-func (w previewWorkspace) read(path string, limit int) (*string, error) {
+func (w previewWorkspace) checkParents(path string) error {
 	parts := strings.Split(path, "/")
 	for index := 1; index < len(parts); index++ {
 		parent, err := w.root.Lstat(strings.Join(parts[:index], "/"))
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return fs.ErrNotExist
 		}
 		if err != nil || !parent.IsDir() {
-			return nil, previewError("edit path crosses a symbolic link or non-directory")
+			return previewError("edit path crosses a symbolic link or non-directory")
 		}
+	}
+	return nil
+}
+
+func (w previewWorkspace) ignored(path string) bool {
+	if w.ignore == nil || !w.ignore(filepath.Join(w.root.Name(), path)) {
+		return false
+	}
+	if err := w.checkParents(path); err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	info, err := w.root.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode().IsRegular() && !reviewpath.HasMultipleLinks(info)
+}
+
+func (w previewWorkspace) read(path string, limit int) (*string, error) {
+	if err := w.checkParents(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	info, err := w.root.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -191,6 +218,9 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 	path, err := w.path(input.Path)
 	if err != nil {
 		return nil, err
+	}
+	if w.ignored(path) {
+		return nil, nil
 	}
 	before, err := w.read(path, maxRevisionBytes)
 	if err != nil {

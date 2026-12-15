@@ -64,9 +64,14 @@ export function lineCount(value: string | null | undefined): number {
 }
 
 export function linesForDiff(before: string | null, after: string | null): Line[] {
+  return reviewDiff(before, after).lines
+}
+
+export function reviewDiff(before: string | null, after: string | null) {
   const oldText = before ?? ''
   const newText = after ?? ''
-  const changes = diffLines(oldText, newText, { timeout: 100, maxEditLength: 1500 }) ?? [
+  const computed = diffLines(oldText, newText, { timeout: 100, maxEditLength: 1500 })
+  const changes = computed ?? [
     { value: oldText, removed: true, added: false },
     { value: newText, removed: false, added: true },
   ]
@@ -81,6 +86,7 @@ export function linesForDiff(before: string | null, after: string | null): Line[
     noNewline: !token.endsWith('\n'),
   })))
   const deadline = performance.now() + inlineTimeLimit
+  let inlineLimited = false
   for (let start = 0; start < lines.length;) {
     if (lines[start].kind !== 'remove') {
       start++
@@ -90,21 +96,25 @@ export function linesForDiff(before: string | null, after: string | null): Line[
     while (lines[middle]?.kind === 'remove') middle++
     let end = middle
     while (lines[end]?.kind === 'add') end++
-    if (end > middle && (middle - start) * (end - middle) <= maxInlinePairsPerBlock) {
-      if (performance.now() >= deadline) break
-      highlightBlock(lines.slice(start, middle), lines.slice(middle, end), deadline)
+    if (end > middle) {
+      if (performance.now() >= deadline) {
+        inlineLimited = true
+        break
+      }
+      if ((middle - start) * (end - middle) > maxInlinePairsPerBlock) inlineLimited = true
+      else if (highlightBlock(lines.slice(start, middle), lines.slice(middle, end), deadline)) inlineLimited = true
     }
     start = end
   }
-  return lines
+  return { lines, lineLimited: computed === undefined, inlineLimited }
 }
 
-function similarLineChanges(before: string, after: string): InlineMatch | undefined {
-  if (before.length > maxInlineLineLength || after.length > maxInlineLineLength) return
+function similarLineChanges(before: string, after: string): InlineMatch | false | undefined {
+  if (before.length > maxInlineLineLength || after.length > maxInlineLineLength) return false
   const length = Math.max(before.replace(/\s/g, '').length, after.replace(/\s/g, '').length)
   if (length < 2) return
   const chunks = diffChars(before, after, { maxEditLength: 96 })
-  if (!chunks) return
+  if (!chunks) return false
 
   const match: InlineMatch = { score: 0, old: [], new: [] }
   let old = 0
@@ -131,11 +141,13 @@ function appendInlineRange(ranges: InlineRange[], start: number, end: number, te
 function highlightBlock(removed: Line[], added: Line[], deadline: number) {
   const scores = Array.from({ length: removed.length + 1 }, () => new Float64Array(added.length + 1))
   const picks = removed.map(() => new Array<InlineMatch | undefined>(added.length))
+  let limited = false
   // Order the pairs so an inserted line cannot shift the remaining matches.
   for (let old = removed.length - 1; old >= 0; old--) {
     for (let next = added.length - 1; next >= 0; next--) {
-      if (performance.now() >= deadline) return
+      if (performance.now() >= deadline) return true
       const match = similarLineChanges(removed[old].text, added[next].text)
+      if (match === false) limited = true
       const skip = Math.max(scores[old + 1][next], scores[old][next + 1])
       const pair = match ? match.score + scores[old + 1][next + 1] : 0
       scores[old][next] = Math.max(pair, skip)
@@ -155,6 +167,7 @@ function highlightBlock(removed: Line[], added: Line[], deadline: number) {
     } else if (scores[old + 1][next] >= scores[old][next + 1]) old++
     else next++
   }
+  return limited
 }
 
 export function hunksForDiff(lines: Line[], anchored: ReadonlySet<string>, selection: LineSelection | null = null): Hunk[] {

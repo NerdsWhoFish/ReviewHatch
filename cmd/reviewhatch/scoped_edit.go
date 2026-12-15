@@ -19,19 +19,25 @@ const (
 )
 
 func prepareHookFiles(cfg config.Config, event agenthook.Event, root string) ([]agenthook.File, string, error) {
+	ignore := func(path string) bool { return cfg.Ignores(root, path) }
 	if reviewtools.FullWorkspaceAllowed(root) {
-		files, err := event.PrepareScoped(root, func(path string) error { return allowedReviewPath(cfg, path) })
+		files, err := event.PrepareFiltered(root, func(path string) error { return allowedReviewPath(cfg, path) }, ignore)
 		if !errors.Is(err, agenthook.ErrOutsideRoot) {
 			return files, "", err
 		}
 	}
-	authorize := func(path string) error { return authorizeScopedPath(cfg, path) }
+	authorize := func(path string) error {
+		if ignore(path) {
+			return allowedReviewPath(cfg, path)
+		}
+		return authorizeScopedPath(cfg, path)
+	}
 	for _, scope := range []string{homeScope, hostScope} {
 		target, err := reviewScopeRoot(root, scope)
 		if err != nil {
 			continue
 		}
-		files, err := event.PrepareScoped(target, authorize)
+		files, err := event.PrepareFiltered(target, authorize, ignore)
 		if !errors.Is(err, agenthook.ErrOutsideRoot) {
 			return files, scope, err
 		}

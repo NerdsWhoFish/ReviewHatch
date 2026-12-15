@@ -23,11 +23,18 @@ agent:
 inbox:
   recent_activity_limit: 10
   review_sound: true
+  wrap_lines: true
   auto_open: true
   theme: dracula
 
 # List exact, existing project roots for agent registration and tool execution.
 trusted_projects: []
+
+# Authorize exact project roots to load their .reviewhatch.yaml files.
+trusted_project_configs: []
+
+# Ignore local edit targets by absolute path or project-relative path.
+ignored_paths: []
 
 # Opt in to private GitHub pull requests by listing exact owner/repo names.
 github:

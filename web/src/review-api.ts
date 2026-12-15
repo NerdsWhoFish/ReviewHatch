@@ -60,6 +60,7 @@ export interface InboxData {
   reviews: Item[]
   recentActivityLimit: number
   reviewSound?: boolean
+  wrapLines?: boolean
   theme?: ThemeSettings
 }
 
@@ -112,6 +113,8 @@ export interface Review extends Item {
     toolError?: string
   }
   navigationPaths?: string[]
+  navigationLimited?: boolean
+  wrapLines?: boolean
   markdown?: string
   questions?: AgentQuestion[]
   questionReplies?: QuestionReply[]
