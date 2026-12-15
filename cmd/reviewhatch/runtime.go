@@ -249,9 +249,6 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 			return reviewtools.HasLanguageServer(cfg.Project(projectForReview(session, item)).LanguageServers, path)
 		},
 		NavigationLimited: func(item review.Review) bool {
-			if item.Kind != "edit" && item.Kind != review.GitHubPR {
-				return false
-			}
 			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
 			return err == nil && snapshot.NavigationLimited()
 		},

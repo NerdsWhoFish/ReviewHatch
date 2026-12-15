@@ -610,6 +610,11 @@ func validAnchor(item Review, comment Comment) bool {
 	return comment.Line <= length && comment.EndLine <= length
 }
 
+func (item Review) supportsNavigation() bool {
+	return (item.Kind == "edit" || item.Kind == GitHubPR) &&
+		(item.PullRequest == nil || item.PullRequest.NavigationReady)
+}
+
 func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (any, error) {
 	if s.ops.Navigate == nil || !validatePath(input.Path) || (input.Side != "old" && input.Side != "new") {
 		return nil, ErrInvalid
@@ -618,8 +623,7 @@ func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (
 	if err != nil {
 		return nil, err
 	}
-	if item.Revision != input.Revision || (item.Kind != "edit" && item.Kind != GitHubPR) ||
-		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
+	if item.Revision != input.Revision || !item.supportsNavigation() {
 		return nil, ErrConflict
 	}
 	session, err := s.reviewOwner(item.SessionID)
@@ -639,8 +643,7 @@ func (s *Service) Source(ctx context.Context, id, revision, side, path string) (
 	if err != nil {
 		return "", err
 	}
-	if item.Revision != revision || (item.Kind != "edit" && item.Kind != GitHubPR) ||
-		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
+	if item.Revision != revision || !item.supportsNavigation() {
 		return "", ErrConflict
 	}
 	session, err := s.reviewOwner(item.SessionID)
