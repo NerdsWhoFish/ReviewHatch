@@ -29,7 +29,7 @@ func TestPRAdvisoryRerunClearsPreviousResults(t *testing.T) {
 	}
 	key := pullRequestKey(revision.RepositoryID, revision.Ref.Number)
 	snapshot := initial.PullRequest.SnapshotKey
-	s.savePRTools(t.Context(), key, snapshot, "main.go", PRToolsResult{
+	s.savePRTools(t.Context(), key, snapshot, "main.go", AdvisoryToolsResult{
 		NavigationReady: true,
 		Findings:        []Finding{{Path: "main.go", Line: 1, Message: "previous finding"}},
 		Reason:          "A linter could not finish.",
@@ -39,7 +39,7 @@ func TestPRAdvisoryRerunClearsPreviousResults(t *testing.T) {
 		t.Fatalf("expected previous findings and failure: %+v, %v", before, err)
 	}
 
-	s.savePRTools(t.Context(), key, snapshot, "main.go", PRToolsResult{NavigationReady: true, Findings: []Finding{}})
+	s.savePRTools(t.Context(), key, snapshot, "main.go", AdvisoryToolsResult{NavigationReady: true, Findings: []Finding{}})
 	after, err := s.Review(id)
 	if err != nil || !after.PullRequest.NavigationReady || len(after.Findings) != 0 || after.PullRequest.ToolError != "" {
 		t.Fatalf("clean rerun retained an error or finding: %+v, %v", after, err)

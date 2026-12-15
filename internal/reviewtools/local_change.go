@@ -25,6 +25,7 @@ import (
 )
 
 const localChangeBudget = 8 << 20
+const binaryLocalChangeNote = "Binary content is shown by byte count and SHA-256."
 
 type LocalChange struct {
 	Base      string
@@ -320,7 +321,7 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 	}
 	binary := !utf8.Valid(old) || !utf8.Valid(current) || bytes.IndexByte(old, 0) >= 0 || bytes.IndexByte(current, 0) >= 0
 	if binary {
-		note = strings.TrimSpace(note + " Binary content is shown by byte count and SHA-256.")
+		note = strings.TrimSpace(note + " " + binaryLocalChangeNote)
 	} else if len(old)+len(current) > remaining {
 		return file, "", errors.New("local change exceeds the 8 MiB review limit")
 	}
@@ -331,6 +332,10 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 		file.After = new(localReviewText(current, binary))
 	}
 	return file, note, nil
+}
+
+func IsBinaryLocalChange(note string) bool {
+	return strings.HasSuffix(note, binaryLocalChangeNote)
 }
 
 func localReviewText(data []byte, binary bool) string {

@@ -117,6 +117,12 @@ func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Fi
 	return findings, nil
 }
 
+func HasLinter(profiles []LintProfile, path string) bool {
+	return slices.ContainsFunc(profiles, func(profile LintProfile) bool {
+		return !profile.Disabled && matches(profile.Files, path)
+	})
+}
+
 func lintGroups(tree string, changed []string, profile LintProfile) map[string][]string {
 	groups := make(map[string][]string)
 	markers := append(slices.Clone(profile.RootMarkers), profile.ConfigFiles...)

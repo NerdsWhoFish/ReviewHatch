@@ -34,8 +34,9 @@ type Operations struct {
 	PRProgressDir       string
 	LoadPR              func(context.Context, string) (prsource.Revision, error)
 	LoadLocalChange     func(context.Context, Session, string) (LocalChangeSet, error)
+	AnalyzeLocalChange  func(context.Context, Session, Review, func(AdvisoryToolsResult))
 	LoadPRDiscussion    func(context.Context, prsource.Revision) ([]prsource.Note, error)
-	AnalyzePR           func(context.Context, prsource.Revision, func(string, PRToolsResult))
+	AnalyzePR           func(context.Context, prsource.Revision, func(string, AdvisoryToolsResult))
 	AuthorizePrivatePR  func(string, string) bool
 	RecentActivityLimit *int
 	ReviewSound         *bool
@@ -90,11 +91,12 @@ type Service struct {
 	tasks           taskSnapshots
 	prCheckpointMu  sync.Mutex
 	prImportMu      [64]sync.Mutex
-	prWorkMu        sync.Mutex
-	prWorkers       sync.WaitGroup
-	prContext       context.Context
-	prCancel        context.CancelFunc
+	reviewWorkMu    sync.Mutex
+	reviewWorkers   sync.WaitGroup
+	reviewContext   context.Context
+	reviewCancel    context.CancelFunc
 	prAnalyzing     map[string]bool
+	changeAnalyzing map[string]bool
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -131,16 +133,17 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	if ops.WatchQuestion != nil {
 		s.questions = newLiveQuestions()
 	}
-	s.prContext, s.prCancel = context.WithCancel(context.Background())
+	s.reviewContext, s.reviewCancel = context.WithCancel(context.Background())
 	s.prAnalyzing = make(map[string]bool)
+	s.changeAnalyzing = make(map[string]bool)
 	return s, nil
 }
 
 func (s *Service) Close() error {
-	s.prWorkMu.Lock()
-	s.prCancel()
-	s.prWorkMu.Unlock()
-	s.prWorkers.Wait()
+	s.reviewWorkMu.Lock()
+	s.reviewCancel()
+	s.reviewWorkMu.Unlock()
+	s.reviewWorkers.Wait()
 	if s.questions != nil {
 		s.questions.close()
 	}

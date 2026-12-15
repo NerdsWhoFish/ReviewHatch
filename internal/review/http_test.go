@@ -2,13 +2,16 @@ package review
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +36,76 @@ func TestNavigationErrorResponses(t *testing.T) {
 		if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.text) {
 			t.Errorf("%s: got %d %s", tc.action, response.Code, response.Body)
 		}
+	}
+}
+
+func TestBrowserAdvertisesNavigationOnlyForSupportedReviews(t *testing.T) {
+	proposal := testProposal()
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot: filepath.Abs,
+		DefaultMode:   NonBlocking,
+		LoadLocalChange: func(context.Context, Session, string) (LocalChangeSet, error) {
+			return LocalChangeSet{Base: "main", MergeBase: "base", Files: proposal.Files}, nil
+		},
+		HasLanguageServer: func(Session, Review, string) bool { return true },
+		NavigationLimited: func(Review) bool { return true },
+		Navigate: func(context.Context, Session, Review, Navigation) (any, error) {
+			return map[string]bool{"available": true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	owner := newTestAgent(t, s, "a")
+	edit, err := s.Submit(t.Context(), owner, proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := s.SubmitLocalChange(t.Context(), owner, LocalChangeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := s.Browser(http.NotFoundHandler(), BrowserAccess{})
+	const origin = "http://127.0.0.1:41871"
+	for _, tc := range []struct {
+		name, id, revision string
+		paths              []string
+		navigateStatus     int
+	}{
+		{"edit", edit.ID, edit.Revision, []string{"one.go", "two.go"}, http.StatusOK},
+		{"local-change", local.ID, local.Revision, nil, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := origin + "/api/reviews/" + tc.id
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, url, nil))
+			var view struct {
+				Review
+				NavigationPaths   []string `json:"navigationPaths"`
+				NavigationLimited bool     `json:"navigationLimited"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &view); response.Code != http.StatusOK || err != nil {
+				t.Fatalf("review detail: HTTP %d, %v", response.Code, err)
+			}
+			if len(view.Files) != len(proposal.Files) || !slices.Equal(view.NavigationPaths, tc.paths) ||
+				view.NavigationLimited != (len(tc.paths) > 0) {
+				t.Fatalf("review detail: %d files, navigation paths %v, limited %t", len(view.Files), view.NavigationPaths, view.NavigationLimited)
+			}
+
+			body, err := json.Marshal(Navigation{Revision: tc.revision, Path: "one.go", Side: "new", Line: 1, Action: "codeAction"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, url+"/navigate", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", origin)
+			response = httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if response.Code != tc.navigateStatus {
+				t.Fatalf("navigate: HTTP %d, want %d", response.Code, tc.navigateStatus)
+			}
+		})
 	}
 }
 

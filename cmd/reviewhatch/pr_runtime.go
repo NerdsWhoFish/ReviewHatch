@@ -32,7 +32,7 @@ func configurePullRequests(cfg config.Config, ops *review.Operations) {
 		return client.Discussion(ctx, revision, allowPrivate)
 	}
 	ops.PRProgressDir = filepath.Join(filepath.Dir(cfg.DataDir), "github")
-	ops.AnalyzePR = func(ctx context.Context, revision prsource.Revision, report func(string, review.PRToolsResult)) {
+	ops.AnalyzePR = func(ctx context.Context, revision prsource.Revision, report func(string, review.AdvisoryToolsResult)) {
 		analyzePullRequest(ctx, cfg, client, revision, ops.Logger, ops.Tracer, report)
 	}
 }
@@ -63,7 +63,7 @@ func prSnapshotPath(item review.Review, side, path string) string {
 }
 
 func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource.Client, revision prsource.Revision,
-	logger *slog.Logger, tracer trace.Tracer, report func(string, review.PRToolsResult),
+	logger *slog.Logger, tracer trace.Tracer, report func(string, review.AdvisoryToolsResult),
 ) {
 	ctx, span := tracer.Start(ctx, "review.github.analyze")
 	defer span.End()
@@ -94,18 +94,18 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 		if errors.Is(err, reviewtools.ErrPRArchiveLimit) || errors.Is(err, prsource.ErrArchiveLimit) {
 			reason = "The GitHub source archive exceeds the per-revision limit for lint and code navigation."
 		}
-		report("", review.PRToolsResult{Reason: reason})
+		report("", review.AdvisoryToolsResult{Reason: reason})
 		return
 	}
-	report("", review.PRToolsResult{NavigationReady: true})
-	findings, reasons := runPRLinters(ctx, snapshot, cfg.Linters, paths)
+	report("", review.AdvisoryToolsResult{NavigationReady: true})
+	findings, reasons := runAdvisoryLinters(ctx, snapshot, cfg.Linters, paths)
 	if len(reasons) != 0 {
 		span.SetStatus(codes.Error, "lint check unsuccessful")
 	}
 	reason := strings.Join(reasons, " ")
 	for _, path := range paths {
 		items := append(append([]review.Finding{}, findings[path]...), findings[""]...)
-		report(path, review.PRToolsResult{NavigationReady: true, Findings: items, Reason: reason})
+		report(path, review.AdvisoryToolsResult{NavigationReady: true, Findings: items, Reason: reason})
 	}
 	total := 0
 	for _, items := range findings {
@@ -117,7 +117,7 @@ func analyzePullRequest(ctx context.Context, cfg config.Config, client *prsource
 		"trace_id", traceContext.TraceID().String(), "span_id", traceContext.SpanID().String())
 }
 
-func runPRLinters(ctx context.Context, snapshot *reviewtools.Snapshot, profiles []reviewtools.LintProfile,
+func runAdvisoryLinters(ctx context.Context, snapshot *reviewtools.Snapshot, profiles []reviewtools.LintProfile,
 	paths []string,
 ) (map[string][]review.Finding, []string) {
 	const maxFindings = 2048

@@ -34,12 +34,13 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 			NavigationLimited bool     `json:"navigationLimited,omitempty"`
 			WrapLines         *bool    `json:"wrapLines,omitempty"`
 		}{Review: item}
-		if err == nil && (s.ops.HasLanguageServer != nil || s.ops.ReviewWrapLines != nil) {
+		if err == nil {
 			if session, ownerErr := s.reviewOwner(item.SessionID); ownerErr == nil {
+				s.startLocalChangeWork(r.Context(), session, item)
 				if s.ops.ReviewWrapLines != nil {
 					view.WrapLines = s.ops.ReviewWrapLines(session, item)
 				}
-				if s.ops.HasLanguageServer != nil && (item.PullRequest == nil || item.PullRequest.NavigationReady) {
+				if s.ops.HasLanguageServer != nil && item.supportsNavigation() {
 					for _, file := range item.Files {
 						if s.ops.HasLanguageServer(session, item, file.Path) ||
 							(item.PullRequest != nil && item.PullRequest.PreviousPath != "" && s.ops.HasLanguageServer(session, item, item.PullRequest.PreviousPath)) {
@@ -49,7 +50,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 				}
 			}
 		}
-		if err == nil && s.ops.NavigationLimited != nil {
+		if err == nil && s.ops.NavigationLimited != nil && item.supportsNavigation() {
 			view.NavigationLimited = s.ops.NavigationLimited(item)
 		}
 		reply(w, view, err)

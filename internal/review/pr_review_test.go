@@ -222,13 +222,13 @@ func TestPullRequestDiscussionAndToolsStayAdvisory(t *testing.T) {
 				{ID: "outdated", Author: "reviewer", Path: "old.go", Line: 1, Outdated: true, Body: "outdated discussion"},
 			}, nil
 		},
-		AnalyzePR: func(ctx context.Context, _ prsource.Revision, report func(string, PRToolsResult)) {
+		AnalyzePR: func(ctx context.Context, _ prsource.Revision, report func(string, AdvisoryToolsResult)) {
 			select {
 			case <-ctx.Done():
 				return
 			case <-allowTools:
 			}
-			report("new.go", PRToolsResult{NavigationReady: true, Findings: []Finding{{Path: "new.go", Line: 1, Message: "advisory"}},
+			report("new.go", AdvisoryToolsResult{NavigationReady: true, Findings: []Finding{{Path: "new.go", Line: 1, Message: "advisory"}},
 				Reason: "The configured linter could not finish."})
 		},
 		Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
