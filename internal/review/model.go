@@ -137,6 +137,7 @@ type Review struct {
 	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
 	Scope           string           `json:"scope,omitempty"`
 	PullRequest     *PullRequest     `json:"pullRequest,omitempty"`
+	LocalChange     *LocalChange     `json:"localChange,omitempty"`
 }
 
 type PullRequest struct {
@@ -169,18 +170,19 @@ type PRToolsResult struct {
 }
 
 type Proposal struct {
-	ReserveFeedback bool      `json:"reserveFeedback,omitempty"`
-	RequestID       string    `json:"requestId"`
-	Title           string    `json:"title"`
-	Subagent        string    `json:"subagent,omitempty"`
-	Kind            string    `json:"kind"`
-	URL             string    `json:"url,omitempty"`
-	PayloadDigest   string    `json:"payloadDigest,omitempty"`
-	NoteKey         string    `json:"noteKey,omitempty"`
-	Scope           string    `json:"scope,omitempty"`
-	Files           []File    `json:"files,omitempty"`
-	Markdown        string    `json:"markdown,omitempty"`
-	Comments        []Comment `json:"comments,omitempty"`
+	ReserveFeedback bool         `json:"reserveFeedback,omitempty"`
+	RequestID       string       `json:"requestId"`
+	Title           string       `json:"title"`
+	Subagent        string       `json:"subagent,omitempty"`
+	Kind            string       `json:"kind"`
+	URL             string       `json:"url,omitempty"`
+	PayloadDigest   string       `json:"payloadDigest,omitempty"`
+	NoteKey         string       `json:"noteKey,omitempty"`
+	Scope           string       `json:"scope,omitempty"`
+	Files           []File       `json:"files,omitempty"`
+	Markdown        string       `json:"markdown,omitempty"`
+	Comments        []Comment    `json:"comments,omitempty"`
+	LocalChange     *LocalChange `json:"-"`
 }
 
 type Decision struct {

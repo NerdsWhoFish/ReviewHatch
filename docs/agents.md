@@ -118,6 +118,20 @@ When Codex runs with `--no-daemon`, quitting the terminal client with Ctrl+C run
 - [Codex `SessionEnd` hook](https://learn.chatgpt.com/docs/hooks#sessionend)
 - [Claude Code `SessionEnd` hook](https://code.claude.com/docs/en/hooks#sessionend)
 
+## Review the full change before opening a pull request
+
+When you want a final pass over the branch, ask the agent to run this from the authorized Git worktree.
+
+```sh
+reviewhatch agent review-change
+```
+
+The command returns an Inbox link for one review of the current worktree, including committed edits, staged and unstaged edits as they appear on disk, and untracked files allowed by the repository's Git ignore rules. By default, it compares the worktree with the merge base of the local `origin/HEAD`, `origin/main`, or `main` ref. Use `--base REF` for a different target. The command uses local Git state.
+
+Leave inline notes, ask the agent a question, or approve the full change in the Inbox. The review is separate from the live edit hooks and always waits for a human decision. Before publishing, the agent should run `reviewhatch agent change-status REVIEW_ID` and verify `readyToPublish: true`. That requires approval, matching contents, and a committed change. If the changes no longer match, the agent requests a new review. The commands leave files, commits, remote branches, and pull requests untouched.
+
+The review shows binary changes by byte count and digest, and identifies executable-bit changes. It reports an error if a limit or an unsupported entry prevents collecting the full change.
+
 ## Set a session's review mode
 
 Set [`agent.default_mode`](configuration.md#default-review-mode) in YAML to choose the starting mode for new sessions.

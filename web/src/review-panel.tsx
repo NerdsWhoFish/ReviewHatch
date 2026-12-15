@@ -185,6 +185,7 @@ function LineHunk({ hunk, path, comments, findings, notes, onInspect, selected, 
 }
 
 interface FileReviewProps {
+  detail?: string
   file: FileDiff
   previousPath?: string
   comments: Annotation[]
@@ -269,6 +270,7 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
     <section ref={section} className="diff-frame review-file-section" aria-labelledby={heading} data-review-path={props.file.path}>
       <h3 className="file-label" id={heading} tabIndex={-1}><code>{props.file.path}</code></h3>
       {props.previousPath && props.previousPath !== props.file.path && <p className="review-file-detail">Renamed from <code>{props.previousPath}</code></p>}
+      {props.detail && <p className="review-file-detail">{props.detail}</p>}
       <LintFindings findings={props.findings?.unlocated} />
       {ready && <FileReview {...props} />}
     </section>
@@ -490,8 +492,9 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
   const isPullRequest = review.kind === 'github-pr'
   const pullRequest = isPullRequest ? review.pullRequest : undefined
   const pullRequestURL = githubSourceURL(pullRequest?.url)
-  const pending = (review.kind === 'edit' || isPullRequest) && review.status === 'pending'
+  const pending = (review.kind === 'edit' || review.kind === 'local-change' || isPullRequest) && review.status === 'pending'
   const approveLabel = isPullRequest ? 'Mark reviewed'
+    : review.kind === 'local-change' ? 'Approve change'
     : review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
   const canSendFeedback = isPullRequest ? pullRequest?.feedbackAllowed === true
     : ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
@@ -658,7 +661,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
     const target = commentDisplayLocation(start, endLine)
     changesScroll.current = null
     setActiveSource(null)
-    if (review.kind === 'edit' || isPullRequest) {
+    if (review.kind === 'edit' || review.kind === 'local-change' || isPullRequest) {
       clampedFileJump.current = false
       setPath(target.path)
     }
@@ -841,6 +844,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
             {displayedLabel}{queuedDecision ? ' · Saving…' : ''}
           </span>
           {isPullRequest && <span>Local review</span>}
+          {review.localChange && <span>Compared with <code>{review.localChange.base}</code> at <code>{review.localChange.mergeBase.slice(0, 12)}</code></span>}
           {pullRequestURL && <a className="review-github-link" href={pullRequestURL} target="_blank" rel="noreferrer">View pull request</a>}
           {review.deliveryStatus && <span className="delivery" role="status">Feedback {review.deliveryStatus.replaceAll('_', ' ')}</span>}
           {(file || review.kind === 'markdown') && <button className="text-button" type="button" aria-pressed={wrapLines}
@@ -887,6 +891,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
                 findings={findings.byFile.get(candidate.path)}
+                detail={review.localChange?.notes?.[candidate.path]}
                 notes={noteActions} onInspect={navigationPaths.has(candidate.path) ? inspect : undefined}
                 {...fileSelections(candidate.path, selection, drag.preview)} destination={destination} />
             ))}

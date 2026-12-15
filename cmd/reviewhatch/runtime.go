@@ -182,6 +182,20 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		Theme:              review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
 		AuthorizeRoot:      cfg.AuthorizedRoot,
 		AuthenticateNative: func(session review.Session) bool { return authenticatedNativeHook(cfg, session) },
+		LoadLocalChange: func(ctx context.Context, session review.Session, base string) (review.LocalChangeSet, error) {
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				return review.LocalChangeSet{}, review.ErrForbidden
+			}
+			change, err := reviewtools.CollectLocalChange(ctx, session.Root, base)
+			if err != nil {
+				return review.LocalChangeSet{}, review.LocalChangeInputError(err.Error())
+			}
+			result := review.LocalChangeSet{Base: change.Base, MergeBase: change.MergeBase, Notes: change.Notes, Committed: change.Committed}
+			for _, file := range change.Files {
+				result.Files = append(result.Files, review.File(file))
+			}
+			return result, nil
+		},
 		AuthorizeScopedEdit: func(session review.Session, scope string, files []review.File) bool {
 			return authenticatedNativeHook(cfg, session) && authorizedScopedFiles(cfg, scope, files)
 		},
@@ -308,6 +322,15 @@ func renderFeedback(dir string, session review.Session, item review.Review, deli
 		event, requireMessage = prompts.ReviewFeedback, true
 	case delivery.Event == review.EditQuestionEvent:
 		vars.Message = "The reviewer asked a question about this edit. Answer in this session. Wait for a separate review decision before trying to apply the edit."
+		event, requireMessage = prompts.ReviewFeedback, true
+	case delivery.Event == review.LocalChangeQuestionEvent:
+		vars.Message = "The reviewer asked a question about the full local change. Answer in this session and wait for a separate decision before publishing."
+		event, requireMessage = prompts.ReviewFeedback, true
+	case delivery.Event == review.LocalChangeDecisionEvent:
+		vars.Message = "The reviewer requested changes to the full local change. Address the feedback and submit a fresh full-change review before publishing."
+		if item.Status == review.Approved {
+			vars.Message = "The reviewer approved the full local change. Run reviewhatch agent change-status " + item.ID + " before publishing, and proceed only if readyToPublish is true."
+		}
 		event, requireMessage = prompts.ReviewFeedback, true
 	case event == prompts.ApprovedWithNotes && item.Status == review.Approved:
 		vars.Message = "The reviewer approved this revision after the hook ended. The original edit stayed blocked. If the edit is still needed, verify the current files and submit a new edit through the normal review gate."

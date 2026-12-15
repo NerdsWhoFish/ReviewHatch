@@ -45,7 +45,7 @@ export interface Item {
   revision: string
   title: string
   subagent?: string
-  kind: 'edit' | 'markdown' | 'question' | 'github-pr'
+  kind: 'edit' | 'markdown' | 'question' | 'github-pr' | 'local-change'
   status: Status
   detached?: boolean
   check?: 'rejected' | 'failed'
@@ -100,6 +100,11 @@ export interface Finding {
 
 export interface Review extends Item {
   files: FileDiff[]
+  localChange?: {
+    base: string
+    mergeBase: string
+    notes?: Record<string, string>
+  }
   pullRequest?: {
     url: string
     head: string

@@ -33,6 +33,7 @@ type Operations struct {
 	ProjectDefaultMode  func(string) string
 	PRProgressDir       string
 	LoadPR              func(context.Context, string) (prsource.Revision, error)
+	LoadLocalChange     func(context.Context, Session, string) (LocalChangeSet, error)
 	LoadPRDiscussion    func(context.Context, prsource.Revision) ([]prsource.Note, error)
 	AnalyzePR           func(context.Context, prsource.Revision, func(string, PRToolsResult))
 	AuthorizePrivatePR  func(string, string) bool
@@ -402,7 +403,7 @@ func (s *Service) visibleReview(tx *bolt.Tx, id string) (storedReview, error) {
 	if err == nil && !s.prReviewAllowed(item.Review) {
 		return storedReview{}, ErrForbidden
 	}
-	if err != nil || item.Kind != "edit" {
+	if err != nil || (item.Kind != "edit" && item.Kind != LocalChangeKind) {
 		return item, err
 	}
 	session, err := get[Session](tx, sessions, item.SessionID)

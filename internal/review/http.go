@@ -226,6 +226,20 @@ func (s *Service) AgentAPI() http.Handler {
 			reply(w, nil, s.CloseSession(r.Context(), session.ID))
 		}
 	}))
+	mux.HandleFunc("POST /agent/v1/local-changes", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input LocalChangeRequest
+		if decode(w, r, &input) {
+			value, err := s.SubmitLocalChange(r.Context(), session, input)
+			reply(w, value, err)
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/local-changes/{id}/status", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct{}
+		if decode(w, r, &input) {
+			value, err := s.LocalChangeStatus(r.Context(), session, r.PathValue("id"))
+			reply(w, value, err)
+		}
+	}))
 	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
 		var input Proposal
 		if decode(w, r, &input) {
@@ -355,6 +369,7 @@ func reply(w http.ResponseWriter, value any, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		status, message := http.StatusInternalServerError, "ReviewHatch could not complete the request."
+		inputError, localInput := errors.AsType[LocalChangeInputError](err)
 		switch {
 		case errors.Is(err, ErrInvalid):
 			status, message = http.StatusBadRequest, ErrInvalid.Error()
@@ -364,6 +379,10 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusNotFound, ErrNotFound.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
+		case errors.Is(err, ErrLocalChangeMoved):
+			status, message = http.StatusConflict, err.Error()
+		case localInput:
+			status, message = http.StatusUnprocessableEntity, inputError.Error()
 		case errors.Is(err, errPRChanged), errors.Is(err, errPRRequestUsed), errors.Is(err, errPRStaleFeedback):
 			status, message = http.StatusConflict, err.Error()
 		case errors.Is(err, errPRLoad):

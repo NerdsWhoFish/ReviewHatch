@@ -146,6 +146,10 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if p.Kind == "markdown" {
 			item.Status = Open
 		}
+		if p.Kind == LocalChangeKind {
+			item.LocalChange = p.LocalChange
+			item.Status, item.Mode = Pending, Blocking
+		}
 		if err := addAnnotations(&item.Review, "agent", p.Comments); err != nil {
 			return err
 		}
@@ -167,7 +171,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
-		if current.Hidden && item.Kind == "markdown" {
+		if current.Hidden && (item.Kind == "markdown" || item.Kind == LocalChangeKind) {
 			current.Hidden = false
 			if err := put(tx, sessions, current.ID, current); err != nil {
 				return err
@@ -190,7 +194,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 			attribute.Int("reviewhatch.queued_notes.invalid_anchors", queuedInvalid),
 		)
 	}
-	if err == nil && isNew && item.Kind == "markdown" {
+	if err == nil && isNew && (item.Kind == "markdown" || item.Kind == LocalChangeKind) {
 		if reopened {
 			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
 		}
@@ -282,6 +286,15 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Review, error) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.decide")
 	defer span.End()
+	if verdict.Action == "approve" {
+		item, err := s.Review(id)
+		if err == nil && item.Kind == LocalChangeKind && item.Status == Pending && item.Revision == verdict.Revision {
+			if _, err := s.verifyLocalChange(ctx, item); err != nil {
+				recordChangeOutcome(span, false, err)
+				return Review{}, err
+			}
+		}
+	}
 	s.mu.Lock()
 	var item storedReview
 	var prKey string
@@ -303,6 +316,9 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		if item.PullRequest != nil {
 			prKey, err = decidePR(tx, &item, verdict)
 			return err
+		}
+		if item.Kind == LocalChangeKind {
+			return decideLocalChange(tx, &item, verdict)
 		}
 		event := ""
 		switch verdict.Action {
@@ -361,6 +377,30 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		s.changed()
 	}
 	return item.Review, err
+}
+
+func decideLocalChange(tx *bolt.Tx, item *storedReview, decision Decision) error {
+	if item.Status != Pending {
+		return ErrConflict
+	}
+	event := LocalChangeDecisionEvent
+	switch decision.Action {
+	case "approve":
+		item.Status = Approved
+	case "request_changes":
+		item.Status = Denied
+	case "ask_agent":
+		if len(decision.Comments) == 0 {
+			return ErrInvalid
+		}
+		event = LocalChangeQuestionEvent
+	default:
+		return ErrInvalid
+	}
+	if err := queueFeedback(tx, &item.Review, event, decision.Comments); err != nil {
+		return err
+	}
+	return saveReviewDecision(tx, *item)
 }
 
 func (s *Service) handoff(ctx context.Context, session Session, current Review, reserveFeedback bool) (Verdict, error) {
