@@ -328,9 +328,48 @@ button.line-number:hover, .inspect-line:hover { color: var(--ink); background: v
 .line-number:focus-visible, .inspect-line:focus-visible { outline-offset: -3px; }
 .line-mark { padding-top: .3rem; text-align: center; font-weight: 700; }
 .diff-line code, .markdown-line code { min-width: 0; padding: .3rem .15rem .3rem .3rem; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
-.review[data-nowrap] :is(.diff-content, .markdown-lines) { overflow-x: auto; }
-.review[data-nowrap] :is(.diff-line, .markdown-line) { inline-size: max-content; min-inline-size: 100%; }
+.review[data-nowrap] :is(.diff-content, .markdown-lines) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
 .review[data-nowrap] :is(.diff-line, .markdown-line) code { white-space: pre; overflow-wrap: normal; }
+.review[data-nowrap] :is(.diff-content, .markdown-lines) :is(.inline-notes, .lint-findings, .review-file-detail) {
+  contain: inline-size;
+}
+.review-scrollbar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  display: block;
+  inline-size: 100%;
+  block-size: .875rem;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  background: var(--raised);
+  border-top: 1px solid var(--line);
+}
+.review-scrollbar[hidden] { display: none; }
+.review-scrollbar::-webkit-slider-thumb {
+  appearance: none;
+  inline-size: var(--scroll-thumb-size);
+  block-size: .55rem;
+  border-radius: .3rem;
+  background: var(--muted);
+}
+.review-scrollbar::-moz-range-thumb {
+  inline-size: var(--scroll-thumb-size);
+  block-size: .55rem;
+  border: 0;
+  border-radius: .3rem;
+  background: var(--muted);
+}
+.review-scrollbar:focus-visible { outline-offset: -2px; }
 .line-detail { padding: .35rem .8rem; color: var(--muted); font-size: .72rem; font-family: var(--mono); }
 .hunk-gap { width: 100%; padding: .45rem; color: var(--accent); border: 0; background: var(--raised); text-align: left; font: .76rem var(--mono); }
 .hunk-gap:hover { background: var(--hover); }

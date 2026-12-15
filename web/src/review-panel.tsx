@@ -9,6 +9,7 @@ import { LineCodeActions } from './line-code-actions'
 import { CodeSymbols } from './code-symbols'
 import type { SymbolAnchor } from './code-symbols'
 import { ReviewFileTree } from './review-file-tree'
+import { ReviewScrollbar } from './review-scrollbar'
 import { buildReviewFileTree, reviewFilesInTreeOrder } from './review-file-order'
 import { openSourceTab, ReviewSourceTabs, sourceTabID, sourceTabKey } from './review-source-tabs'
 import type { SourceTab } from './review-source-tabs'
@@ -187,6 +188,7 @@ function LineHunk({ hunk, path, comments, findings, notes, onInspect, selected, 
 interface FileReviewProps {
   detail?: string
   file: FileDiff
+  wrapLines: boolean
   previousPath?: string
   comments: Annotation[]
   findings?: FileFindings
@@ -197,7 +199,7 @@ interface FileReviewProps {
   destination: Location | null
 }
 
-function FileReview({ file, previousPath, comments, findings, notes, onInspect, selected, layoutSelection, destination }: FileReviewProps) {
+function FileReview({ file, wrapLines, previousPath, comments, findings, notes, onInspect, selected, layoutSelection, destination }: FileReviewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
   const { lines, lineLimited, inlineLimited } = useMemo(() => reviewDiff(file.before, file.after), [file.before, file.after])
   const oldSyntax = useSyntax(previousPath ?? file.path, file.before)
@@ -224,7 +226,7 @@ function FileReview({ file, previousPath, comments, findings, notes, onInspect, 
     line?.scrollIntoView({ block: 'center' })
   }, [file.path, destination])
 
-  return (
+  return <>
     <div className="diff-content" ref={visible}>
       <SyntaxLimitNotice limits={[oldSyntax?.limit, newSyntax?.limit]} />
       {lineLimited && <p className="review-file-detail" role="status">Showing whole-file changes because the line diff reached its limit.</p>}
@@ -240,7 +242,8 @@ function FileReview({ file, previousPath, comments, findings, notes, onInspect, 
             syntax={{ old: oldSyntax?.lines, new: newSyntax?.lines }} />
       ))}
     </div>
-  )
+    <ReviewScrollbar content={visible} label={`Scroll ${file.path} horizontally`} enabled={!wrapLines} />
+  </>
 }
 
 function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boolean }) {
@@ -277,8 +280,9 @@ function ReviewFileSection({ active, ...props }: FileReviewProps & { active: boo
   )
 }
 
-function MarkdownReview({ text, annotations, findings, notes, destination, selected }: {
+function MarkdownReview({ text, wrapLines, annotations, findings, notes, destination, selected }: {
   text: string
+  wrapLines: boolean
   annotations: Annotation[]
   findings?: FileFindings
   notes: ReviewNotes
@@ -328,14 +332,16 @@ function MarkdownReview({ text, annotations, findings, notes, destination, selec
         {start + linesPerPage < lines.length && <button className="hunk-gap" type="button"
           onClick={() => setView({ page: page + 1, destination })}>Show following lines</button>}
       </div>
+      <ReviewScrollbar content={visible} label="Scroll attachment horizontally" enabled={!wrapLines} />
     </div>
   )
 }
 
-function SnapshotSource({ review, location, onInspect }: {
+function SnapshotSource({ review, location, onInspect, wrapLines }: {
   review: Review
   location: Location
   onInspect: InspectCode
+  wrapLines: boolean
 }) {
   const { path, side, line } = location
   const [source, setSource] = useState<ReviewSource>()
@@ -345,6 +351,7 @@ function SnapshotSource({ review, location, onInspect }: {
   const [view, setView] = useState<{ location: Location; page: number }>()
   const selection = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLDivElement>(null)
+  const visible = useRef<HTMLDivElement>(null)
   const url = reviewURL(review.id) + '/source?' + new URLSearchParams({ revision: review.revision, path, side })
 
   useEffect(() => {
@@ -375,7 +382,7 @@ function SnapshotSource({ review, location, onInspect }: {
       {error && <p className="notice" role="alert">{error}</p>}
       <SyntaxLimitNotice limits={[syntax?.limit]} />
       {!error && content === undefined && <p className="diff-empty" role="status">Loading source…</p>}
-      {content !== undefined && <div className="diff-content">
+      {content !== undefined && <div className="diff-content" ref={visible}>
         {page > 0 && <button className="hunk-gap" type="button" onClick={() => setView({ location, page: page - 1 })}>
           Show preceding lines
         </button>}
@@ -397,6 +404,7 @@ function SnapshotSource({ review, location, onInspect }: {
           Show following lines
         </button>}
       </div>}
+      <ReviewScrollbar content={visible} label={`Scroll ${path} horizontally`} enabled={!wrapLines && content !== undefined} />
     </section>
   )
 }
@@ -870,7 +878,7 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
           <ReviewSourceTabs tabs={sourceTabs} selected={activeSource} onSelect={viewSource} onPin={pinSource} onClose={closeSource} />
           {sourceTabs.length > 0 && <div id="review-snapshot-view" role="tabpanel" hidden={!snapshot}
             aria-labelledby={snapshot ? sourceTabID(activeSource) : undefined}>
-            {snapshot && <SnapshotSource key={sourceTabKey(snapshot)} review={review} location={snapshot} onInspect={inspect} />}
+            {snapshot && <SnapshotSource key={sourceTabKey(snapshot)} review={review} location={snapshot} onInspect={inspect} wrapLines={wrapLines} />}
           </div>}
           <div className="review-changes" id="review-changes-view" hidden={Boolean(snapshot)}
             role={sourceTabs.length ? 'tabpanel' : undefined} aria-labelledby={sourceTabs.length ? sourceTabID(null) : undefined}>
@@ -882,11 +890,11 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
               <p className="diff-empty">{pullRequest.limitation || 'The diff is unavailable for this file.'}</p>
             </section>}
             {review.kind === 'markdown'
-            ? <MarkdownReview text={review.markdown ?? ''} annotations={annotations.filter(comment => comment.line !== undefined)}
+            ? <MarkdownReview text={review.markdown ?? ''} wrapLines={wrapLines} annotations={annotations.filter(comment => comment.line !== undefined)}
               findings={findings.byFile.get(markdownPath)} notes={noteActions} destination={destination}
               selected={fileSelections(markdownPath, selection, drag.preview).selected} />
             : file && (desktop ? files : [file]).map(candidate => (
-              <ReviewFileSection key={candidate.path} file={candidate}
+              <ReviewFileSection key={candidate.path} file={candidate} wrapLines={wrapLines}
                 previousPath={pullRequest?.previousPath}
                 active={candidate.path === file.path || candidate.path === destination?.path}
                 comments={annotations.filter(comment => comment.path === candidate.path)}
