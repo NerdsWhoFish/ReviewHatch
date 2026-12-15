@@ -45,6 +45,8 @@ The question hook covers both native Codex tools. `request_user_input` waits for
 
 Both tools require a saved thread on the configured app-server daemon. Async questions use the structured question events exposed by Codex 0.177.1. With an older daemon that lacks those events, use the native Codex UI for async questions. Secret questions and threads ReviewHatch cannot connect to stay in Codex. ReviewHatch keeps question text and answers out of its database. Codex records replies in its conversation history.
 
+Choose **Dismiss question** to clear a pending question from the Inbox without sending an answer. A question that's still open in Codex remains available there. If the session has already ended, dismissing its last pending item removes the session from the sidebar.
+
 To allow Codex to ask native questions in Default mode, add this feature to the existing `[features]` table in `~/.codex/config.toml`.
 
 ```toml
