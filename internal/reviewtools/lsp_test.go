@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -215,7 +216,7 @@ func TestNavigatorReusesServersAndReplacesDeadOnes(t *testing.T) {
 		Command: []string{executable, "-test.run=^TestLSPFixtureProcess$", "--", "lsp-fixture-go"},
 	}})
 	t.Cleanup(navigator.Close)
-	hover := func(side, path string) (int, string) {
+	hover := func(side, path string) (string, string) {
 		t.Helper()
 		result, err := navigator.Navigate(t.Context(), snapshot, NavigationRequest{
 			Path: path, Side: side, Action: "hover", Line: 1, Column: 1,
@@ -224,38 +225,38 @@ func TestNavigatorReusesServersAndReplacesDeadOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got struct {
-			PID      int
+			Instance string
 			Contents string
 		}
-		if err := json.Unmarshal(result.Result, &got); err != nil || got.PID == 0 {
+		if err := json.Unmarshal(result.Result, &got); err != nil || got.Instance == "" {
 			t.Fatalf("invalid fixture response %s: %v", result.Result, err)
 		}
-		return got.PID, got.Contents
+		return got.Instance, got.Contents
 	}
 
 	first, text := hover("after", "main.go")
 	if text != after {
 		t.Fatalf("after hover = %q", text)
 	}
-	if pid, text := hover("after", "neighbor.go"); pid != first || text != "neighbor\n" {
-		t.Fatalf("neighbor hover used process %d (wanted %d) and returned %q", pid, first, text)
+	if instance, text := hover("after", "neighbor.go"); instance != first || text != "neighbor\n" {
+		t.Fatalf("neighbor hover used server %q (wanted %q) and returned %q", instance, first, text)
 	}
-	if pid, text := hover("before", "main.go"); pid == first || text != before {
-		t.Fatalf("before hover used process %d and returned %q", pid, text)
+	if instance, text := hover("before", "main.go"); instance == first || text != before {
+		t.Fatalf("before hover used server %q and returned %q", instance, text)
 	}
 	if _, err := navigator.Navigate(t.Context(), snapshot, NavigationRequest{
 		Path: "main.go", Side: "after", Action: "definition", Line: 1, Column: 1,
 	}); err == nil {
 		t.Fatal("expected the fixture server to exit on an invalid definition request")
 	}
-	if pid, text := hover("after", "main.go"); pid == first || text != after {
-		t.Fatalf("restart hover used process %d and returned %q", pid, text)
+	if instance, text := hover("after", "main.go"); instance == first || text != after {
+		t.Fatalf("restart hover used server %q and returned %q", instance, text)
 	}
 
 	navigator.mu.Lock()
 	navigator.idle = time.Millisecond
 	navigator.mu.Unlock()
-	pid, _ := hover("after", "main.go")
+	instance, _ := hover("after", "main.go")
 	expired := time.After(5 * time.Second)
 	for {
 		navigator.mu.Lock()
@@ -272,7 +273,7 @@ func TestNavigatorReusesServersAndReplacesDeadOnes(t *testing.T) {
 			t.Fatal("idle server was not stopped")
 		}
 	}
-	if replacement, _ := hover("after", "main.go"); replacement == pid {
+	if replacement, _ := hover("after", "main.go"); replacement == instance {
 		t.Fatal("an expired server was reused")
 	}
 }
@@ -290,6 +291,7 @@ func TestLSPFixtureProcess(t *testing.T) {
 		os.Exit(1)
 	}
 	input := bufio.NewReader(os.Stdin)
+	instance := rand.Text()
 	var document struct{ URI, Text string }
 	write := func(payload map[string]any) {
 		payload["jsonrpc"] = "2.0"
@@ -334,7 +336,7 @@ func TestLSPFixtureProcess(t *testing.T) {
 		case "textDocument/references":
 			result = []map[string]string{{"uri": "file:///unapproved/outside.txt"}}
 		case "textDocument/hover":
-			result = map[string]any{"contents": document.Text, "pid": os.Getpid()}
+			result = map[string]string{"contents": document.Text, "instance": instance}
 		case "textDocument/rename":
 			write(map[string]any{"id": 99, "method": "workspace/applyEdit", "params": map[string]any{}})
 			reply, err := readMessage(input)
