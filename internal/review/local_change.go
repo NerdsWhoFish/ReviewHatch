@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
+	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 const (
@@ -23,10 +26,13 @@ type LocalChangeInputError string
 func (e LocalChangeInputError) Error() string { return string(e) }
 
 type LocalChange struct {
-	Base      string            `json:"base"`
-	MergeBase string            `json:"mergeBase"`
-	Notes     map[string]string `json:"notes,omitempty"`
-	Digest    string            `json:"digest"`
+	Base            string            `json:"base"`
+	MergeBase       string            `json:"mergeBase"`
+	Notes           map[string]string `json:"notes,omitempty"`
+	Digest          string            `json:"digest"`
+	NavigationReady bool              `json:"navigationReady,omitempty"`
+	ToolsChecked    bool              `json:"toolsChecked,omitempty"`
+	ToolError       string            `json:"toolError,omitempty"`
 }
 
 type LocalChangeSet struct {
@@ -81,8 +87,77 @@ func (s *Service) SubmitLocalChange(ctx context.Context, session Session, input 
 		return LocalChangeStatus{}, err
 	}
 	span.SetAttributes(attribute.Int("reviewhatch.local_change.files", len(change.Files)))
+	s.startLocalChangeWork(ctx, session, item.Review)
 	s.notifyInbox(ctx)
 	return localStatus(item.Review, true, change.Committed), nil
+}
+
+func (s *Service) startLocalChangeWork(ctx context.Context, session Session, item Review) {
+	if s.ops.AnalyzeLocalChange == nil || item.LocalChange == nil || item.LocalChange.ToolsChecked {
+		return
+	}
+	s.reviewWorkMu.Lock()
+	if s.reviewContext.Err() != nil || s.changeAnalyzing[item.ID] {
+		s.reviewWorkMu.Unlock()
+		return
+	}
+	s.changeAnalyzing[item.ID] = true
+	s.reviewWorkers.Add(1)
+	s.reviewWorkMu.Unlock()
+	go func() {
+		defer s.reviewWorkers.Done()
+		defer func() {
+			s.reviewWorkMu.Lock()
+			delete(s.changeAnalyzing, item.ID)
+			s.reviewWorkMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+		stop := context.AfterFunc(s.reviewContext, cancel)
+		defer stop()
+		ctx, span := s.ops.Tracer.Start(ctx, "review.local_change.analyze")
+		defer span.End()
+		current, err := s.Review(item.ID)
+		if err != nil || current.LocalChange.ToolsChecked {
+			return
+		}
+		update := func(result AdvisoryToolsResult, complete bool) {
+			span.SetAttributes(
+				attribute.Bool("reviewhatch.navigation.ready", result.NavigationReady),
+				attribute.Int("reviewhatch.lint.findings", len(result.Findings)),
+			)
+			if result.Reason != "" {
+				span.SetStatus(codes.Error, "advisory tools incomplete")
+			}
+			err := s.write(s.reviewContext, func(tx *bolt.Tx) error {
+				current, err := get[storedReview](tx, reviews, item.ID)
+				if err != nil {
+					return err
+				}
+				current.LocalChange.NavigationReady = result.NavigationReady
+				current.LocalChange.ToolError = result.Reason
+				current.LocalChange.ToolsChecked = complete
+				if result.Findings != nil {
+					current.Findings = result.Findings
+				}
+				return put(tx, reviews, current.ID, current)
+			})
+			if err == nil {
+				s.changed()
+			}
+		}
+		var final AdvisoryToolsResult
+		s.ops.AnalyzeLocalChange(ctx, session, item, func(result AdvisoryToolsResult) {
+			if result.NavigationReady && !final.NavigationReady {
+				update(result, false)
+			}
+			final = result
+		})
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			final.Reason = "Advisory lint and code navigation reached their time limit."
+		}
+		update(final, true)
+	}()
 }
 
 func (s *Service) LocalChangeStatus(ctx context.Context, session Session, id string) (LocalChangeStatus, error) {

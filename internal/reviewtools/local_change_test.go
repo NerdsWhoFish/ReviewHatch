@@ -92,3 +92,64 @@ func TestCollectLocalChangeIncludesCommittedAndWorkingTreeChanges(t *testing.T) 
 		t.Fatalf("could not verify the committed change: %+v (%v)", committed, err)
 	}
 }
+
+func TestLocalChangeSnapshotUsesReviewedFilesAndVerifiedContext(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) { runSnapshotGit(t, root, args...) }
+	git("init", "-b", "main")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.test")
+	writeFixture(t, root, "changed.go", "before\n")
+	writeFixture(t, root, "same.go", "unchanged\n")
+	writeFixture(t, root, "moved.go", "at merge base\n")
+	writeFixture(t, root, "removed.go", "deleted\n")
+	writeFixture(t, root, "binary.go", "before\x00binary")
+	writeFixture(t, root, "oversized.go", "oversized context")
+	if err := os.Truncate(filepath.Join(root, "oversized.go"), maxSourceFile+1); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-m", "base")
+	writeFixture(t, root, "changed.go", "reviewed\n")
+	writeFixture(t, root, "added.go", "added\n")
+	writeFixture(t, root, "binary.go", "after\x00binary")
+	if err := os.Remove(filepath.Join(root, "removed.go")); err != nil {
+		t.Fatal(err)
+	}
+	change, err := CollectLocalChange(t.Context(), root, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, root, "changed.go", "edited after collection\n")
+	writeFixture(t, root, "moved.go", "edited after collection\n")
+	snapshot, err := CaptureLocalChangeSnapshot(t.Context(), filepath.Join(t.TempDir(), "snapshot"), root, change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.NavigationLimited() {
+		t.Fatal("missing navigation limit for context that could not be verified")
+	}
+	for _, tc := range []struct{ side, path, want string }{
+		{"old", "changed.go", "before\n"},
+		{"new", "changed.go", "reviewed\n"},
+		{"old", "same.go", "unchanged\n"},
+		{"new", "same.go", "unchanged\n"},
+		{"old", "moved.go", "at merge base\n"},
+		{"new", "moved.go", "at merge base\n"},
+		{"old", "removed.go", "deleted\n"},
+		{"new", "added.go", "added\n"},
+	} {
+		data, err := snapshot.ReadFile(tc.side, tc.path)
+		if err != nil || string(data) != tc.want {
+			t.Errorf("%s %s: got %q (%v), want %q", tc.side, tc.path, data, err, tc.want)
+		}
+	}
+	for _, tc := range []struct{ side, path string }{
+		{"old", "binary.go"}, {"new", "binary.go"}, {"old", "oversized.go"}, {"new", "oversized.go"},
+		{"old", "added.go"}, {"new", "removed.go"},
+	} {
+		if _, err := snapshot.ReadFile(tc.side, tc.path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s %s entered the snapshot: %v", tc.side, tc.path, err)
+		}
+	}
+}

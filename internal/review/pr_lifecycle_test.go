@@ -157,7 +157,7 @@ func TestPRRecoveryPreservesPendingReviewAndFinishesInterruptedDiscussion(t *tes
 	if err != nil || len(opened.Files) != 1 {
 		t.Fatalf("open: %+v, %v", opened, err)
 	}
-	s.prWorkers.Wait()
+	s.reviewWorkers.Wait()
 	id := opened.Files[0].ID
 	if err := s.db.Update(func(tx *bolt.Tx) error {
 		item, err := get[storedReview](tx, reviews, id)

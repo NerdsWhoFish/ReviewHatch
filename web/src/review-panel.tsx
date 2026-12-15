@@ -505,9 +505,10 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
     : review.kind === 'local-change' ? 'Approve change'
     : review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
   const canSendFeedback = isPullRequest ? pullRequest?.feedbackAllowed === true
-    : ['open', 'released', 'applied', 'apply_failed'].includes(review.status)
+    : ['open', 'released', 'applied', 'apply_failed', 'approved', 'denied'].includes(review.status)
   const historical = isPullRequest && ['approved', 'denied'].includes(review.status) && !canSendFeedback
-  const advisoryFailure = pullRequest?.toolError ?? (isPullRequest && review.check === 'failed' ? review.reason : undefined)
+  const advisoryFailure = review.localChange?.toolError ?? pullRequest?.toolError
+    ?? (isPullRequest && review.check === 'failed' ? review.reason : undefined)
   const discussionNotice = githubDiscussionNotice(pullRequest?.discussionStatus)
   const canComment = pending || canSendFeedback
   const queuedDecision = busy === 'approve' || busy === 'request_changes'

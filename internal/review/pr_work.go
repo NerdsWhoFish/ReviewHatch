@@ -41,26 +41,26 @@ func recoverPRDiscussions(tx *bolt.Tx) error {
 }
 
 func (s *Service) startPRWork(ctx context.Context, key string, state prState, revision prsource.Revision, hasFiles bool) {
-	s.prWorkMu.Lock()
-	if s.prContext.Err() != nil {
-		s.prWorkMu.Unlock()
+	s.reviewWorkMu.Lock()
+	if s.reviewContext.Err() != nil {
+		s.reviewWorkMu.Unlock()
 		return
 	}
 	analyze := hasFiles && s.ops.AnalyzePR != nil && !s.prAnalyzing[state.Snapshot]
 	if analyze {
 		s.prAnalyzing[state.Snapshot] = true
 	}
-	s.prWorkers.Add(1)
+	s.reviewWorkers.Add(1)
 	if analyze {
-		s.prWorkers.Add(1)
+		s.reviewWorkers.Add(1)
 	}
-	s.prWorkMu.Unlock()
+	s.reviewWorkMu.Unlock()
 
 	run := func(work func(context.Context)) {
-		defer s.prWorkers.Done()
+		defer s.reviewWorkers.Done()
 		background, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
-		stop := context.AfterFunc(s.prContext, cancel)
+		stop := context.AfterFunc(s.reviewContext, cancel)
 		defer stop()
 		work(background)
 	}
@@ -68,11 +68,11 @@ func (s *Service) startPRWork(ctx context.Context, key string, state prState, re
 	if analyze {
 		go run(func(ctx context.Context) {
 			defer func() {
-				s.prWorkMu.Lock()
+				s.reviewWorkMu.Lock()
 				delete(s.prAnalyzing, state.Snapshot)
-				s.prWorkMu.Unlock()
+				s.reviewWorkMu.Unlock()
 			}()
-			s.ops.AnalyzePR(ctx, revision, func(path string, result PRToolsResult) {
+			s.ops.AnalyzePR(ctx, revision, func(path string, result AdvisoryToolsResult) {
 				s.savePRTools(ctx, key, state.Snapshot, path, result)
 			})
 		})
@@ -183,7 +183,7 @@ func githubAnnotationURL(raw string) string {
 	return u.String()
 }
 
-func (s *Service) savePRTools(ctx context.Context, key, snapshot, path string, result PRToolsResult) {
+func (s *Service) savePRTools(ctx context.Context, key, snapshot, path string, result AdvisoryToolsResult) {
 	if ctx.Err() != nil {
 		return
 	}

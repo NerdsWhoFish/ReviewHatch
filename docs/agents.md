@@ -134,6 +134,8 @@ Leave inline notes, ask the agent a question, or approve the full change in the 
 
 The review shows binary changes by byte count and digest, and identifies executable-bit changes. It reports an error if a limit or an unsupported entry prevents collecting the full change.
 
+Full-change reviews also support definitions, references, and other language-server actions using the frozen before and after sources. Configured linters report advisory findings alongside the diff. After a decision, use **Send feedback** to continue the conversation on that revision.
+
 ## Set a session's review mode
 
 Set [`agent.default_mode`](configuration.md#default-review-mode) in YAML to choose the starting mode for new sessions.

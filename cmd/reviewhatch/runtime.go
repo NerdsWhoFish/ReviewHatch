@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -246,7 +247,47 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
 		},
 		HasLanguageServer: func(session review.Session, item review.Review, path string) bool {
+			if item.LocalChange != nil && reviewtools.IsBinaryLocalChange(item.LocalChange.Notes[path]) {
+				return false
+			}
 			return reviewtools.HasLanguageServer(cfg.Project(projectForReview(session, item)).LanguageServers, path)
+		},
+		AnalyzeLocalChange: func(ctx context.Context, session review.Session, item review.Review, report func(review.AdvisoryToolsResult)) {
+			project := cfg.Project(session.Root)
+			usesTools := slices.ContainsFunc(item.Files, func(file review.File) bool {
+				return !reviewtools.IsBinaryLocalChange(item.LocalChange.Notes[file.Path]) &&
+					(reviewtools.HasLanguageServer(project.LanguageServers, file.Path) ||
+						reviewtools.HasLinter(project.Linters, file.Path))
+			})
+			if !usesTools || ctx.Err() != nil {
+				return
+			}
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				report(review.AdvisoryToolsResult{Reason: "The local project is unavailable for lint and code navigation."})
+				return
+			}
+			change := reviewtools.LocalChange{MergeBase: item.LocalChange.MergeBase, Notes: item.LocalChange.Notes}
+			paths := make([]string, 0, len(item.Files))
+			for _, file := range item.Files {
+				change.Files = append(change.Files, reviewtools.File(file))
+				paths = append(paths, file.Path)
+			}
+			directory := snapshotPath(item)
+			snapshot, err := reviewtools.OpenSnapshot(directory)
+			if err != nil {
+				snapshot, err = reviewtools.CaptureLocalChangeSnapshot(ctx, directory, session.Root, change)
+			}
+			if err != nil {
+				report(review.AdvisoryToolsResult{Reason: "The local snapshot is unavailable for lint and code navigation."})
+				return
+			}
+			report(review.AdvisoryToolsResult{NavigationReady: true})
+			byPath, reasons := runAdvisoryLinters(ctx, snapshot, project.Linters, paths)
+			findings := byPath[""]
+			for _, path := range paths {
+				findings = append(findings, byPath[path]...)
+			}
+			report(review.AdvisoryToolsResult{NavigationReady: true, Findings: findings, Reason: strings.Join(reasons, " ")})
 		},
 		NavigationLimited: func(item review.Review) bool {
 			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))

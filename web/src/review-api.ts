@@ -104,6 +104,7 @@ export interface Review extends Item {
     base: string
     mergeBase: string
     notes?: Record<string, string>
+    toolError?: string
   }
   pullRequest?: {
     url: string

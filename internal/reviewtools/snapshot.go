@@ -82,9 +82,21 @@ func captureAt(directory string, revision Revision, inputs *snapshotInputs) (*Sn
 	if err := checkBaseline(root, files); err != nil {
 		return nil, err
 	}
+	project := ""
+	if !revision.FilesOnly {
+		project = root.Name()
+	}
+	return publishSnapshot(directory, project, files, func(stage string) error {
+		if err := populate(stage, root, files, revision.FilesOnly, inputs); err != nil {
+			return err
+		}
+		return checkBaseline(root, files)
+	})
+}
 
+func publishSnapshot(directory, project string, files map[string]File, build func(string) error) (*Snapshot, error) {
 	parent, err := filepath.EvalSymlinks(filepath.Dir(directory))
-	if err != nil || !filepath.IsAbs(parent) || (!revision.FilesOnly && beneath(root.Name(), parent)) {
+	if err != nil || !filepath.IsAbs(parent) || (project != "" && beneath(project, parent)) {
 		return nil, errors.New("snapshot storage must exist outside the project")
 	}
 	final := filepath.Join(parent, filepath.Base(directory))
@@ -96,7 +108,7 @@ func captureAt(directory string, revision Revision, inputs *snapshotInputs) (*Sn
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if err := populate(stage, root, files, revision.FilesOnly, inputs); err != nil {
+	if err := build(stage); err != nil {
 		return nil, err
 	}
 	paths := make([]string, 0, len(files))
@@ -109,9 +121,6 @@ func captureAt(directory string, revision Revision, inputs *snapshotInputs) (*Sn
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(stage, "changes.json"), manifest, 0600); err != nil {
-		return nil, err
-	}
-	if err := checkBaseline(root, files); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(stage, final); err != nil {

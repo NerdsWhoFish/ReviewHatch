@@ -61,7 +61,7 @@ func TestPRLintKeepsReviewedLineFindingsAdvisory(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = snapshot.Close() })
 
-	findings, reasons := runPRLinters(t.Context(), snapshot, []reviewtools.LintProfile{{
+	findings, reasons := runAdvisoryLinters(t.Context(), snapshot, []reviewtools.LintProfile{{
 		Name: "test-lint", Scope: "project", Files: []string{"**/*.go"}, Format: "locations",
 		Command: []string{
 			"/usr/bin/printf", "%s\n", "main.go:2:1: error: reviewed line", "unrelated.go:1:1: error: unrelated file",

@@ -338,7 +338,13 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 				}
 			}
 		case "feedback":
-			if item.Status != Released && item.Status != Applied && item.Status != ApplyFailed && item.Status != Open {
+			switch item.Status {
+			case Released, Applied, ApplyFailed, Open:
+			case Approved, Denied:
+				if item.Kind != "edit" {
+					return ErrConflict
+				}
+			default:
 				return ErrConflict
 			}
 			if len(verdict.Comments) == 0 {
@@ -380,6 +386,18 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 }
 
 func decideLocalChange(tx *bolt.Tx, item *storedReview, decision Decision) error {
+	if decision.Action == "feedback" {
+		if item.Status != Approved && item.Status != Denied {
+			return ErrConflict
+		}
+		if len(decision.Comments) == 0 {
+			return ErrInvalid
+		}
+		if err := queueFeedback(tx, &item.Review, decision.Action, decision.Comments); err != nil {
+			return err
+		}
+		return saveReviewDecision(tx, *item)
+	}
 	if item.Status != Pending {
 		return ErrConflict
 	}
@@ -611,6 +629,9 @@ func validAnchor(item Review, comment Comment) bool {
 }
 
 func (item Review) supportsNavigation() bool {
+	if item.LocalChange != nil {
+		return item.LocalChange.NavigationReady
+	}
 	return (item.Kind == "edit" || item.Kind == GitHubPR) &&
 		(item.PullRequest == nil || item.PullRequest.NavigationReady)
 }

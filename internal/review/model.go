@@ -162,8 +162,8 @@ type PullRequest struct {
 	PrivateHead *prsource.Ref `json:"privateHead,omitempty"`
 }
 
-// PRToolsResult contains advisory results for an immutable PR snapshot.
-type PRToolsResult struct {
+// AdvisoryToolsResult contains advisory results for an immutable snapshot.
+type AdvisoryToolsResult struct {
 	NavigationReady bool
 	Findings        []Finding
 	Reason          string
