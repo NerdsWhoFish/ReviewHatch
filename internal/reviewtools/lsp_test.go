@@ -16,6 +16,12 @@ import (
 	"time"
 )
 
+func navigateOnce(ctx context.Context, snapshot *Snapshot, profiles []LSPProfile, request NavigationRequest) (NavigationResult, error) {
+	navigator := NewNavigator(profiles)
+	defer navigator.Close()
+	return navigator.Navigate(ctx, snapshot, request)
+}
+
 func TestNativeLanguageServers(t *testing.T) {
 	if os.Getenv("REVIEWHATCH_TEST_NATIVE") == "" {
 		t.Skip("set REVIEWHATCH_TEST_NATIVE to exercise installed gopls and tofu-ls")
@@ -53,18 +59,21 @@ func TestNativeLanguageServers(t *testing.T) {
 		},
 		{Name: "tofu-ls", Command: []string{tofuLS, "serve"}, Files: []string{"**/*.tf"}, LanguageID: "terraform"},
 	}
+	navigator := NewNavigator(profiles)
+	t.Cleanup(navigator.Close)
 	for _, test := range []struct {
 		request NavigationRequest
 		want    string
 	}{
 		{NavigationRequest{Path: "main.go", Side: "after", Action: "definition", Line: 3, Column: 12}, "main.go"},
+		{NavigationRequest{Path: "main.go", Side: "after", Action: "references", Line: 3, Column: 12}, "main.go"},
 		{NavigationRequest{Path: "main.go", Side: "after", Action: "typeDefinition", Line: 4, Column: 5}, "types.go"},
 		{NavigationRequest{Path: "main.go", Side: "after", Action: "implementation", Line: 5, Column: 7}, "types.go"},
 		{NavigationRequest{Path: "main.go", Side: "after", Action: "hover", Line: 4, Column: 5}, "Target"},
 		{NavigationRequest{Path: "main.tf", Side: "after", Action: "documentSymbol"}, "output"},
 	} {
 		t.Run(test.request.Action, func(t *testing.T) {
-			result, err := Navigate(t.Context(), snapshot, profiles, test.request)
+			result, err := navigator.Navigate(t.Context(), snapshot, test.request)
 			if err != nil || !bytes.Contains(result.Result, []byte(test.want)) {
 				t.Errorf("%s = %s, %v (available: %v)", test.request.Path, result.Result, err, result.Actions)
 			}
@@ -102,7 +111,7 @@ func TestNavigationOnFrozenRevision(t *testing.T) {
 		{"main.tf", []string{"hover"}},
 		{"main.json", []string{}},
 	} {
-		options, err := Navigate(t.Context(), snapshot, profiles, NavigationRequest{Path: test.path, Side: "after", Action: "capabilities"})
+		options, err := navigateOnce(t.Context(), snapshot, profiles, NavigationRequest{Path: test.path, Side: "after", Action: "capabilities"})
 		if err != nil || !reflect.DeepEqual(options.Actions, test.actions) {
 			t.Fatalf("%s capabilities: %v, %v", test.path, options.Actions, err)
 		}
@@ -118,7 +127,7 @@ func TestNavigationOnFrozenRevision(t *testing.T) {
 		{1, []string{"definition", "references", "hover", "rename"}},
 		{3, []string{"definition", "references", "hover", "codeAction", "rename"}},
 	} {
-		options, err := Navigate(t.Context(), snapshot, profiles, NavigationRequest{
+		options, err := navigateOnce(t.Context(), snapshot, profiles, NavigationRequest{
 			Path: "main.go", Side: "after", Line: 1, Column: test.column, Action: "capabilities",
 		})
 		if err != nil || !reflect.DeepEqual(options.Actions, test.actions) {
@@ -126,33 +135,33 @@ func TestNavigationOnFrozenRevision(t *testing.T) {
 		}
 	}
 	request := NavigationRequest{Path: "main.go", Side: "before", Action: "definition", Line: 1, Column: 3}
-	result, err := Navigate(t.Context(), snapshot, profiles, request)
+	result, err := navigateOnce(t.Context(), snapshot, profiles, request)
 	if err != nil || string(result.Result) != `{"uri":"definition.go"}` {
 		t.Fatalf("before definition = %s, %v", result.Result, err)
 	}
 	request.Side = "after"
 	request.Action = "hover"
-	result, err = Navigate(t.Context(), snapshot, profiles, request)
+	result, err = navigateOnce(t.Context(), snapshot, profiles, request)
 	if err != nil || !bytes.Contains(result.Result, []byte("after")) {
 		t.Fatalf("after hover = %s, %v", result.Result, err)
 	}
 	request.Column = 2
-	if _, err := Navigate(t.Context(), snapshot, profiles, request); err == nil {
+	if _, err := navigateOnce(t.Context(), snapshot, profiles, request); err == nil {
 		t.Fatal("accepted position crossing a surrogate pair")
 	}
 	request.Column = 3
 	request.Action = "references"
-	if _, err := Navigate(t.Context(), snapshot, profiles, request); err == nil {
+	if _, err := navigateOnce(t.Context(), snapshot, profiles, request); err == nil {
 		t.Fatal("accepted reference outside workspace")
 	}
 	request.Action = "rename"
 	request.NewName = "renamed"
-	result, err = Navigate(t.Context(), snapshot, profiles, request)
+	result, err = navigateOnce(t.Context(), snapshot, profiles, request)
 	if err != nil || string(result.Result) != `{"changes":{"main.go":[{"newText":"renamed"}]}}` {
 		t.Fatalf("rename preview = %s, %v", result.Result, err)
 	}
 	request.Action = "codeAction"
-	result, err = Navigate(t.Context(), snapshot, profiles, request)
+	result, err = navigateOnce(t.Context(), snapshot, profiles, request)
 	if err != nil || string(result.Result) != `[{"edit":{"changes":{"main.go":[{"newText":"fix"}]}},"title":"Preview fix"}]` {
 		t.Fatalf("fix preview = %s, %v", result.Result, err)
 	}
@@ -161,28 +170,110 @@ func TestNavigationOnFrozenRevision(t *testing.T) {
 	}
 	profiles[0].Command = command("broken")
 	request.Action = "capabilities"
-	if _, err := Navigate(t.Context(), snapshot, profiles, request); err == nil {
+	if _, err := navigateOnce(t.Context(), snapshot, profiles, request); err == nil {
 		t.Fatal("did not report language server error")
 	}
 	profiles[0].Command = command("terraform")
-	result, err = Navigate(t.Context(), snapshot, profiles, request)
+	result, err = navigateOnce(t.Context(), snapshot, profiles, request)
 	if err != nil || !reflect.DeepEqual(result.Actions, []string{"hover"}) {
 		t.Fatalf("replaced capabilities: %v, %v", result.Actions, err)
 	}
-	noActions, err := Navigate(t.Context(), snapshot, profiles, NavigationRequest{Path: "main.go", Side: "after", Action: "codeAction", Line: 1})
+	noActions, err := navigateOnce(t.Context(), snapshot, profiles, NavigationRequest{Path: "main.go", Side: "after", Action: "codeAction", Line: 1})
 	if err != nil || len(noActions.Result) != 0 {
 		t.Fatalf("line action probe without a provider = %s, %v", noActions.Result, err)
 	}
 	profiles[0].Disabled = true
-	result, err = Navigate(t.Context(), snapshot, profiles, request)
+	result, err = navigateOnce(t.Context(), snapshot, profiles, request)
 	if err != nil || len(result.Actions) != 0 {
 		t.Fatalf("disabled capabilities: %v, %v", result.Actions, err)
 	}
 	profiles[0].Disabled, profiles[0].Command = false, command("timeout")
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := Navigate(ctx, snapshot, profiles, request); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := navigateOnce(ctx, snapshot, profiles, request); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("interrupted language server returned %v", err)
+	}
+}
+
+func TestNavigatorReusesServersAndReplacesDeadOnes(t *testing.T) {
+	needToolSandbox(t)
+	root := t.TempDir()
+	before, after := "before\n", "after\n"
+	writeFixture(t, root, "main.go", before)
+	writeFixture(t, root, "neighbor.go", "neighbor\n")
+	snapshot, err := Capture(Revision{Root: root, Files: []File{{Path: "main.go", Before: &before, After: &after}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = snapshot.Close() })
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	navigator := NewNavigator([]LSPProfile{{
+		Name: "fixture", Files: []string{"**/*.go"}, LanguageID: "go",
+		Command: []string{executable, "-test.run=^TestLSPFixtureProcess$", "--", "lsp-fixture-go"},
+	}})
+	t.Cleanup(navigator.Close)
+	hover := func(side, path string) (int, string) {
+		t.Helper()
+		result, err := navigator.Navigate(t.Context(), snapshot, NavigationRequest{
+			Path: path, Side: side, Action: "hover", Line: 1, Column: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			PID      int
+			Contents string
+		}
+		if err := json.Unmarshal(result.Result, &got); err != nil || got.PID == 0 {
+			t.Fatalf("invalid fixture response %s: %v", result.Result, err)
+		}
+		return got.PID, got.Contents
+	}
+
+	first, text := hover("after", "main.go")
+	if text != after {
+		t.Fatalf("after hover = %q", text)
+	}
+	if pid, text := hover("after", "neighbor.go"); pid != first || text != "neighbor\n" {
+		t.Fatalf("neighbor hover used process %d (wanted %d) and returned %q", pid, first, text)
+	}
+	if pid, text := hover("before", "main.go"); pid == first || text != before {
+		t.Fatalf("before hover used process %d and returned %q", pid, text)
+	}
+	if _, err := navigator.Navigate(t.Context(), snapshot, NavigationRequest{
+		Path: "main.go", Side: "after", Action: "definition", Line: 1, Column: 1,
+	}); err == nil {
+		t.Fatal("expected the fixture server to exit on an invalid definition request")
+	}
+	if pid, text := hover("after", "main.go"); pid == first || text != after {
+		t.Fatalf("restart hover used process %d and returned %q", pid, text)
+	}
+
+	navigator.mu.Lock()
+	navigator.idle = time.Millisecond
+	navigator.mu.Unlock()
+	pid, _ := hover("after", "main.go")
+	expired := time.After(5 * time.Second)
+	for {
+		navigator.mu.Lock()
+		tree, _ := snapshot.tree("after")
+		expiredSession := navigator.sessions[languageWorkspace{tree: tree, root: tree, profile: "fixture"}] == nil
+		changed := navigator.changed
+		navigator.mu.Unlock()
+		if expiredSession {
+			break
+		}
+		select {
+		case <-changed:
+		case <-expired:
+			t.Fatal("idle server was not stopped")
+		}
+	}
+	if replacement, _ := hover("after", "main.go"); replacement == pid {
+		t.Fatal("an expired server was reused")
 	}
 }
 
@@ -243,7 +334,7 @@ func TestLSPFixtureProcess(t *testing.T) {
 		case "textDocument/references":
 			result = []map[string]string{{"uri": "file:///unapproved/outside.txt"}}
 		case "textDocument/hover":
-			result = map[string]string{"contents": document.Text}
+			result = map[string]any{"contents": document.Text, "pid": os.Getpid()}
 		case "textDocument/rename":
 			write(map[string]any{"id": 99, "method": "workspace/applyEdit", "params": map[string]any{}})
 			reply, err := readMessage(input)

@@ -32,7 +32,9 @@ func TestConfiguredDefaultModeForNewSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		service, err := review.OpenService(cfg.DataDir, reviewOperations(cfg))
+		ops, closeNavigation := reviewOperations(cfg)
+		t.Cleanup(closeNavigation)
+		service, err := review.OpenService(cfg.DataDir, ops)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +90,8 @@ func TestAgentModeBeforeFirstEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops := reviewOperations(cfg)
+	ops, closeNavigation := reviewOperations(cfg)
+	t.Cleanup(closeNavigation)
 	ops.Check = func(context.Context, review.Session, review.Review) ([]review.Finding, error) { return nil, nil }
 	ops.Baseline = nil
 	service, err := review.OpenService(cfg.DataDir, ops)

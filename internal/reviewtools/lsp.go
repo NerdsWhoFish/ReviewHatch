@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -59,15 +60,15 @@ var lspActions = []lspAction{
 
 // Navigate runs a read-only LSP request against one side of the frozen tree.
 // Line and column are one-based UTF-16 positions, like the browser selection.
-func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile, request NavigationRequest) (result NavigationResult, returnErr error) {
+func (n *Navigator) Navigate(parent context.Context, snapshot *Snapshot, request NavigationRequest) (NavigationResult, error) {
 	empty := NavigationResult{Actions: []string{}}
 	if !sourcePath(request.Path) {
 		return empty, errors.New("invalid navigation path")
 	}
-	if err := ValidateProfiles(nil, profiles); err != nil {
-		return empty, err
+	if n.configErr != nil {
+		return empty, n.configErr
 	}
-	profile := matchingServer(profiles, request.Path)
+	profile := matchingServer(n.profiles, request.Path)
 	if profile == nil {
 		if request.Action == "capabilities" {
 			return empty, nil
@@ -100,32 +101,26 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 
 	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
 	defer cancel()
-	defer func() {
-		if returnErr != nil && ctx.Err() != nil {
-			returnErr = ctx.Err()
-		}
-	}()
-	root := projectRoot(tree, request.Path, profile.RootMarkers)
-	client, closeServer, err := openLanguageServer(ctx, tree, root, *profile)
-	if err != nil {
-		return empty, err
+	workspace := languageWorkspace{
+		tree: tree, root: projectRoot(tree, request.Path, profile.RootMarkers), profile: profile.Name,
 	}
-	defer closeServer()
+	return n.run(ctx, workspace, *profile, func(session *languageSession) (NavigationResult, error) {
+		return session.navigate(ctx, snapshot, tree, string(source), request, params, atSymbol)
+	})
+}
 
-	available, err := client.initialize()
-	if err != nil {
-		return empty, err
-	}
+func (s *languageSession) navigate(ctx context.Context, snapshot *Snapshot, tree, source string, request NavigationRequest, params map[string]any, atSymbol bool) (NavigationResult, error) {
+	empty := NavigationResult{Actions: []string{}}
 	var action lspAction
 	for _, candidate := range lspActions {
-		if available[candidate.capability] {
+		if s.available[candidate.capability] {
 			empty.Actions = append(empty.Actions, candidate.name)
 			if request.Action == candidate.name {
 				action = candidate
 			}
 		}
 	}
-	if request.Action == "capabilities" && (!atSymbol || !available["codeActionProvider"]) {
+	if request.Action == "capabilities" && (!atSymbol || !s.available["codeActionProvider"]) {
 		return empty, nil
 	}
 	if !atSymbol && action.method == "" {
@@ -134,29 +129,23 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 		}
 		return empty, ErrNavigationUnsupported
 	}
-	document := map[string]any{
-		"uri":        sourceURI(filepath.Join(tree, filepath.FromSlash(request.Path))),
-		"languageId": profile.LanguageID,
-		"version":    1,
-		"text":       string(source),
-	}
-	if err := client.notify("textDocument/didOpen", map[string]any{"textDocument": document}); err != nil {
+	if err := s.openDocument(sourceURI(filepath.Join(tree, filepath.FromSlash(request.Path))), source); err != nil {
 		return empty, err
 	}
 	if atSymbol {
 		// An advertised provider can still have no fix at this position.
-		raw, err := client.call("textDocument/codeAction", params)
+		raw, err := s.client.call(ctx, "textDocument/codeAction", params)
 		if err != nil || !hasEnabledCodeAction(raw) {
 			empty.Actions = slices.DeleteFunc(empty.Actions, func(method string) bool { return method == "codeAction" })
 		}
 		return empty, nil
 	}
-	response, err := client.call(action.method, params)
+	response, err := s.client.call(ctx, action.method, params)
 	if err != nil {
 		return empty, err
 	}
-	if action.name == "codeAction" && client.resolveCodeActions {
-		response, err = client.resolveActions(response)
+	if action.name == "codeAction" && s.client.resolveCodeActions {
+		response, err = s.client.resolveActions(ctx, response)
 		if err != nil {
 			return empty, err
 		}
@@ -169,6 +158,25 @@ func Navigate(parent context.Context, snapshot *Snapshot, profiles []LSPProfile,
 		}
 	}
 	return empty, err
+}
+
+func (s *languageSession) openDocument(uri, source string) error {
+	if s.document == uri {
+		return nil
+	}
+	if s.document != "" {
+		if err := s.client.notify("textDocument/didClose", map[string]any{
+			"textDocument": map[string]string{"uri": s.document},
+		}); err != nil {
+			return err
+		}
+	}
+	document := map[string]any{"uri": uri, "languageId": s.client.profile.LanguageID, "version": 1, "text": source}
+	if err := s.client.notify("textDocument/didOpen", map[string]any{"textDocument": document}); err != nil {
+		return err
+	}
+	s.document = uri
+	return nil
 }
 
 func emptyNavigationResult(result json.RawMessage) bool {
@@ -269,15 +277,19 @@ func sourceURI(name string) string {
 
 type lspClient struct {
 	input              io.Writer
-	output             *bufio.Reader
+	writing            sync.Mutex
+	responses          chan rpcMessage
+	readDone           chan struct{}
+	readErr            error
+	cancel             context.CancelFunc
 	id                 uint64
 	root               string
 	profile            LSPProfile
 	resolveCodeActions bool
 }
 
-func openLanguageServer(ctx context.Context, tree, root string, profile LSPProfile) (*lspClient, func(), error) {
-	command, cleanup, err := isolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, profile.GoModuleCache)
+func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, root string, profile LSPProfile) (*lspClient, func(), error) {
+	command, cleanup, err := newIsolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, profile.GoModuleCache)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -298,13 +310,18 @@ func openLanguageServer(ctx context.Context, tree, root string, profile LSPProfi
 		cleanup()
 		return nil, nil, errors.New("could not start isolated language server")
 	}
+	client := &lspClient{
+		input: input, root: root, profile: profile, cancel: cancel,
+		responses: make(chan rpcMessage, 1), readDone: make(chan struct{}),
+	}
+	go client.read(bufio.NewReader(output))
 	closeServer := func() {
-		_ = input.Close()
 		_ = command.Cancel()
+		<-client.readDone
 		_ = command.Wait()
 		cleanup()
 	}
-	return &lspClient{input: input, output: bufio.NewReader(output), root: root, profile: profile}, closeServer, nil
+	return client, closeServer, nil
 }
 
 func (c *lspClient) initialize() (map[string]bool, error) {
@@ -330,7 +347,7 @@ func (c *lspClient) initialize() (map[string]bool, error) {
 			},
 		},
 	}
-	raw, err := c.call("initialize", params)
+	raw, err := c.call(context.Background(), "initialize", params)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +380,7 @@ func (c *lspClient) initialize() (map[string]bool, error) {
 	return capabilities, nil
 }
 
-func (c *lspClient) resolveActions(response json.RawMessage) (json.RawMessage, error) {
+func (c *lspClient) resolveActions(ctx context.Context, response json.RawMessage) (json.RawMessage, error) {
 	var actions []json.RawMessage
 	if err := json.Unmarshal(response, &actions); err != nil || len(actions) > 128 {
 		return nil, errors.New("invalid or oversized code action list")
@@ -381,7 +398,10 @@ func (c *lspClient) resolveActions(response json.RawMessage) (json.RawMessage, e
 			break
 		}
 		resolved++
-		preview, err := c.call("codeAction/resolve", action)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		preview, err := c.call(ctx, "codeAction/resolve", action)
 		if err == nil {
 			actions[index] = preview
 		}
@@ -401,37 +421,64 @@ type rpcMessage struct {
 	Error  json.RawMessage `json:"error"`
 }
 
-func (c *lspClient) call(method string, params any) (json.RawMessage, error) {
-	c.id++
-	id := strconv.FormatUint(c.id, 10)
-	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
+func (c *lspClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for range 128 {
-		message, err := readMessage(c.output)
-		if err != nil {
-			return nil, err
-		}
-		if message.Method != "" {
-			if len(message.ID) > 0 {
-				if err := c.answer(message); err != nil {
-					return nil, err
-				}
-			}
-			continue
-		}
-		if string(message.ID) != id {
-			continue
+	c.id++
+	requestID := c.id
+	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": requestID, "method": method, "params": params}); err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.notify("$/cancelRequest", map[string]uint64{"id": requestID})
+	})
+	defer stop()
+	select {
+	case <-c.readDone:
+		return nil, c.readErr
+	case message := <-c.responses:
+		if string(message.ID) != strconv.FormatUint(requestID, 10) {
+			c.cancel()
+			return nil, errors.New("language server returned an unexpected response ID")
 		}
 		if len(message.Error) > 0 && string(message.Error) != "null" {
 			return nil, ErrNavigationRejected
 		}
 		if len(message.Result) == 0 {
+			c.cancel()
 			return nil, errors.New("language server response omitted its result")
 		}
 		return message.Result, nil
 	}
-	return nil, errors.New("language server exceeded the message limit")
+}
+
+// Drain diagnostics and answer server requests even between navigation calls.
+func (c *lspClient) read(output *bufio.Reader) {
+	defer close(c.readDone)
+	defer c.cancel()
+	for {
+		message, err := readMessage(output)
+		if err != nil {
+			c.readErr = err
+			return
+		}
+		if message.Method != "" {
+			if len(message.ID) != 0 {
+				if err := c.answer(message); err != nil {
+					c.readErr = err
+					return
+				}
+			}
+			continue
+		}
+		select {
+		case c.responses <- message:
+		default:
+			c.readErr = errors.New("language server sent an unexpected response")
+			return
+		}
+	}
 }
 
 func (c *lspClient) answer(message rpcMessage) error {
@@ -474,10 +521,14 @@ func (c *lspClient) send(value any) error {
 	if err != nil {
 		return err
 	}
+	c.writing.Lock()
+	defer c.writing.Unlock()
 	if _, err := fmt.Fprintf(c.input, "Content-Length: %d\r\n\r\n", len(data)); err != nil {
+		c.cancel()
 		return errors.New("could not write language server message")
 	}
 	if _, err := c.input.Write(data); err != nil {
+		c.cancel()
 		return errors.New("could not write language server message")
 	}
 	return nil

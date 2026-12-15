@@ -65,7 +65,8 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 			logger.Warn("OpenTelemetry shutdown could not flush all signals")
 		}
 	}()
-	ops := reviewOperations(cfg)
+	ops, closeNavigation := reviewOperations(cfg)
+	defer closeNavigation()
 	ops.Logger, ops.Tracer = diagnostics.Logger(), diagnostics.Tracer()
 	configurePullRequests(cfg, &ops)
 	assets := web.Assets()
@@ -154,7 +155,8 @@ func appVersion() string {
 	return "development"
 }
 
-func reviewOperations(cfg config.Config) review.Operations {
+func reviewOperations(cfg config.Config) (review.Operations, func()) {
+	navigator := reviewtools.NewNavigator(cfg.LanguageServers)
 	snapshotPath := func(item review.Review) string {
 		if item.PullRequest != nil {
 			return prSnapshotDirectory(cfg, item.PullRequest.SnapshotKey)
@@ -228,7 +230,7 @@ func reviewOperations(cfg config.Config) review.Operations {
 			if err != nil {
 				return nil, review.ErrNotFound
 			}
-			return reviewtools.Navigate(ctx, snapshot, cfg.LanguageServers, reviewtools.NavigationRequest{
+			return navigator.Navigate(ctx, snapshot, reviewtools.NavigationRequest{
 				Path: prSnapshotPath(item, input.Side, input.Path), Side: input.Side, Line: input.Line, Column: input.Column,
 				Action: input.Action, NewName: input.NewName,
 			})
@@ -247,7 +249,7 @@ func reviewOperations(cfg config.Config) review.Operations {
 			}
 			return string(source), nil
 		},
-	}
+	}, navigator.Close
 }
 
 func toRevision(cfg config.Config, session review.Session, item review.Review) (reviewtools.Revision, error) {
