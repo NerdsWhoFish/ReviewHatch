@@ -65,6 +65,8 @@ type questionWatch struct {
 
 type questionRecord struct {
 	review    Review
+	watch     questionWatch
+	cancel    context.CancelFunc
 	answers   chan map[string]string
 	done      chan struct{}
 	submitted bool
@@ -154,6 +156,11 @@ func (s *Service) observeQuestion(session Session, call NativeQuestionCall) erro
 	if q.watches[key] {
 		return nil
 	}
+	for _, record := range q.records {
+		if record.watch == key && record.review.Status == Dismissed {
+			return nil
+		}
+	}
 	if q.ctx.Err() != nil || len(q.watches) >= maxQuestionObservers {
 		return ErrConflict
 	}
@@ -184,6 +191,7 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 				ID: rand.Text(), SessionID: session.ID, Revision: rand.Text(), Title: "Codex question",
 				Kind: "question", Status: Pending, Mode: session.Mode, UpdatedAt: now,
 			}, Questions: prompts},
+			watch: key, cancel: cancel,
 			answers: make(chan map[string]string, 1), done: make(chan struct{}),
 		}
 		q.records[record.review.ID] = record
@@ -196,14 +204,13 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 	outcome := "unavailable"
 	q.mu.Lock()
 	delete(q.watches, key)
-	if record != nil {
+	finished := record != nil && record.review.Status == Pending
+	if finished {
 		outcome = "cancelled"
-		record.review.Status = Cancelled
-		record.review.Reason = "The native question is no longer available."
+		status, reason := Cancelled, "The native question is no longer available."
 		if resolution.Resolved && err == nil {
 			outcome = "resolved"
-			record.review.Status = Resolved
-			record.review.Reason = "The native question was resolved."
+			status, reason = Resolved, "The native question was resolved."
 			record.forwarded = record.submitted && validQuestionAnswers(record.review.Questions, resolution.Forwarded)
 			if record.forwarded && s.recentLimit > 0 {
 				for _, prompt := range record.review.Questions {
@@ -214,28 +221,36 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 			}
 			span.SetAttributes(attribute.Bool("reviewhatch.question.forwarded", record.forwarded))
 		}
-		record.review.UpdatedAt = time.Now().UTC()
-		record.review.Questions = nil
-		select {
-		case <-record.answers:
-		default:
-		}
-		close(record.done)
-		id := record.review.ID
-		record.expiry = time.AfterFunc(questionHistoryTTL, func() {
-			q.mu.Lock()
-			removed := q.remove(id)
-			q.mu.Unlock()
-			if removed {
-				s.changed()
-			}
-		})
+		s.finishQuestionLocked(record, status, reason)
+	} else if record != nil {
+		outcome = record.review.Status
 	}
 	q.mu.Unlock()
 	span.SetAttributes(attribute.String("reviewhatch.outcome", outcome))
-	if record != nil {
+	if finished {
 		s.changed()
 	}
+}
+
+func (s *Service) finishQuestionLocked(record *questionRecord, status, reason string) {
+	record.review.Status = status
+	record.review.Reason = reason
+	record.review.UpdatedAt = time.Now().UTC()
+	record.review.Questions = nil
+	select {
+	case <-record.answers:
+	default:
+	}
+	close(record.done)
+	q, id := s.questions, record.review.ID
+	record.expiry = time.AfterFunc(questionHistoryTTL, func() {
+		q.mu.Lock()
+		removed := q.remove(id)
+		q.mu.Unlock()
+		if removed {
+			s.changed()
+		}
+	})
 }
 
 func (s *Service) reopenQuestionSession(ctx context.Context, session Session) error {
@@ -299,6 +314,52 @@ func (s *Service) answerQuestionRequest(w http.ResponseWriter, r *http.Request) 
 		item, err := s.answerQuestion(r.Context(), r.PathValue("id"), input)
 		reply(w, item, err)
 	}
+}
+
+func (s *Service) dismissQuestionRequest(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Revision string `json:"revision"`
+	}
+	if decode(w, r, &input) {
+		item, err := s.dismissQuestion(r.Context(), r.PathValue("id"), input.Revision)
+		reply(w, item, err)
+	}
+}
+
+func (s *Service) dismissQuestion(ctx context.Context, id, revision string) (Review, error) {
+	_, span := s.ops.Tracer.Start(ctx, "review.question.dismiss")
+	defer span.End()
+	item, changed, err := s.markQuestionDismissed(id, revision)
+	recordChangeOutcome(span, changed, err)
+	if changed {
+		s.changed()
+	}
+	return item, err
+}
+
+func (s *Service) markQuestionDismissed(id, revision string) (Review, bool, error) {
+	q := s.questions
+	if q == nil {
+		return Review{}, false, ErrNotFound
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	record := q.records[id]
+	if record == nil {
+		return Review{}, false, ErrNotFound
+	}
+	if record.review.Revision != revision {
+		return Review{}, false, ErrConflict
+	}
+	if record.review.Status == Dismissed {
+		return record.review, false, nil
+	}
+	if record.review.Status != Pending || record.submitted {
+		return Review{}, false, ErrConflict
+	}
+	s.finishQuestionLocked(record, Dismissed, "You dismissed this question without sending an answer.")
+	record.cancel()
+	return record.review, true, nil
 }
 
 func (s *Service) answerQuestion(ctx context.Context, id string, input questionAnswer) (Review, error) {

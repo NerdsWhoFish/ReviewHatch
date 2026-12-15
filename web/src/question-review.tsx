@@ -63,10 +63,10 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
   sessionLabel?: string
   backTo: string
   onRefresh: () => void
-  onComplete: () => void
+  onComplete: (action: 'answer' | 'dismiss') => void
 }) {
   const [answers, setAnswers] = useState(new Map<string, Answer>())
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'answer' | 'dismiss' | null>(null)
   const [error, setError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const questions = review.questions ?? []
@@ -79,7 +79,7 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
   async function submit(event: React.SubmitEvent) {
     event.preventDefault()
     if (!ready || busy || !pending) return
-    setBusy(true)
+    setBusy('answer')
     setError('')
     try {
       await post(reviewURL(review.id) + '/answer', {
@@ -87,12 +87,28 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
         answers: Object.fromEntries(questions.map(question => [question.id, answers.get(question.id)?.value.trim()])),
       })
       onRefresh()
-      onComplete()
+      onComplete('answer')
     } catch (cause) {
       setError(errorMessage(cause))
       onRefresh()
     } finally {
-      setBusy(false)
+      setBusy(null)
+    }
+  }
+
+  async function dismiss() {
+    if (busy || !pending) return
+    setBusy('dismiss')
+    setError('')
+    try {
+      await post(reviewURL(review.id) + '/dismiss', { revision: review.revision })
+      onRefresh()
+      onComplete('dismiss')
+    } catch (cause) {
+      setError(errorMessage(cause))
+      onRefresh()
+    } finally {
+      setBusy(null)
     }
   }
 
@@ -114,7 +130,12 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
               onChange={answer => setAnswers(previous => new Map(previous).set(question.id, answer))} />
           ))}
           <div className="review-actions">
-            <button className="button" type="submit" disabled={!ready || busy}>{busy ? 'Sending…' : 'Send answers'}</button>
+            <button className="button" type="submit" disabled={!ready || busy !== null}>
+              {busy === 'answer' ? 'Sending…' : 'Send answers'}
+            </button>
+            <button className="button button-outline" type="button" disabled={busy !== null} onClick={() => void dismiss()}>
+              {busy === 'dismiss' ? 'Dismissing…' : 'Dismiss question'}
+            </button>
           </div>
         </form>
       ) : replies.length > 0 ? <QuestionReplies replies={replies} /> : (

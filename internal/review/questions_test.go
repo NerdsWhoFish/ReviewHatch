@@ -145,6 +145,104 @@ func TestNativeQuestionInboxAndAnswer(t *testing.T) {
 	}
 }
 
+func TestDismissQuestionClearsEndedSessionWithoutAnswer(t *testing.T) {
+	observed := make(chan string, 3)
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot:      filepath.Abs,
+		AuthenticateNative: func(Session) bool { return true },
+		WatchQuestion: func(ctx context.Context, _ Session, call NativeQuestionCall, publish PublishQuestion) (QuestionResolution, error) {
+			observed <- call.ToolUseID
+			answers := publish([]QuestionPrompt{{ID: "choice", Header: "Choice", Question: "Continue?"}})
+			select {
+			case values := <-answers:
+				t.Errorf("dismissal forwarded answers: %v", values)
+			case <-ctx.Done():
+			}
+			return QuestionResolution{Resolved: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	token := strings.Repeat("x", 32)
+	registered, err := s.Register(token, Registration{Agent: "codex", NativeID: "thread", Root: t.TempDir(), Name: "Agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Agent(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := NativeQuestionCall{TurnID: "turn", ToolUseID: "tool", Async: true}
+	if err := s.observeQuestion(session, call); err != nil {
+		t.Fatal(err)
+	}
+	waiting := awaitReview(t, s, registered.ID, Pending)
+	if err := s.CloseSession(t.Context(), registered.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	browser := s.Browser(http.NotFoundHandler(), BrowserAccess{})
+	post := func(action, origin string, input any, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/reviews/"+waiting.ID+"/"+action, bytes.NewReader(body))
+		req.Header.Set("Origin", origin)
+		result := httptest.NewRecorder()
+		browser.ServeHTTP(result, req)
+		if result.Code != want {
+			t.Fatalf("%s status = %d, want %d: %s", action, result.Code, want, result.Body)
+		}
+		return result
+	}
+	input := map[string]string{"revision": waiting.Revision}
+	post("dismiss", "http://other", input, http.StatusForbidden)
+	post("dismiss", "http://localhost", map[string]string{"revision": "stale"}, http.StatusConflict)
+	result := post("dismiss", "http://localhost", input, http.StatusOK)
+	var dismissed Review
+	if err := json.Unmarshal(result.Body.Bytes(), &dismissed); err != nil || dismissed.Status != Dismissed ||
+		len(dismissed.Questions) != 0 || len(dismissed.QuestionReplies) != 0 {
+		t.Fatalf("dismissal did not return an unanswered terminal review: %+v, %v", dismissed, err)
+	}
+	post("dismiss", "http://localhost", input, http.StatusOK)
+	post("answer", "http://localhost", questionAnswer{Revision: waiting.Revision, Answers: map[string]string{"choice": "Yes"}}, http.StatusConflict)
+
+	stopped := make(chan struct{})
+	go func() {
+		s.questions.workers.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dismissed question still has a native observer")
+	}
+	if item, err := s.Review(waiting.ID); err != nil || item.Status != Dismissed {
+		t.Fatalf("native resolution overwrote dismissal: %+v, %v", item, err)
+	}
+	if view, err := s.Inbox(); err != nil || len(view.Reviews) != 0 || len(view.Sessions) != 1 || !view.Sessions[0].Hidden {
+		t.Fatalf("ended session still shows a waiting question: %+v, %v", view, err)
+	}
+	if err := s.observeQuestion(session, call); err != nil {
+		t.Fatal(err)
+	}
+	call.ToolUseID = "new-tool"
+	if err := s.observeQuestion(session, call); err != nil {
+		t.Fatal(err)
+	}
+	reopened := awaitReview(t, s, registered.ID, Pending)
+	if reopened.ID == waiting.ID || len(observed) != 2 {
+		t.Fatalf("expected two distinct observed questions, got %d", len(observed))
+	}
+	if view, err := s.Inbox(); err != nil || len(view.Reviews) != 2 || len(view.Sessions) != 1 || view.Sessions[0].Hidden {
+		t.Fatalf("new question did not reopen the session: %+v, %v", view, err)
+	}
+}
+
 func TestNativeQuestionRetainsRepliesOnlyAfterForwardingWithHistoryEnabled(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

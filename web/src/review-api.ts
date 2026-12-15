@@ -31,6 +31,7 @@ const statuses = {
   denied: 'Denied',
   stale: 'Stale',
   cancelled: 'Cancelled',
+  dismissed: 'Dismissed',
   check_failed: 'Check failed',
   open: 'Open',
   apply_failed: 'Apply failed',

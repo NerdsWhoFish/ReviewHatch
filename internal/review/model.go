@@ -17,6 +17,7 @@ const (
 	Denied      = "denied"
 	Stale       = "stale"
 	Cancelled   = "cancelled"
+	Dismissed   = "dismissed"
 	CheckFailed = "check_failed"
 	ApplyFailed = "apply_failed"
 	Open        = "open"
