@@ -134,6 +134,8 @@ Unrelated large files can be left out of context. They do not prevent a review f
 
 For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
 
+Edit and pull request reviews keep a language server warm across requests for the same snapshot side, project root, and profile. The broker runs up to two of these sessions and stops an idle session after two minutes. On a cold session, the first lookup may wait for the server to load the project. Language-server sessions have their own capacity so they can stay warm while required lint checks run.
+
 ### Go and OpenTofu
 
 Set `goModuleCache` on a Go linter or language-server profile to use an existing Go module cache read-only.

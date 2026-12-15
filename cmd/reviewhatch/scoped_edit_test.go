@@ -55,7 +55,9 @@ func TestCrossDirectoryEditStaysWithNativeSession(t *testing.T) {
 	for _, file := range prepared {
 		proposal.Files = append(proposal.Files, review.File(file))
 	}
-	service, err := review.OpenService(data, reviewOperations(cfg))
+	ops, closeNavigation := reviewOperations(cfg)
+	t.Cleanup(closeNavigation)
+	service, err := review.OpenService(data, ops)
 	if err != nil {
 		t.Fatal(err)
 	}

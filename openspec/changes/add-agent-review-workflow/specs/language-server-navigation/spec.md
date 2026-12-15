@@ -33,6 +33,13 @@ Requests and results SHALL refer to the source side and revision the reviewer se
 - **WHEN** a server advertises only some navigation and inspection actions
 - **THEN** the UI offers the applicable actions and keeps the review usable if the server stops responding
 
+#### Scenario: Navigate repeatedly in the same workspace
+
+- **WHEN** a reviewer makes another navigation request in the same snapshot side, project root, and language-server profile of an edit or pull request review
+- **THEN** the broker reuses the healthy language server while that session is active
+- **AND** the broker bounds how many sessions it keeps and stops idle sessions
+- **AND** requests for a different snapshot side, project root, or profile use a separate sandboxed session
+
 ### Requirement: Read-only review tooling
 
 Code intelligence SHALL keep the live checkout unchanged and restrict navigation and tool access to the review workspace and approved runtime paths.

@@ -35,9 +35,26 @@ func toolTimeout(seconds int) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// isolatedCommand grants read access to the frozen tree and named runtimes.
-// Writable storage and HOME belong to this invocation alone.
 func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, goModuleCache string) (*exec.Cmd, func(), error) {
+	select {
+	case toolSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	cmd, cleanup, err := newIsolatedCommand(ctx, source, cwd, command, runtimePaths, goModuleCache)
+	if err != nil {
+		<-toolSlots
+		return nil, nil, err
+	}
+	return cmd, func() {
+		cleanup()
+		<-toolSlots
+	}, nil
+}
+
+// newIsolatedCommand grants read access to the frozen tree and named runtimes.
+// Writable storage and HOME belong to this invocation alone.
+func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, goModuleCache string) (*exec.Cmd, func(), error) {
 	executable, err := filepath.EvalSymlinks(command[0])
 	if err != nil {
 		return nil, nil, toolSetupError("The configured executable is unavailable. Check the command setting on the broker host.")
@@ -108,12 +125,6 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		cleanup()
 		return nil, nil, err
 	}
-	select {
-	case toolSlots <- struct{}{}:
-	case <-ctx.Done():
-		cleanup()
-		return nil, nil, errors.New("cancelled while waiting for an isolated tool slot")
-	}
 	cmd.Env = []string{
 		"HOME=" + scratch,
 		"TMPDIR=" + scratch,
@@ -139,10 +150,7 @@ func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePa
 		return err
 	}
 	cmd.WaitDelay = time.Second
-	return cmd, func() {
-		cleanup()
-		<-toolSlots
-	}, nil
+	return cmd, cleanup, nil
 }
 
 func broadRuntime(directory, home string) bool {
