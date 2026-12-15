@@ -18,6 +18,8 @@ const (
 	deliveryAcknowledged = "delivered"
 	deliveryUncertain    = "uncertain"
 	deliveryFailed       = "failed"
+	deliveryExpired      = "expired"
+	approvalNoticeTTL    = 5 * time.Minute
 )
 
 func queueFeedback(tx *bolt.Tx, item *Review, event string, comments []Comment) error {
@@ -40,6 +42,7 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		now := time.Now()
 		if id != "" {
 			var err error
 			selected, err = get[Delivery](tx, deliveries, id)
@@ -49,12 +52,12 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 			if selected.SessionID != session.ID {
 				return ErrForbidden
 			}
-			if !claimable(selected) {
+			if !claimable(selected) || selected.expiredApprovalNotice(now) {
 				return ErrConflict
 			}
 		} else {
 			if err := each(tx, deliveries, func(item Delivery) error {
-				if item.SessionID == session.ID && s.waiters[item.ReviewID] == nil && claimable(item) && !item.ReservedUntil.After(time.Now()) &&
+				if item.SessionID == session.ID && s.waiters[item.ReviewID] == nil && claimable(item) && !item.expiredApprovalNotice(now) && !item.ReservedUntil.After(now) &&
 					(selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
 					review, err := get[storedReview](tx, reviews, item.ReviewID)
 					if err != nil {
@@ -117,6 +120,14 @@ func claimable(d Delivery) bool {
 	return d.State == deliveryPending || d.State == deliveryNotified
 }
 
+func (d Delivery) approvalNotice() bool {
+	return d.Event == "approve_with_notes" && len(d.Comments) == 0
+}
+
+func (d Delivery) expiredApprovalNotice(now time.Time) bool {
+	return d.approvalNotice() && !now.Before(d.CreatedAt.Add(approvalNoticeTTL))
+}
+
 func (s *Service) AckFeedback(session Session, id, state string) error {
 	if state != deliveryAcknowledged && state != deliveryUncertain && state != deliveryFailed {
 		return ErrInvalid
@@ -153,6 +164,9 @@ func saveDelivery(tx *bolt.Tx, delivery Delivery) error {
 		return err
 	}
 	review.DeliveryStatus = delivery.State
+	if delivery.State == deliveryExpired {
+		return put(tx, reviews, review.ID, review)
+	}
 	return saveReview(tx, review)
 }
 
@@ -214,15 +228,23 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 	var session Session
 	var chosen Delivery
 	var body string
+	var expired []Delivery
 	if s.ops.Render == nil {
 		return session, chosen, body, nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		now := time.Now()
 		var chosenReview storedReview
 		if err := each(tx, deliveries, func(item Delivery) error {
+			if claimable(item) && item.expiredApprovalNotice(now) {
+				expired = append(expired, item)
+				return nil
+			}
+			// Codex can hold queued input behind a long-running turn.
+			if item.approvalNotice() {
+				return nil
+			}
 			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.waiters[item.ReviewID] != nil || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
 				return nil
 			}
@@ -252,6 +274,12 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 		}); err != nil {
 			return err
 		}
+		for _, item := range expired {
+			item.State = deliveryExpired
+			if err := saveDelivery(tx, item); err != nil {
+				return err
+			}
+		}
 		if chosen.ID == "" {
 			return nil
 		}
@@ -275,5 +303,10 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 		chosen.Attempt++
 		return saveDelivery(tx, chosen)
 	})
+	s.mu.Unlock()
+	if err == nil && len(expired) > 0 {
+		s.ops.Logger.InfoContext(ctx, "Expired detached approval notices", "count", len(expired))
+		s.changed()
+	}
 	return session, chosen, body, err
 }

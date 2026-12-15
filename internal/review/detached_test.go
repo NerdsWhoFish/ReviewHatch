@@ -5,6 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestDetachedReviewPreservesDecisionAndRoutesFeedback(t *testing.T) {
@@ -148,6 +151,104 @@ func TestDetachedApprovalRacesAndRecovery(t *testing.T) {
 			}
 			if _, err := s.ClaimFeedback(t.Context(), owner, ""); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("duplicate approval feedback: %v", err)
+			}
+		})
+	}
+}
+
+func TestDetachedApprovalNoticeDelivery(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		age     time.Duration
+		notes   []Comment
+		wake    bool
+		expires bool
+	}{
+		{name: "fresh approval stays available to the hook"},
+		{name: "old approval notice expires", age: 6 * time.Minute, expires: true},
+		{name: "old approval with a note still wakes the agent", age: 30 * time.Minute, notes: []Comment{{Body: "Check the edge case"}}, wake: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+				AuthorizeRoot: filepath.Abs,
+				Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
+					if delivery.Event == "wake" {
+						return delivery.Rendered, nil
+					}
+					return delivery.Event, nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			owner := newTestAgent(t, s, "a")
+			ctx := t.Context()
+			item, _, err := s.begin(ctx, owner, testProposal())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.check(ctx, owner, item); err != nil {
+				t.Fatal(err)
+			}
+			s.endWait(ctx, item.ID)
+			if _, err := s.Decide(ctx, item.ID, Decision{Action: "approve", Revision: item.Revision, Comments: test.notes}); err != nil {
+				t.Fatal(err)
+			}
+			var stored Delivery
+			if err := s.db.Update(func(tx *bolt.Tx) error {
+				if err := each(tx, deliveries, func(delivery Delivery) error {
+					stored = delivery
+					return nil
+				}); err != nil {
+					return err
+				}
+				stored.CreatedAt = stored.CreatedAt.Add(-test.age)
+				return put(tx, deliveries, stored.ID, stored)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.Review(item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.expires {
+				if _, err := s.ClaimFeedback(ctx, owner, stored.ID); !errors.Is(err, ErrConflict) {
+					t.Fatalf("direct claim of expired notice: %v", err)
+				}
+				if _, err := s.ClaimFeedback(ctx, owner, ""); !errors.Is(err, ErrNotFound) {
+					t.Fatalf("next claim of expired notice: %v", err)
+				}
+			}
+			woken := false
+			s.deliverNext(ctx, func(_ context.Context, session Session, feedback Feedback) string {
+				woken = true
+				if session.ID != owner.ID || feedback.ID != stored.ID || feedback.Text != "approve_with_notes" {
+					t.Errorf("unexpected wake: %+v", feedback)
+				}
+				return deliveryAcknowledged
+			})
+			if woken != test.wake {
+				t.Fatalf("woken=%t, want %t", woken, test.wake)
+			}
+			after, err := s.Review(item.ID)
+			if err != nil || after.Status != Approved || !after.Detached {
+				t.Fatalf("approval changed: %+v (%v)", after.Summary, err)
+			}
+			switch {
+			case test.expires:
+				if after.DeliveryStatus != deliveryExpired || !after.UpdatedAt.Equal(before.UpdatedAt) {
+					t.Fatalf("expiry changed approval history or missed the notice: %+v", after.Summary)
+				}
+			case test.wake:
+				if after.DeliveryStatus != deliveryAcknowledged {
+					t.Fatalf("feedback with a note was not acknowledged: %+v", after.Summary)
+				}
+			default:
+				feedback, err := s.ClaimFeedback(ctx, owner, "")
+				if err != nil || feedback.ID != stored.ID || feedback.Text != "approve_with_notes" {
+					t.Fatalf("fresh approval was unavailable to the hook: %+v (%v)", feedback, err)
+				}
 			}
 		})
 	}

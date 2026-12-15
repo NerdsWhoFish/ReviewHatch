@@ -109,6 +109,8 @@ The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing 
 
 In a pending edit review, save a note and choose **Send to agent** to ask a question. The edit stays pending and the waiting tool invocation ends without applying it, so the agent can respond. A later approval of that review sends feedback to the agent. The agent submits a fresh edit to apply the change.
 
+When an edit hook has ended, an approval without notes stays in the Inbox. The agent can receive a notice through its feedback hook for up to five minutes after the approval. This notice does not wake the agent or enter the Codex turn queue. Approvals with notes, questions, and requests for changes keep their normal feedback delivery.
+
 ## Close finished sessions
 
 Add the `SessionEnd` entry shown above to close the session automatically when the agent host emits that event. ReviewHatch closes the matching thread across its trusted directories. A review awaiting your decision keeps the session selectable until you resolve it. A new review submission brings back a closed session with its previous mode and feedback. `Stop` still handles feedback at the end of each turn.
