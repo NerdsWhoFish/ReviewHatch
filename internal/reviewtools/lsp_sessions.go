@@ -28,7 +28,7 @@ type Navigator struct {
 }
 
 type languageWorkspace struct {
-	tree, root, profile string
+	tree, root, profile, project string
 }
 
 type languageSession struct {

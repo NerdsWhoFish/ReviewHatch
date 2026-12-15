@@ -20,7 +20,7 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
     "PreToolUse": [
       {
         "matcher": "^apply_patch$",
-        "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 600, "onFailure": "block"}]
+        "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 86400, "onFailure": "block"}]
       },
       {
         "matcher": "^request_user_input(_async)?$",
@@ -86,7 +86,7 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 3}]}],
     "PreToolUse": [{
       "matcher": "^(Edit|Write|MultiEdit)$",
-      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 600, "onFailure": "block"}]
+      "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 86400, "onFailure": "block"}]
     }],
     "PostToolUse": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
     "PostToolUseFailure": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
@@ -103,6 +103,12 @@ The structured file tools are supported. Use host sandbox or permission policy t
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
 
+## Leave time for a blocking review
+
+The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing installation, set `"timeout": 86400` on that hook in the agent host settings and reload the hook configuration. In Codex, review any updated trust entry with `/hooks`. Keep `"onFailure": "block"` and leave the other hook timeouts short. The timeout belongs to the agent host. A closed client or restarted broker can still end a waiting hook. [Codex command hooks](https://learn.chatgpt.com/docs/hooks) · [Claude Code hook timeouts](https://code.claude.com/docs/en/hooks#timeouts)
+
+In a pending edit review, save a note and choose **Send to agent** to ask a question. The edit stays pending and the waiting tool invocation ends without applying it, so the agent can respond. A later approval of that review sends feedback to the agent. The agent submits a fresh edit to apply the change.
+
 ## Close finished sessions
 
 Add the `SessionEnd` entry shown above to close the session automatically when the agent host emits that event. ReviewHatch closes the matching thread across its trusted directories. A review awaiting your decision keeps the session selectable until you resolve it. A new review submission brings back a closed session with its previous mode and feedback. `Stop` still handles feedback at the end of each turn.
@@ -111,6 +117,20 @@ When Codex runs with `--no-daemon`, quitting the terminal client with Ctrl+C run
 
 - [Codex `SessionEnd` hook](https://learn.chatgpt.com/docs/hooks#sessionend)
 - [Claude Code `SessionEnd` hook](https://code.claude.com/docs/en/hooks#sessionend)
+
+## Review the full change before opening a pull request
+
+When you want a final pass over the branch, ask the agent to run this from the authorized Git worktree.
+
+```sh
+reviewhatch agent review-change
+```
+
+The command returns an Inbox link for one review of the current worktree, including committed edits, staged and unstaged edits as they appear on disk, and untracked files allowed by the repository's Git ignore rules. By default, it compares the worktree with the merge base of the local `origin/HEAD`, `origin/main`, or `main` ref. Use `--base REF` for a different target. The command uses local Git state.
+
+Leave inline notes, ask the agent a question, or approve the full change in the Inbox. The review is separate from the live edit hooks and always waits for a human decision. Before publishing, the agent should run `reviewhatch agent change-status REVIEW_ID` and verify `readyToPublish: true`. That requires approval, matching contents, and a committed change. If the changes no longer match, the agent requests a new review. The commands leave files, commits, remote branches, and pull requests untouched.
+
+The review shows binary changes by byte count and digest, and identifies executable-bit changes. It reports an error if a limit or an unsupported entry prevents collecting the full change.
 
 ## Set a session's review mode
 

@@ -13,6 +13,7 @@ const itemKinds = {
   markdown: { label: 'Markdown', icon: '≡' },
   question: { label: 'Question', icon: '?' },
   'github-pr': { label: 'Pull request', icon: '#' },
+  'local-change': { label: 'Local change', icon: '±' },
 } satisfies Record<Item['kind'], { label: string; icon: string }>
 
 export function compareSessions(a: Session, b: Session) {

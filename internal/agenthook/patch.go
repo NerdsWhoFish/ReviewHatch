@@ -60,7 +60,27 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 			return nil, err
 		}
 		body := lines[:end]
-		plainUpdate := operation == patchEdit && (len(body) == 0 || !strings.HasPrefix(body[0], patchMove))
+		lines = lines[end:]
+		move := operation == patchEdit && len(body) > 0 && strings.HasPrefix(body[0], patchMove)
+		skip := w.ignored(path)
+		if skip && move {
+			destination, err := w.patchPath(strings.TrimPrefix(body[0], patchMove))
+			if err != nil {
+				return nil, err
+			}
+			skip = w.ignored(destination)
+			if skip {
+				entryCount++
+			}
+		}
+		if skip {
+			entryCount++
+			if entryCount > maxFiles {
+				return nil, previewError("patch files exceed the preview size limit")
+			}
+			continue
+		}
+		plainUpdate := operation == patchEdit && !move
 		index, repeated := updated[path]
 		var before *string
 		if plainUpdate && repeated {
@@ -95,12 +115,11 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 			}
 			files = append(files, entries...)
 		}
-		lines = lines[end:]
 	}
 	if err := validatePatchFiles(files); err != nil {
 		return nil, err
 	}
-	return files, nil
+	return slices.DeleteFunc(files, func(file File) bool { return w.ignored(file.Path) }), nil
 }
 
 func validatePatchFiles(files []File) error {

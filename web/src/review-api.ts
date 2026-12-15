@@ -45,7 +45,7 @@ export interface Item {
   revision: string
   title: string
   subagent?: string
-  kind: 'edit' | 'markdown' | 'question' | 'github-pr'
+  kind: 'edit' | 'markdown' | 'question' | 'github-pr' | 'local-change'
   status: Status
   detached?: boolean
   check?: 'rejected' | 'failed'
@@ -60,6 +60,7 @@ export interface InboxData {
   reviews: Item[]
   recentActivityLimit: number
   reviewSound?: boolean
+  wrapLines?: boolean
   theme?: ThemeSettings
 }
 
@@ -99,6 +100,11 @@ export interface Finding {
 
 export interface Review extends Item {
   files: FileDiff[]
+  localChange?: {
+    base: string
+    mergeBase: string
+    notes?: Record<string, string>
+  }
   pullRequest?: {
     url: string
     head: string
@@ -112,6 +118,8 @@ export interface Review extends Item {
     toolError?: string
   }
   navigationPaths?: string[]
+  navigationLimited?: boolean
+  wrapLines?: boolean
   markdown?: string
   questions?: AgentQuestion[]
   questionReplies?: QuestionReply[]

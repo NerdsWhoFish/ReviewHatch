@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileSelections, hunksForDiff, lineCount, linesForDiff, selectedRow } from '../src/diff.ts'
+import { fileSelections, hunksForDiff, lineCount, linesForDiff, reviewDiff, selectedRow } from '../src/diff.ts'
+
+test('reports a bounded inline diff without losing either changed line', () => {
+  const long = 'a'.repeat(1025)
+  const result = reviewDiff(long + 'b\n', long + 'c\n')
+  assert.equal(result.inlineLimited, true)
+  assert.deepEqual(result.lines.map(line => line.kind), ['remove', 'add'])
+})
 
 test('modified lines retain independent before and after positions', () => {
   const lines = linesForDiff('a\nremove\nb\n', 'a\nreplace\nextra\nb\n')

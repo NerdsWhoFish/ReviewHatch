@@ -30,15 +30,27 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 		item, err := s.Review(r.PathValue("id"))
 		view := struct {
 			Review
-			NavigationPaths []string `json:"navigationPaths,omitempty"`
+			NavigationPaths   []string `json:"navigationPaths,omitempty"`
+			NavigationLimited bool     `json:"navigationLimited,omitempty"`
+			WrapLines         *bool    `json:"wrapLines,omitempty"`
 		}{Review: item}
-		if err == nil && s.ops.HasLanguageServer != nil && (item.PullRequest == nil || item.PullRequest.NavigationReady) {
-			for _, file := range item.Files {
-				if s.ops.HasLanguageServer(file.Path) ||
-					(item.PullRequest != nil && item.PullRequest.PreviousPath != "" && s.ops.HasLanguageServer(item.PullRequest.PreviousPath)) {
-					view.NavigationPaths = append(view.NavigationPaths, file.Path)
+		if err == nil && (s.ops.HasLanguageServer != nil || s.ops.ReviewWrapLines != nil) {
+			if session, ownerErr := s.reviewOwner(item.SessionID); ownerErr == nil {
+				if s.ops.ReviewWrapLines != nil {
+					view.WrapLines = s.ops.ReviewWrapLines(session, item)
+				}
+				if s.ops.HasLanguageServer != nil && (item.PullRequest == nil || item.PullRequest.NavigationReady) {
+					for _, file := range item.Files {
+						if s.ops.HasLanguageServer(session, item, file.Path) ||
+							(item.PullRequest != nil && item.PullRequest.PreviousPath != "" && s.ops.HasLanguageServer(session, item, item.PullRequest.PreviousPath)) {
+							view.NavigationPaths = append(view.NavigationPaths, file.Path)
+						}
+					}
 				}
 			}
+		}
+		if err == nil && s.ops.NavigationLimited != nil {
+			view.NavigationLimited = s.ops.NavigationLimited(item)
 		}
 		reply(w, view, err)
 	})
@@ -70,9 +82,17 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 		query := r.URL.Query()
 		path := query.Get("path")
 		source, err := s.Source(r.Context(), r.PathValue("id"), query.Get("revision"), query.Get("side"), path)
+		available := false
+		if err == nil && s.ops.HasLanguageServer != nil {
+			if item, err := s.Review(r.PathValue("id")); err == nil {
+				if session, err := s.reviewOwner(item.SessionID); err == nil {
+					available = s.ops.HasLanguageServer(session, item, path)
+				}
+			}
+		}
 		reply(w, map[string]any{
 			"path": path, "content": source,
-			"navigationAvailable": err == nil && s.ops.HasLanguageServer != nil && s.ops.HasLanguageServer(path),
+			"navigationAvailable": available,
 		}, err)
 	})
 	mux.HandleFunc("GET /api/events", s.stream)
@@ -206,6 +226,20 @@ func (s *Service) AgentAPI() http.Handler {
 			reply(w, nil, s.CloseSession(r.Context(), session.ID))
 		}
 	}))
+	mux.HandleFunc("POST /agent/v1/local-changes", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input LocalChangeRequest
+		if decode(w, r, &input) {
+			value, err := s.SubmitLocalChange(r.Context(), session, input)
+			reply(w, value, err)
+		}
+	}))
+	mux.HandleFunc("POST /agent/v1/local-changes/{id}/status", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
+		var input struct{}
+		if decode(w, r, &input) {
+			value, err := s.LocalChangeStatus(r.Context(), session, r.PathValue("id"))
+			reply(w, value, err)
+		}
+	}))
 	mux.HandleFunc("POST /agent/v1/reviews", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
 		var input Proposal
 		if decode(w, r, &input) {
@@ -335,6 +369,7 @@ func reply(w http.ResponseWriter, value any, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		status, message := http.StatusInternalServerError, "ReviewHatch could not complete the request."
+		inputError, localInput := errors.AsType[LocalChangeInputError](err)
 		switch {
 		case errors.Is(err, ErrInvalid):
 			status, message = http.StatusBadRequest, ErrInvalid.Error()
@@ -344,6 +379,10 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusNotFound, ErrNotFound.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
+		case errors.Is(err, ErrLocalChangeMoved):
+			status, message = http.StatusConflict, err.Error()
+		case localInput:
+			status, message = http.StatusUnprocessableEntity, inputError.Error()
 		case errors.Is(err, errPRChanged), errors.Is(err, errPRRequestUsed), errors.Is(err, errPRStaleFeedback):
 			status, message = http.StatusConflict, err.Error()
 		case errors.Is(err, errPRLoad):

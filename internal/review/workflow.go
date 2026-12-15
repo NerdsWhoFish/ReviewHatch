@@ -16,6 +16,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+const EditQuestionEvent = "edit_question"
+
 func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal) (Verdict, error) {
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
@@ -56,7 +58,7 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 		if err != nil {
 			return Verdict{}, err
 		}
-		if current.Status != Linting && current.Status != Pending {
+		if current.Status != Linting && (current.Status != Pending || current.Detached) {
 			if ctx.Err() != nil {
 				return Verdict{}, ctx.Err()
 			}
@@ -144,6 +146,10 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if p.Kind == "markdown" {
 			item.Status = Open
 		}
+		if p.Kind == LocalChangeKind {
+			item.LocalChange = p.LocalChange
+			item.Status, item.Mode = Pending, Blocking
+		}
 		if err := addAnnotations(&item.Review, "agent", p.Comments); err != nil {
 			return err
 		}
@@ -165,7 +171,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
-		if current.Hidden && item.Kind == "markdown" {
+		if current.Hidden && (item.Kind == "markdown" || item.Kind == LocalChangeKind) {
 			current.Hidden = false
 			if err := put(tx, sessions, current.ID, current); err != nil {
 				return err
@@ -188,7 +194,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 			attribute.Int("reviewhatch.queued_notes.invalid_anchors", queuedInvalid),
 		)
 	}
-	if err == nil && isNew && item.Kind == "markdown" {
+	if err == nil && isNew && (item.Kind == "markdown" || item.Kind == LocalChangeKind) {
 		if reopened {
 			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
 		}
@@ -280,6 +286,15 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Review, error) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.decide")
 	defer span.End()
+	if verdict.Action == "approve" {
+		item, err := s.Review(id)
+		if err == nil && item.Kind == LocalChangeKind && item.Status == Pending && item.Revision == verdict.Revision {
+			if _, err := s.verifyLocalChange(ctx, item); err != nil {
+				recordChangeOutcome(span, false, err)
+				return Review{}, err
+			}
+		}
+	}
 	s.mu.Lock()
 	var item storedReview
 	var prKey string
@@ -301,6 +316,9 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		if item.PullRequest != nil {
 			prKey, err = decidePR(tx, &item, verdict)
 			return err
+		}
+		if item.Kind == LocalChangeKind {
+			return decideLocalChange(tx, &item, verdict)
 		}
 		event := ""
 		switch verdict.Action {
@@ -327,6 +345,18 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 				return ErrInvalid
 			}
 			event = "feedback"
+		case "ask_agent":
+			if item.Status != Pending || item.Kind != "edit" {
+				return ErrConflict
+			}
+			if len(verdict.Comments) == 0 {
+				return ErrInvalid
+			}
+			// The edit hook must return before the same turn can answer.
+			item.Detached = true
+			item.Reason = "The agent can answer your question. This edit is still awaiting a decision."
+			event = EditQuestionEvent
+			span.SetAttributes(attribute.String("reviewhatch.action", event))
 		default:
 			return ErrInvalid
 		}
@@ -347,6 +377,30 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		s.changed()
 	}
 	return item.Review, err
+}
+
+func decideLocalChange(tx *bolt.Tx, item *storedReview, decision Decision) error {
+	if item.Status != Pending {
+		return ErrConflict
+	}
+	event := LocalChangeDecisionEvent
+	switch decision.Action {
+	case "approve":
+		item.Status = Approved
+	case "request_changes":
+		item.Status = Denied
+	case "ask_agent":
+		if len(decision.Comments) == 0 {
+			return ErrInvalid
+		}
+		event = LocalChangeQuestionEvent
+	default:
+		return ErrInvalid
+	}
+	if err := queueFeedback(tx, &item.Review, event, decision.Comments); err != nil {
+		return err
+	}
+	return saveReviewDecision(tx, *item)
 }
 
 func (s *Service) handoff(ctx context.Context, session Session, current Review, reserveFeedback bool) (Verdict, error) {
@@ -380,7 +434,8 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		var selected Delivery
 		err = each(tx, deliveries, func(delivery Delivery) error {
 			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
-				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational") {
+				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational" || delivery.Event == EditQuestionEvent) &&
+				(selected.ID == "" || delivery.CreatedAt.Before(selected.CreatedAt)) {
 				selected = delivery
 			}
 			return nil
@@ -567,12 +622,7 @@ func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (
 		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
 		return nil, ErrConflict
 	}
-	var session Session
-	err = s.db.View(func(tx *bolt.Tx) error {
-		var err error
-		session, err = get[Session](tx, sessions, item.SessionID)
-		return err
-	})
+	session, err := s.reviewOwner(item.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -593,14 +643,19 @@ func (s *Service) Source(ctx context.Context, id, revision, side, path string) (
 		(item.PullRequest != nil && !item.PullRequest.NavigationReady) {
 		return "", ErrConflict
 	}
-	var session Session
-	err = s.db.View(func(tx *bolt.Tx) error {
-		var err error
-		session, err = get[Session](tx, sessions, item.SessionID)
-		return err
-	})
+	session, err := s.reviewOwner(item.SessionID)
 	if err != nil {
 		return "", err
 	}
 	return s.ops.ReadSource(ctx, session, item, side, path)
+}
+
+func (s *Service) reviewOwner(id string) (Session, error) {
+	var session Session
+	err := s.db.View(func(tx *bolt.Tx) error {
+		var err error
+		session, err = get[Session](tx, sessions, id)
+		return err
+	})
+	return session, err
 }

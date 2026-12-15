@@ -42,6 +42,11 @@ func (cfg Config) WorkingRoot(cwd string) (string, error) {
 			selected = root
 		}
 	}
+	for root := range cfg.projects {
+		if withinDirectory(root, directory) && len(root) > len(selected) {
+			selected = root
+		}
+	}
 	if cfg.Agent.ReviewGitWorktrees || cfg.Agent.TrustAllDirectories {
 		if root, err := gitWorktreeRoot(directory); err == nil && len(root) > len(selected) {
 			selected = root

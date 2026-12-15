@@ -77,6 +77,7 @@ func (s *Service) Inbox() (Inbox, error) {
 	view := Inbox{
 		Sessions: []Session{}, Reviews: []Summary{}, RecentActivityLimit: s.recentLimit,
 		ReviewSound: s.ops.ReviewSound == nil || *s.ops.ReviewSound, Theme: s.ops.Theme,
+		WrapLines: s.ops.WrapLines == nil || *s.ops.WrapLines,
 	}
 	hidden := map[string]bool{}
 	var withActivity map[string]bool

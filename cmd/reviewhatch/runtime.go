@@ -164,13 +164,38 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		return filepath.Join(cfg.DataDir, "snapshots", item.ID)
 	}
 	theme := cfg.Inbox.SelectedTheme()
+	projectForReview := func(session review.Session, item review.Review) string {
+		if item.PullRequest != nil {
+			return ""
+		}
+		return session.Root
+	}
 	return review.Operations{
 		DefaultMode:         cfg.Agent.DefaultMode,
+		ProjectDefaultMode:  func(root string) string { return cfg.Project(root).DefaultMode },
 		RecentActivityLimit: cfg.Inbox.RecentActivityLimit,
 		ReviewSound:         cfg.Inbox.ReviewSound,
-		Theme:               review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
-		AuthorizeRoot:       cfg.AuthorizedRoot,
-		AuthenticateNative:  func(session review.Session) bool { return authenticatedNativeHook(cfg, session) },
+		WrapLines:           cfg.Inbox.WrapLines,
+		ReviewWrapLines: func(session review.Session, item review.Review) *bool {
+			return cfg.Project(projectForReview(session, item)).WrapLines
+		},
+		Theme:              review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
+		AuthorizeRoot:      cfg.AuthorizedRoot,
+		AuthenticateNative: func(session review.Session) bool { return authenticatedNativeHook(cfg, session) },
+		LoadLocalChange: func(ctx context.Context, session review.Session, base string) (review.LocalChangeSet, error) {
+			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
+				return review.LocalChangeSet{}, review.ErrForbidden
+			}
+			change, err := reviewtools.CollectLocalChange(ctx, session.Root, base)
+			if err != nil {
+				return review.LocalChangeSet{}, review.LocalChangeInputError(err.Error())
+			}
+			result := review.LocalChangeSet{Base: change.Base, MergeBase: change.MergeBase, Notes: change.Notes, Committed: change.Committed}
+			for _, file := range change.Files {
+				result.Files = append(result.Files, review.File(file))
+			}
+			return result, nil
+		},
 		AuthorizeScopedEdit: func(session review.Session, scope string, files []review.File) bool {
 			return authenticatedNativeHook(cfg, session) && authorizedScopedFiles(cfg, scope, files)
 		},
@@ -191,17 +216,18 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 			if err != nil {
 				return nil, reviewtools.CheckFailure("workspace authorization", err)
 			}
-			if _, err := reviewtools.CaptureForReview(ctx, snapshotPath(item), revision, cfg.LanguageServers); err != nil {
+			project := cfg.Project(session.Root)
+			if _, err := reviewtools.CaptureForReview(ctx, snapshotPath(item), revision, project.LanguageServers); err != nil {
 				return nil, reviewtools.CheckFailure("review snapshot", err)
 			}
 			var findings []reviewtools.Finding
-			if revision.FilesOnly && len(cfg.Linters) > 0 {
+			if revision.FilesOnly {
 				findings, err = lintScopedEdit(ctx, cfg, session.Root, revision)
 				if err != nil {
 					err = reviewtools.CheckFailure("lint workspace preparation", err)
 				}
 			} else {
-				findings, err = reviewtools.LintScopedProject(ctx, revision, cfg.Linters)
+				findings, err = reviewtools.LintScopedProject(ctx, revision, project.Linters)
 			}
 			results := make([]review.Finding, 0, len(findings))
 			for _, finding := range findings {
@@ -219,8 +245,15 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
 		},
-		HasLanguageServer: func(path string) bool {
-			return reviewtools.HasLanguageServer(cfg.LanguageServers, path)
+		HasLanguageServer: func(session review.Session, item review.Review, path string) bool {
+			return reviewtools.HasLanguageServer(cfg.Project(projectForReview(session, item)).LanguageServers, path)
+		},
+		NavigationLimited: func(item review.Review) bool {
+			if item.Kind != "edit" && item.Kind != review.GitHubPR {
+				return false
+			}
+			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
+			return err == nil && snapshot.NavigationLimited()
 		},
 		Navigate: func(ctx context.Context, session review.Session, item review.Review, input review.Navigation) (any, error) {
 			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
@@ -230,10 +263,11 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 			if err != nil {
 				return nil, review.ErrNotFound
 			}
-			return navigator.Navigate(ctx, snapshot, reviewtools.NavigationRequest{
+			project := projectForReview(session, item)
+			return navigator.NavigateProject(ctx, snapshot, reviewtools.NavigationRequest{
 				Path: prSnapshotPath(item, input.Side, input.Path), Side: input.Side, Line: input.Line, Column: input.Column,
 				Action: input.Action, NewName: input.NewName,
-			})
+			}, project, cfg.Project(project).LanguageServers)
 		},
 		ReadSource: func(_ context.Context, session review.Session, item review.Review, side, path string) (string, error) {
 			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
@@ -285,6 +319,18 @@ func renderFeedback(dir string, session review.Session, item review.Review, deli
 	case delivery.Event == review.PRQuestionEvent && item.PullRequest != nil:
 		pr := item.PullRequest
 		vars.Message = fmt.Sprintf("The reviewer sent questions or notes while reviewing pull request %s at %s, file %s. Respond to the reviewer in this session and wait for a separate review decision.", pr.URL, pr.Head, pr.Path)
+		event, requireMessage = prompts.ReviewFeedback, true
+	case delivery.Event == review.EditQuestionEvent:
+		vars.Message = "The reviewer asked a question about this edit. Answer in this session. Wait for a separate review decision before trying to apply the edit."
+		event, requireMessage = prompts.ReviewFeedback, true
+	case delivery.Event == review.LocalChangeQuestionEvent:
+		vars.Message = "The reviewer asked a question about the full local change. Answer in this session and wait for a separate decision before publishing."
+		event, requireMessage = prompts.ReviewFeedback, true
+	case delivery.Event == review.LocalChangeDecisionEvent:
+		vars.Message = "The reviewer requested changes to the full local change. Address the feedback and submit a fresh full-change review before publishing."
+		if item.Status == review.Approved {
+			vars.Message = "The reviewer approved the full local change. Run reviewhatch agent change-status " + item.ID + " before publishing, and proceed only if readyToPublish is true."
+		}
 		event, requireMessage = prompts.ReviewFeedback, true
 	case event == prompts.ApprovedWithNotes && item.Status == review.Approved:
 		vars.Message = "The reviewer approved this revision after the hook ended. The original edit stayed blocked. If the edit is still needed, verify the current files and submit a new edit through the normal review gate."

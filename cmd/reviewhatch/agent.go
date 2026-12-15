@@ -65,14 +65,18 @@ func (client agentClient) send(ctx context.Context, path string, input, output a
 	defer func() { _ = result.Body.Close() }()
 	if result.StatusCode != http.StatusOK {
 		status := agentStatus(result.StatusCode)
+		showDetails := path == "local-changes"
 		if input, ok := input.(json.RawMessage); ok && path == "reviews" {
 			var proposal struct{ Kind string }
 			if json.Unmarshal(input, &proposal) == nil && proposal.Kind == "github-pr" {
-				var detail struct{ Error string }
-				decoder := json.NewDecoder(io.LimitReader(result.Body, 2048))
-				if decoder.Decode(&detail) == nil && detail.Error != "" && strings.IndexFunc(detail.Error, unicode.IsControl) < 0 {
-					return fmt.Errorf("%w: %s", status, detail.Error)
-				}
+				showDetails = true
+			}
+		}
+		if showDetails {
+			var detail struct{ Error string }
+			decoder := json.NewDecoder(io.LimitReader(result.Body, 2048))
+			if decoder.Decode(&detail) == nil && detail.Error != "" && strings.IndexFunc(detail.Error, unicode.IsControl) < 0 {
+				return fmt.Errorf("%w: %s", status, detail.Error)
 			}
 		}
 		return status
@@ -113,6 +117,8 @@ func agentCommands() *urfavecli.Command {
 		agentDescribeCommand(),
 		agentModeCommand(),
 		agentNoteCommand(),
+		agentReviewChangeCommand(),
+		agentChangeStatusCommand(),
 		agentRequest("submit", "Submit an edit, Markdown, or GitHub pull request from JSON", "reviews", false),
 		agentRequest("applied", "Report whether a released edit was applied", "reviews/%s/applied", true),
 		agentRequest("annotate", "Attach agent annotations to a review revision", "reviews/%s/annotations", true),

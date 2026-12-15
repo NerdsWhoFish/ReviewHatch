@@ -42,6 +42,10 @@ Call `reviewhatch agent submit` with `kind: "github-pr"`, a unique `requestId`, 
 
 If asked to respond on GitHub, draft the inline comments and an overall comment, approval, or request for changes. Show the exact text and action for approval. Before using `gh` to post, check that the PR still has the reviewed head and revisit changed anchors with the reviewer. Follow the [coworker PR walkthrough](https://github.com/NerdsWhoFish/ReviewHatch/blob/main/docs/agents.md#review-a-coworkers-github-pr).
 
+## Review a full local change before publishing
+
+When the human asks to review everything before pushing or opening a pull request, run `reviewhatch agent review-change` from the repository. Pass `--base` with the intended target ref for a stacked or non-default pull request. Share the returned Inbox URL and wait for the reviewer. Run `reviewhatch agent change-status REVIEW_ID` right before publishing. Proceed only when it reports `readyToPublish: true` and the human has authorized publication. After changes, request a new full-change review.
+
 ## Respond to the review
 
 - The native edit may wait for lint and a human decision. Follow the tool's verdict. Approval releases the held edit. In non-blocking mode, a successful required lint check releases the edit and a reviewer can leave feedback later.

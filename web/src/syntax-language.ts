@@ -12,6 +12,9 @@ const extensions: Readonly<Record<string, string>> = {
 
 export const maxSourceLength = 250_000
 
+export type SyntaxLimit = 'characters' | 'tokens' | 'time'
+export type SyntaxResult = { lines?: SyntaxLines; limit?: SyntaxLimit }
+
 export interface SyntaxRequest {
   language: string
   source: string

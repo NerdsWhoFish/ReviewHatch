@@ -53,24 +53,28 @@ type Remote struct {
 type Inbox struct {
 	RecentActivityLimit *int             `yaml:"recent_activity_limit"`
 	ReviewSound         *bool            `yaml:"review_sound"`
+	WrapLines           *bool            `yaml:"wrap_lines"`
 	AutoOpen            *bool            `yaml:"auto_open"`
 	Theme               string           `yaml:"theme"`
 	Themes              map[string]Theme `yaml:"themes"`
 }
 
 type Config struct {
-	Listen          Listen                    `yaml:"listen"`
-	Telemetry       Telemetry                 `yaml:"telemetry"`
-	Agent           Agent                     `yaml:"agent"`
-	Remote          Remote                    `yaml:"remote"`
-	Inbox           Inbox                     `yaml:"inbox"`
-	GitHub          GitHub                    `yaml:"github"`
-	TrustedProjects []string                  `yaml:"trusted_projects"`
-	Linters         []reviewtools.LintProfile `yaml:"linters"`
-	LanguageServers []reviewtools.LSPProfile  `yaml:"language_servers"`
+	Listen                Listen                    `yaml:"listen"`
+	Telemetry             Telemetry                 `yaml:"telemetry"`
+	Agent                 Agent                     `yaml:"agent"`
+	Remote                Remote                    `yaml:"remote"`
+	Inbox                 Inbox                     `yaml:"inbox"`
+	GitHub                GitHub                    `yaml:"github"`
+	TrustedProjects       []string                  `yaml:"trusted_projects"`
+	TrustedProjectConfigs []string                  `yaml:"trusted_project_configs"`
+	IgnoredPaths          []string                  `yaml:"ignored_paths"`
+	Linters               []reviewtools.LintProfile `yaml:"linters"`
+	LanguageServers       []reviewtools.LSPProfile  `yaml:"language_servers"`
 
 	DataDir    string `yaml:"-"`
 	PromptsDir string `yaml:"-"`
+	projects   map[string]Project
 }
 
 //go:embed defaults/reviewhatch.yaml
@@ -153,6 +157,9 @@ func Load(path string) (Config, error) {
 	if err := cfg.validate(); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := cfg.loadProjects(); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -172,13 +179,17 @@ func decodeFile(path string, cfg *Config) error {
 		return err
 	}
 	defer func() { _ = file.Close() }()
+	return decodeConfig(file, cfg)
+}
+
+func decodeConfig(file io.Reader, target any) error {
 	data, err := io.ReadAll(io.LimitReader(file, configLimit+1))
 	if err != nil || len(data) > configLimit {
 		return errors.New("could not read configuration within size limit")
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(cfg); err != nil {
+	if err := decoder.Decode(target); err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil
 		}

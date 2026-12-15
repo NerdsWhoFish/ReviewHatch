@@ -55,6 +55,7 @@ function App() {
   const { reviewID, sessionID } = route
   const [version, setVersion] = useState(0)
   const [closingSession, setClosingSession] = useState<Session | null>(null)
+  const [wrapLines, setWrapLines] = useState<boolean>()
   const [notice, setNotice] = useState({ hash: '', message: '' })
   const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
   const inboxHeading = useRef<HTMLHeadingElement>(null)
@@ -195,6 +196,7 @@ function App() {
             sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} backTo={backTo}
             onRefresh={reload} onComplete={() => returnToSession(inboxSessionID(current.sessionId), 'Question resolved in Codex.')} />}
           {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
+            wrapLines={wrapLines ?? current.wrapLines ?? inbox?.data?.wrapLines ?? true} onWrapLinesChange={setWrapLines}
             sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} sessionAgent={reviewSession?.agent} backTo={backTo}
             onRefresh={reload} onComplete={action => completeReview(inboxSessionID(current.sessionId), action, current.kind)} />}
           {reviewID && !current && !review?.error && <div className="empty-review">

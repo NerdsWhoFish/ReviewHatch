@@ -15,6 +15,35 @@ agent:
 
 Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewhatch agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
 
+## Ignore local edit paths
+
+```yaml
+ignored_paths:
+  - .plannotator
+  - ~/.config/superpowers
+```
+
+Use paths relative to the project root, absolute paths, or paths beginning with `~/`. Each entry covers that file or directory and its descendants. An edit containing only ignored targets proceeds without a review or lint run. In a mixed edit, only the included targets become review and lint inputs. Project linters can still read existing ignored files for context. A move across the ignore boundary reviews the side that remains in scope.
+
+## Project configuration
+
+Add an authorized project root to `trusted_project_configs` in the global configuration. This grants its project file permission to change review policy and select local tools. Keep this list specific even if you enable broad directory review.
+
+```yaml
+trusted_projects: [/home/me/projects/example]
+trusted_project_configs: [/home/me/projects/example]
+```
+
+In that project's `.reviewhatch.yaml`, set the values you want to override.
+
+```yaml
+agent:
+  default_mode: blocking
+ignored_paths: [.local-notes]
+```
+
+Project files can override `agent.default_mode`, `ignored_paths`, `linters`, `language_servers`, and `inbox.wrap_lines`. Omitted values inherit the global settings. Lists replace the global list when supplied, and `[]` clears the inherited list. Broker settings such as listeners, sockets, and telemetry belong to the global configuration. ReviewHatch reads project files from the authorized local directories. It uses the operator settings for imported pull requests. Run `reviewhatch config check` and restart the broker after changing project settings.
+
 ## Browser listener
 
 ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remote-access.md#direct-http-on-a-trusted-lan) to a private IP or `0.0.0.0` to opt into direct LAN access. Use `listen.port` to change the port. `REVIEWHATCH_PORT` overrides the configured port, and `0` lets the OS pick an available port.
@@ -25,6 +54,7 @@ ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remo
 inbox:
   recent_activity_limit: 10
   review_sound: true
+  wrap_lines: true
   auto_open: true
   theme: dracula
 ```
@@ -40,6 +70,8 @@ On macOS the bundled app opens the local Inbox for a new edit when no browser is
 Set `inbox.auto_open: false` to turn this off.
 
 The Inbox plays a chime for newly waiting human reviews after you interact with the page and the browser permits audio. Existing pending reviews stay silent when opening or refreshing the Inbox. Set `inbox.review_sound: false` to turn off the chime.
+
+Use **Wrap lines** in a review to toggle wrapping for the current browser tab. Set `inbox.wrap_lines: false` to start with horizontal scrolling.
 
 The built-in themes are `dracula` (default), `alucard` (light), and `reviewhatch` (green). Custom themes inherit from one of these palettes. Set `inbox.theme` to the custom name and override any colors you need. [Dracula theme specification](https://draculatheme.com/spec)
 

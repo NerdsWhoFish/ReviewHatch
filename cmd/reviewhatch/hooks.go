@@ -92,6 +92,14 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 		}
 		return hookResponse{}, hookFailure("ReviewHatch could not authorize the working directory. Check the trusted project configuration.")
 	}
+	var prepared []agenthook.File
+	var scope string
+	if event.Name == agenthook.PreToolUse && event.IsEdit() {
+		prepared, scope, err = previewEdit(cfg, event, root)
+		if err != nil || len(prepared) == 0 {
+			return hookResponse{}, err
+		}
+	}
 	token, err := sessionToken(cfg, event, root)
 	if err != nil {
 		return hookResponse{}, hookFailure("ReviewHatch could not obtain the native session credential. Check the session identity and private integration data directory.")
@@ -129,7 +137,7 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 		}
 		switch event.Name {
 		case agenthook.PreToolUse:
-			return prepareEdit(ctx, cfg, event, root, response)
+			return prepareEdit(ctx, cfg, event, root, response, prepared, scope)
 		case agenthook.PostToolUse, agenthook.PostToolUseFailure:
 			if err := finishEdit(ctx, cfg, event, root, response.client); err != nil {
 				return response, err
@@ -143,20 +151,21 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	return response, nil
 }
 
-func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse) (hookResponse, error) {
+func previewEdit(cfg config.Config, event agenthook.Event, root string) ([]agenthook.File, string, error) {
 	prepared, scope, err := prepareHookFiles(cfg, event, root)
 	if err != nil {
 		if reason, ok := agenthook.PreviewFailureReason(err); ok {
-			return response, hookFailure("ReviewHatch could not preview the edit because " + reason + ".")
+			return nil, "", hookFailure("ReviewHatch could not preview the edit because " + reason + ".")
 		}
 		if errors.Is(err, review.ErrForbidden) {
-			return response, hookFailure("ReviewHatch could not authorize an edit target. Check the project scope and path restrictions.")
+			return nil, "", hookFailure("ReviewHatch could not authorize an edit target. Check the project scope and path restrictions.")
 		}
-		return response, hookFailure("ReviewHatch could not prepare the edit preview. Check the edit and its target files.")
+		return nil, "", hookFailure("ReviewHatch could not prepare the edit preview. Check the edit and its target files.")
 	}
-	if len(prepared) == 0 {
-		return response, hookFailure("ReviewHatch could not preview the edit because it has no reviewable files.")
-	}
+	return prepared, scope, nil
+}
+
+func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse, prepared []agenthook.File, scope string) (hookResponse, error) {
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
 		NoteKey:  event.PatchNoteKey(scope, prepared),
@@ -166,7 +175,7 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 		edit.Files = append(edit.Files, review.File(file))
 	}
 	var verdict review.Verdict
-	err = response.client.send(ctx, "reviews", edit, &verdict)
+	err := response.client.send(ctx, "reviews", edit, &verdict)
 	if err != nil {
 		return response, brokerFailure("review submission", err)
 	}
