@@ -76,7 +76,8 @@ type Navigation struct {
 
 type storedReview struct {
 	Review
-	HandedOff bool `json:"handedOff,omitempty"`
+	HandedOff   bool      `json:"handedOff,omitempty"`
+	HandedOffAt time.Time `json:"handedOffAt,omitzero"`
 }
 
 type Service struct {

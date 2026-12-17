@@ -283,18 +283,81 @@ type WakeFunc func(context.Context, Session, Feedback) string
 func (s *Service) Deliver(ctx context.Context, wake WakeFunc) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	pruned := time.Now()
+	pruned, swept := time.Now(), time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
 			s.deliverNext(ctx, wake)
+			if now.Sub(swept) >= handoffSweepInterval {
+				swept = now
+				s.flagUnconfirmedHandoffs(ctx, now)
+			}
 			if now.Sub(pruned) >= pruneInterval {
 				pruned = now
 				_, _ = s.PruneHistory(ctx, now)
 			}
 		}
+	}
+}
+
+const (
+	HandoffUnconfirmed    = "unconfirmed"
+	handoffConfirmTimeout = 2 * time.Minute
+	handoffSweepInterval  = 15 * time.Second
+)
+
+func handoffOverdue(item storedReview, now time.Time) bool {
+	return item.Status == Released && item.HandedOff && item.Handoff == "" &&
+		!now.Before(item.HandedOffAt.Add(handoffConfirmTimeout))
+}
+
+// flagUnconfirmedHandoffs marks released edits whose hook never reported
+// applying them, because a lost response otherwise reads as Released forever.
+func (s *Service) flagUnconfirmedHandoffs(ctx context.Context, now time.Time) {
+	var overdue []string
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		return eachActiveReview(tx, func(item storedReview) error {
+			if handoffOverdue(item, now) {
+				overdue = append(overdue, item.ID)
+			}
+			return nil
+		})
+	}); err != nil || len(overdue) == 0 {
+		if err != nil {
+			s.warnFailure(ctx, "Could not check unconfirmed handoffs", err)
+		}
+		return
+	}
+	ctx, span := s.ops.Tracer.Start(ctx, "review.handoff.unconfirmed")
+	defer span.End()
+	flagged := 0
+	err := s.write(ctx, func(tx *bolt.Tx) error {
+		for _, id := range overdue {
+			item, err := get[storedReview](tx, reviews, id)
+			if err != nil {
+				return err
+			}
+			if !handoffOverdue(item, now) {
+				continue
+			}
+			item.Handoff = HandoffUnconfirmed
+			if err := storeReview(tx, item); err != nil {
+				return err
+			}
+			flagged++
+		}
+		return nil
+	})
+	span.SetAttributes(attribute.Int("reviewhatch.handoff.unconfirmed", flagged))
+	if err != nil {
+		span.SetStatus(codes.Error, "")
+		s.warnFailure(ctx, "Could not flag unconfirmed handoffs", err)
+		return
+	}
+	if flagged > 0 {
+		s.changed()
 	}
 }
 

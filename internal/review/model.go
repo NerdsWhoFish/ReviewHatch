@@ -125,6 +125,7 @@ type Summary struct {
 	Reason           string    `json:"reason,omitempty"`
 	Mode             string    `json:"mode"`
 	DeliveryStatus   string    `json:"deliveryStatus,omitempty"`
+	Handoff          string    `json:"handoff,omitempty"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 	PRGroup          *PRGroup  `json:"prGroup,omitempty"`
 }

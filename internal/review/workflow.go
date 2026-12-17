@@ -443,6 +443,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 				}
 			} else {
 				item.HandedOff, result.Released = true, true
+				item.HandedOffAt = time.Now().UTC()
 			}
 			if err := saveReview(tx, item); err != nil {
 				return err
@@ -539,7 +540,7 @@ func (s *Service) ReportApply(session Session, id, revision string, applied bool
 		if item.Revision != revision || !item.HandedOff || (item.Status != Released && item.Status != status) {
 			return ErrConflict
 		}
-		item.Status = status
+		item.Status, item.Handoff = status, ""
 		return saveReview(tx, item)
 	})
 	if err == nil {
