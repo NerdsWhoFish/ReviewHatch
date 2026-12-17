@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -271,12 +270,13 @@ func gitInputs(parent context.Context, root *os.Root, directories []string, chan
 		return err
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.snapshot.nested_worktree", len(groups) > 1 || groups["."] == nil))
+	git := newHardenedGit(ctx, root.Name())
 	for _, dir := range slices.Sorted(maps.Keys(groups)) {
 		prefix := ""
 		if dir != "." {
 			prefix = dir + "/"
 		}
-		err := listGitInputs(ctx, filepath.Join(root.Name(), dir), groups[dir], func(name string) error {
+		err := listGitInputs(ctx, git.in(filepath.Join(root.Name(), dir)), groups[dir], func(name string) error {
 			if _, gitlink := groups[prefix+name]; gitlink {
 				return nil
 			}
@@ -332,14 +332,11 @@ func gitInputGroups(root *os.Root, directories []string, changes map[string]File
 	return groups, nil
 }
 
-func listGitInputs(parent context.Context, root string, directories []string, add func(string) error) error {
+func listGitInputs(parent context.Context, git hardenedGit, directories []string, add func(string) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	args := []string{"--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files",
-		"--cached", "--others", "--exclude-standard", "--deduplicate", "-z", "--"}
-	cmd := exec.CommandContext(ctx, "git", append(args, directories...)...)
-	cmd.Dir = root
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GIT_OPTIONAL_LOCKS=0"}
+	args := []string{"ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z", "--"}
+	cmd := git.command(ctx, append(args, directories...)...)
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

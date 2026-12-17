@@ -21,7 +21,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const localChangeBudget = 8 << 20
@@ -39,6 +40,18 @@ type trackedChange struct {
 	mode, object string
 }
 
+const gitlinkMode = "160000"
+
+func regularMode(mode string) bool {
+	return mode == "100644" || mode == "100755"
+}
+
+// Git neither tracks nor publishes sockets, pipes, or devices, so a worktree
+// entry of that kind compares as absent.
+func untrackable(info fs.FileInfo) bool {
+	return info.Mode()&(fs.ModeSocket|fs.ModeNamedPipe|fs.ModeDevice|fs.ModeCharDevice|fs.ModeIrregular) != 0
+}
+
 // CollectLocalChange reads Git and the worktree without updating either.
 func CollectLocalChange(parent context.Context, directory, base string) (LocalChange, error) {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
@@ -48,39 +61,106 @@ func CollectLocalChange(parent context.Context, directory, base string) (LocalCh
 		return LocalChange{}, errors.New("could not open the local review workspace")
 	}
 	defer func() { _ = root.Close() }()
-	top, err := localGit(ctx, root.Name(), 4096, "rev-parse", "--show-toplevel")
+	git := newHardenedGit(ctx, root.Name())
+	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.local_change.global_excludes", git.excludes != ""))
+	if err := requireWorktreeRoot(ctx, git); err != nil {
+		return LocalChange{}, err
+	}
+	commits, err := resolveLocalCommits(ctx, git, base)
 	if err != nil {
-		return LocalChange{}, errors.New("full-change review requires a Git worktree")
+		return LocalChange{}, err
+	}
+	scan, err := newLocalScan(ctx, git, root, commits)
+	if err != nil {
+		return LocalChange{}, err
+	}
+	change, err := scan.collect(ctx)
+	if err != nil {
+		return LocalChange{}, err
+	}
+	finalHead, err := git.output(ctx, 256, "rev-parse", "--verify", "HEAD")
+	if err != nil || strings.TrimSpace(string(finalHead)) != commits.head {
+		return LocalChange{}, errors.New("current Git commit changed during local review capture")
+	}
+	if len(change.Files) == 0 {
+		return LocalChange{}, errors.New("there are no local changes to review against this base")
+	}
+	return change, nil
+}
+
+func requireWorktreeRoot(ctx context.Context, git hardenedGit) error {
+	top, err := git.output(ctx, 4096, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return errors.New("full-change review requires a Git worktree")
 	}
 	topPath, err := filepath.EvalSymlinks(strings.TrimSuffix(string(top), "\n"))
-	if err != nil || topPath != root.Name() {
-		return LocalChange{}, errors.New("full-change review requires the authorized Git worktree root")
+	if err != nil || topPath != git.root {
+		return errors.New("full-change review requires the authorized Git worktree root")
 	}
-	base, baseCommit, err := resolveLocalBase(ctx, root.Name(), base)
+	return nil
+}
+
+type localCommits struct {
+	base, head, mergeBase string
+}
+
+func resolveLocalCommits(ctx context.Context, git hardenedGit, base string) (localCommits, error) {
+	base, baseCommit, err := resolveLocalBase(ctx, git, base)
 	if err != nil {
-		return LocalChange{}, err
+		return localCommits{}, err
 	}
-	headData, err := localGit(ctx, root.Name(), 256, "rev-parse", "--verify", "HEAD")
-	headCommit := strings.TrimSpace(string(headData))
-	if err != nil || !gitObjectID(headCommit) {
-		return LocalChange{}, errors.New("could not resolve the current Git commit")
+	headData, err := git.output(ctx, 256, "rev-parse", "--verify", "HEAD")
+	head := strings.TrimSpace(string(headData))
+	if err != nil || !gitObjectID(head) {
+		return localCommits{}, errors.New("could not resolve the current Git commit")
 	}
-	out, err := localGit(ctx, root.Name(), 256, "merge-base", baseCommit, headCommit)
+	out, err := git.output(ctx, 256, "merge-base", baseCommit, head)
 	mergeBase := strings.TrimSpace(string(out))
 	if err != nil || !gitObjectID(mergeBase) {
-		return LocalChange{}, errors.New("could not find a common ancestor with the review base")
+		return localCommits{}, errors.New("could not find a common ancestor with the review base")
 	}
-	before, err := localTree(ctx, root.Name(), mergeBase)
-	if err != nil {
-		return LocalChange{}, err
+	return localCommits{base: base, head: head, mergeBase: mergeBase}, nil
+}
+
+func resolveLocalBase(ctx context.Context, git hardenedGit, base string) (string, string, error) {
+	candidates := []string{base}
+	if base == "" {
+		candidates = []string{"origin/HEAD", "origin/main", "main"}
 	}
-	head, err := localTree(ctx, root.Name(), headCommit)
-	if err != nil {
-		return LocalChange{}, err
+	for _, candidate := range candidates {
+		if len(candidate) > 255 || strings.HasPrefix(candidate, "-") || strings.ContainsAny(candidate, "\x00\r\n") {
+			break
+		}
+		data, err := git.output(ctx, 256, "rev-parse", "--verify", "--end-of-options", candidate+"^{commit}")
+		commit := strings.TrimSpace(string(data))
+		if err == nil && gitObjectID(commit) {
+			return candidate, commit, nil
+		}
 	}
-	tracked, err := localGit(ctx, root.Name(), 4<<20, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	return "", "", errors.New("could not resolve the local review base. Set --base to a local ref or commit")
+}
+
+// localScan compares every path Git knows about with the merge base and HEAD.
+type localScan struct {
+	git          hardenedGit
+	root         *os.Root
+	commits      localCommits
+	before, head map[string]trackedChange
+	names        []string
+}
+
+func newLocalScan(ctx context.Context, git hardenedGit, root *os.Root, commits localCommits) (*localScan, error) {
+	before, err := localTree(ctx, git.root, commits.mergeBase)
 	if err != nil {
-		return LocalChange{}, errors.New("could not enumerate worktree paths within the review limit")
+		return nil, err
+	}
+	head, err := localTree(ctx, git.root, commits.head)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := git.output(ctx, 4<<20, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, errors.New("could not enumerate worktree paths within the review limit")
 	}
 	paths := make(map[string]bool, len(before)+len(head))
 	for name := range before {
@@ -89,41 +169,49 @@ func CollectLocalChange(parent context.Context, directory, base string) (LocalCh
 	for name := range head {
 		paths[name] = true
 	}
-	for _, name := range nulFields(tracked) {
+	for _, name := range nulFields(listed) {
 		paths[name] = true
 	}
 	if len(paths) > maxSourceFiles {
-		return LocalChange{}, errors.New("worktree exceeds the local review path limit")
+		return nil, errors.New("worktree exceeds the local review path limit")
 	}
 	names := make([]string, 0, len(paths))
 	for name := range paths {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	change := LocalChange{Base: base, MergeBase: mergeBase, Notes: make(map[string]string), Committed: true}
+	return &localScan{git: git, root: root, commits: commits, before: before, head: head, names: names}, nil
+}
+
+// Excluded paths may be hashed for comparison but fail only when changed.
+func (s *localScan) collect(ctx context.Context) (LocalChange, error) {
+	change := LocalChange{Base: s.commits.base, MergeBase: s.commits.mergeBase, Notes: make(map[string]string), Committed: true}
 	remaining := localChangeBudget
 	scanBudget := int64(1 << 30)
-	for _, name := range names {
+	for _, name := range s.names {
 		if err := ctx.Err(); err != nil {
 			return LocalChange{}, errors.New("worktree scan reached the local review time limit")
+		}
+		if !relativePath(name) {
+			return LocalChange{}, errors.New("local change contains an unsafe or excluded review path")
+		}
+		current, err := s.worktreeEntry(ctx, name, &scanBudget)
+		if err != nil {
+			return LocalChange{}, fmt.Errorf("inspect %q: %w", name, err)
+		}
+		if current != s.head[name] {
+			change.Committed = false
+		}
+		if current == s.before[name] {
+			continue
 		}
 		if !sourcePath(name) {
 			return LocalChange{}, errors.New("local change contains an unsafe or excluded review path")
 		}
-		current, err := localWorktreeEntry(root, name, len(mergeBase), &scanBudget)
-		if err != nil {
-			return LocalChange{}, fmt.Errorf("inspect %q: %w", name, err)
-		}
-		if current != head[name] {
-			change.Committed = false
-		}
-		if current == before[name] {
-			continue
-		}
 		if len(change.Files) == 256 {
 			return LocalChange{}, errors.New("local change exceeds the 256-file review limit")
 		}
-		file, note, err := collectLocalFile(ctx, root, name, before[name], current, remaining)
+		file, note, err := collectLocalFile(ctx, s.root, name, s.before[name], current, remaining)
 		if err != nil {
 			return LocalChange{}, err
 		}
@@ -146,32 +234,39 @@ func CollectLocalChange(parent context.Context, directory, base string) (LocalCh
 			change.Notes[name] = note
 		}
 	}
-	finalHead, err := localGit(ctx, root.Name(), 256, "rev-parse", "--verify", "HEAD")
-	if err != nil || strings.TrimSpace(string(finalHead)) != headCommit {
-		return LocalChange{}, errors.New("current Git commit changed during local review capture")
-	}
-	if len(change.Files) == 0 {
-		return LocalChange{}, errors.New("there are no local changes to review against this base")
-	}
 	return change, nil
 }
 
-func resolveLocalBase(ctx context.Context, root, base string) (string, string, error) {
-	candidates := []string{base}
-	if base == "" {
-		candidates = []string{"origin/HEAD", "origin/main", "main"}
-	}
-	for _, candidate := range candidates {
-		if len(candidate) > 255 || strings.HasPrefix(candidate, "-") || strings.ContainsAny(candidate, "\x00\r\n") {
-			break
-		}
-		data, err := localGit(ctx, root, 256, "rev-parse", "--verify", "--end-of-options", candidate+"^{commit}")
-		commit := strings.TrimSpace(string(data))
-		if err == nil && gitObjectID(commit) {
-			return candidate, commit, nil
+func (s *localScan) worktreeEntry(ctx context.Context, name string, budget *int64) (trackedChange, error) {
+	for _, recorded := range []trackedChange{s.head[name], s.before[name]} {
+		if recorded.mode == gitlinkMode {
+			return s.submoduleEntry(ctx, name, recorded, budget)
 		}
 	}
-	return "", "", errors.New("could not resolve the local review base. Set --base to a local ref or commit")
+	return localWorktreeEntry(s.root, name, len(s.commits.mergeBase), budget)
+}
+
+// Git compares a checked-out submodule by its HEAD commit and reports an
+// uninitialized one as unmodified.
+func (s *localScan) submoduleEntry(ctx context.Context, name string, recorded trackedChange, budget *int64) (trackedChange, error) {
+	if err := noSymlinks(s.root, name); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+		return trackedChange{}, err
+	}
+	info, err := s.root.Lstat(name)
+	if err != nil || !info.IsDir() {
+		return localWorktreeEntry(s.root, name, len(s.commits.mergeBase), budget)
+	}
+	if _, err := s.root.Lstat(path.Join(name, ".git")); errors.Is(err, fs.ErrNotExist) {
+		return recorded, nil
+	} else if err != nil {
+		return trackedChange{}, err
+	}
+	out, err := s.git.in(filepath.Join(s.root.Name(), filepath.FromSlash(name))).output(ctx, 256, "rev-parse", "--verify", "HEAD")
+	commit := strings.TrimSpace(string(out))
+	if err != nil || !gitObjectID(commit) {
+		return trackedChange{}, errors.New("could not resolve the checked-out submodule commit")
+	}
+	return trackedChange{mode: gitlinkMode, object: commit}, nil
 }
 
 func localTree(ctx context.Context, root, ref string) (map[string]trackedChange, error) {
@@ -191,6 +286,7 @@ func localTree(ctx context.Context, root, ref string) (map[string]trackedChange,
 	return paths, nil
 }
 
+// Hashing exposes no content, so hard-linked files are refused only when changed.
 func localWorktreeEntry(root *os.Root, name string, objectLength int, budget *int64) (trackedChange, error) {
 	if err := noSymlinks(root, path.Dir(name)); errors.Is(err, syscall.ENOTDIR) {
 		return trackedChange{}, nil
@@ -204,7 +300,7 @@ func localWorktreeEntry(root *os.Root, name string, objectLength int, budget *in
 	if err != nil {
 		return trackedChange{}, err
 	}
-	if info.IsDir() {
+	if info.IsDir() || untrackable(info) {
 		return trackedChange{}, nil
 	}
 	size := info.Size()
@@ -223,9 +319,6 @@ func localWorktreeEntry(root *os.Root, name string, objectLength int, budget *in
 	}
 	if !info.Mode().IsRegular() {
 		return trackedChange{}, errors.New("worktree contains an unsupported entry")
-	}
-	if reviewpath.HasMultipleLinks(info) {
-		return trackedChange{}, errLinkedSource
 	}
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -269,11 +362,14 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 		return File{}, "", errors.New("local change contains an unsafe or excluded review path")
 	}
 	file := File{Path: name}
+	for _, side := range []trackedChange{entry, expected} {
+		if side.mode != "" && !regularMode(side.mode) {
+			return file, "", fmt.Errorf("local change has a symbolic link, submodule, or unsupported entry at %q", name)
+		}
+	}
 	var old, current []byte
 	var note string
-	switch entry.mode {
-	case "":
-	case "100644", "100755":
+	if entry.mode != "" {
 		if !gitObjectID(entry.object) {
 			return file, "", errors.New("local change contains an invalid Git blob identifier")
 		}
@@ -282,8 +378,6 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 			return file, "", fmt.Errorf("could not read the base version of %q within the review limit", name)
 		}
 		old = body
-	default:
-		return file, "", fmt.Errorf("local change has a symbolic link, submodule, or unsupported entry at %q", name)
 	}
 	if err := noSymlinks(root, name); err != nil && !errors.Is(err, syscall.ENOTDIR) {
 		return file, "", fmt.Errorf("could not safely inspect %q", name)
@@ -291,7 +385,7 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 	info, err := root.Lstat(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
-	case err == nil && info.IsDir():
+	case err == nil && (info.IsDir() || untrackable(info)):
 		info = nil
 	case err != nil || !info.Mode().IsRegular():
 		return file, "", fmt.Errorf("local change has a non-regular worktree entry at %q", name)
@@ -304,6 +398,9 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 			}
 		}
 		current, err = readRegular(root, name, true)
+		if errors.Is(err, errLinkedSource) {
+			return file, "", fmt.Errorf("local change has a hard-linked file at %q", name)
+		}
 		if err != nil {
 			return file, "", fmt.Errorf("could not read %q within the local review limit", name)
 		}
@@ -351,11 +448,55 @@ func gitObjectID(value string) bool {
 	}) == -1
 }
 
+// localGit runs object and tree reads, which do not consult ignore rules.
 func localGit(ctx context.Context, root string, limit int, args ...string) ([]byte, error) {
-	options := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autorefreshindex=false"}
+	return hardenedGit{root: root}.output(ctx, limit, args...)
+}
+
+// hardenedGit reads a repository with only its own configuration. System and
+// global settings cannot add hooks, filters, replace refs, fsmonitor daemons,
+// or lazy fetches to a review read.
+type hardenedGit struct {
+	root     string
+	excludes string
+}
+
+// The operator's global excludes still apply, so enumerated paths match their
+// git status. An ignored file reaches publication only after it is added, and
+// then it is tracked and reviewed.
+func newHardenedGit(ctx context.Context, root string) hardenedGit {
+	return hardenedGit{root: root, excludes: operatorExcludesFile(ctx)}
+}
+
+func (g hardenedGit) in(directory string) hardenedGit {
+	return hardenedGit{root: directory, excludes: g.excludes}
+}
+
+func (g hardenedGit) command(ctx context.Context, args ...string) *exec.Cmd {
+	options := []string{"--no-optional-locks", "--literal-pathspecs",
+		"-c", "core.fsmonitor=false", "-c", "diff.autorefreshindex=false"}
+	if g.excludes != "" {
+		options = append(options, "-c", "core.excludesFile="+g.excludes)
+	}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
-	cmd.Dir = root
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"}
+	cmd.Dir = g.root
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_NO_LAZY_FETCH=1",
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_TERMINAL_PROMPT=0",
+	}
+	return cmd
+}
+
+func (g hardenedGit) output(ctx context.Context, limit int, args ...string) ([]byte, error) {
+	return boundedOutput(g.command(ctx, args...), limit)
+}
+
+func boundedOutput(cmd *exec.Cmd, limit int) ([]byte, error) {
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -370,4 +511,30 @@ func localGit(ctx context.Context, root string, limit int, args ...string) ([]by
 		return nil, errors.New("output from Git exceeds the local review limit")
 	}
 	return out, cmd.Wait()
+}
+
+// operatorExcludesFile reads one key with the operator's own environment.
+// Reading configuration runs no hooks or filters.
+func operatorExcludesFile(ctx context.Context) string {
+	cmd := exec.CommandContext(ctx, "git", "config", "--global", "--includes", "--path", "--get", "core.excludesFile")
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1"}
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"} {
+		if value, ok := os.LookupEnv(name); ok {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+	}
+	if out, err := boundedOutput(cmd, 4096); err == nil {
+		if configured := strings.TrimSuffix(string(out), "\n"); filepath.IsAbs(configured) {
+			return configured
+		}
+		return ""
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) {
+		return filepath.Join(xdg, "git", "ignore")
+	}
+	if home := os.Getenv("HOME"); filepath.IsAbs(home) {
+		return filepath.Join(home, ".config", "git", "ignore")
+	}
+	return ""
 }
