@@ -155,10 +155,53 @@ func TestRepeatedUpdatesKeepPreviewLimitsAndRejectStaleContext(t *testing.T) {
 	assertFile(t, root, "keep.txt", new("section\r\none\nunchanged\rend"))
 }
 
+// Codex keeps the file's own text for context lines found by its lenient
+// matcher (codex-rs/apply-patch file_update.rs), so these expectations keep
+// trailing spaces, indentation, and typographic punctuation from the baseline.
+const fuzzyBaseline = "alpha  \n  beta\n\u201cgamma\u201d\ndelta\u2014x\nend"
+
+var fuzzyPatches = []struct {
+	name, hunk, want string
+}{
+	{"trailing whitespace", "@@\n alpha\n-  beta\n+  BETA", "alpha  \n  BETA\n\u201cgamma\u201d\ndelta\u2014x\nend\n"},
+	{"surrounding whitespace", "@@\n beta\n+inserted", "alpha  \n  beta\ninserted\n\u201cgamma\u201d\ndelta\u2014x\nend\n"},
+	{"punctuation context", "@@\n \"gamma\"\n+after", "alpha  \n  beta\n\u201cgamma\u201d\nafter\ndelta\u2014x\nend\n"},
+	{"punctuation anchor and removal", "@@ \"gamma\"\n-delta-x\n+delta", "alpha  \n  beta\n\u201cgamma\u201d\ndelta\nend\n"},
+	{"end of file", "@@\n-end  \n+END\n*** End of File", "alpha  \n  beta\n\u201cgamma\u201d\ndelta\u2014x\nEND\n"},
+}
+
+func fuzzyPatch(hunk string) string {
+	return "*** Begin Patch\n*** Update File: fuzzy.txt\n" + hunk + "\n*** End Patch"
+}
+
+func TestCodexLenientMatchesKeepFileContext(t *testing.T) {
+	for _, tc := range fuzzyPatches {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeBaseline(t, root, "fuzzy.txt", fuzzyBaseline)
+			files, err := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": fuzzyPatch(tc.hunk)}).Prepare(root)
+			want := []File{{Path: "fuzzy.txt", Before: new(fuzzyBaseline), After: new(tc.want)}}
+			if err != nil || !reflect.DeepEqual(files, want) {
+				t.Fatalf("preview = %+v, %v", files, err)
+			}
+		})
+	}
+}
+
 func TestCodexPatchMatchesNativeHelper(t *testing.T) {
 	binary := os.Getenv("REVIEWHATCH_TEST_CODEX")
 	if !filepath.IsAbs(binary) {
 		t.Skip("set REVIEWHATCH_TEST_CODEX to the native Codex binary's absolute path")
+	}
+	for _, tc := range fuzzyPatches {
+		root := t.TempDir()
+		writeBaseline(t, root, "fuzzy.txt", fuzzyBaseline)
+		cmd := exec.Command(binary, "--codex-run-as-apply-patch", fuzzyPatch(tc.hunk))
+		cmd.Dir = root
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("native %s patch failed: %s (%v)", tc.name, output, err)
+		}
+		assertFile(t, root, "fuzzy.txt", new(tc.want))
 	}
 	for _, patch := range []string{samplePatch, repeatedUpdatePatch, `*** Begin Patch
 *** Update File: keep.txt
