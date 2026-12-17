@@ -87,11 +87,11 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
     ]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 3}]}],
     "PreToolUse": [{
-      "matcher": "^(Edit|Write|MultiEdit)$",
+      "matcher": "^(Edit|Write|MultiEdit|NotebookEdit)$",
       "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 86400, "onFailure": "block"}]
     }],
-    "PostToolUse": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
-    "PostToolUseFailure": [{"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
+    "PostToolUse": [{"matcher": "^(Edit|Write|MultiEdit|NotebookEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
+    "PostToolUseFailure": [{"matcher": "^(Edit|Write|MultiEdit|NotebookEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
     "Stop": [{"hooks": [
       {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"},
@@ -101,7 +101,7 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
 }
 ```
 
-The structured file tools are supported. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
+ReviewHatch holds `Edit`, `Write`, and `MultiEdit` calls for review. It denies `NotebookEdit` outside ignored paths because Claude Code rewrites the whole notebook and no preview can match those bytes. The denial asks the agent to write the complete notebook with `Write`, which goes through review. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
 

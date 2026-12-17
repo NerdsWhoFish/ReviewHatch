@@ -72,7 +72,7 @@ func (event Event) IsEdit() bool {
 	case Codex:
 		return event.ToolName == "apply_patch"
 	case Claude:
-		return event.ToolName == "Edit" || event.ToolName == "Write" || event.ToolName == "MultiEdit"
+		return event.ToolName == "Edit" || event.ToolName == "Write" || event.ToolName == "MultiEdit" || event.ToolName == "NotebookEdit"
 	default:
 		return false
 	}

@@ -207,13 +207,17 @@ type claudeReplacement struct {
 
 func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]File, error) {
 	var input struct {
-		Path    string              `json:"file_path"`
-		Content *string             `json:"content"`
-		Edits   []claudeReplacement `json:"edits"`
+		Path     string              `json:"file_path"`
+		Notebook string              `json:"notebook_path"`
+		Content  *string             `json:"content"`
+		Edits    []claudeReplacement `json:"edits"`
 		claudeReplacement
 	}
 	if json.Unmarshal(raw, &input) != nil {
 		return nil, previewError("invalid Claude file tool input")
+	}
+	if tool == "NotebookEdit" {
+		input.Path = input.Notebook
 	}
 	path, err := w.path(input.Path)
 	if err != nil {
@@ -221,6 +225,10 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 	}
 	if w.ignored(path) {
 		return nil, nil
+	}
+	if tool == "NotebookEdit" {
+		// Claude Code reserializes the notebook, so no preview can match its bytes.
+		return nil, previewError("notebook cell edits cannot be previewed exactly; write the complete notebook with the Write tool instead")
 	}
 	before, err := w.read(path, maxRevisionBytes)
 	if err != nil {

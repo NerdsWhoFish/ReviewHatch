@@ -49,6 +49,24 @@ func TestClaudePreview(t *testing.T) {
 	assertFile(t, root, "new.txt", nil)
 }
 
+func TestClaudeNotebookEditIsDeniedUnlessIgnored(t *testing.T) {
+	root := t.TempDir()
+	writeBaseline(t, root, "book.ipynb", `{"cells":[]}`)
+	event := previewEvent(t, Claude, "NotebookEdit", root, map[string]any{"notebook_path": "book.ipynb", "new_source": "x", "cell_id": "a"})
+	if !event.IsEdit() {
+		t.Fatal("NotebookEdit must enter the edit hook path")
+	}
+	files, err := event.Prepare(root)
+	if reason, ok := PreviewFailureReason(err); !ok || files != nil || !strings.Contains(reason, "Write tool") {
+		t.Fatalf("NotebookEdit preview = %+v, %v", files, err)
+	}
+	ignored, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "book.ipynb" })
+	if err != nil || ignored != nil {
+		t.Fatalf("ignored notebook = %+v, %v", ignored, err)
+	}
+	assertFile(t, root, "book.ipynb", new(`{"cells":[]}`))
+}
+
 const samplePatch = `*** Begin Patch
 *** Update File: keep.txt
 @@ section
