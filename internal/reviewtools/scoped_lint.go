@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 func LintScopedProject(ctx context.Context, project Revision, profiles []LintProfile) ([]Finding, error) {
+	tracer := trace.SpanFromContext(ctx).TracerProvider().Tracer(telemetryScope)
 	var findings []Finding
 	for _, profile := range profiles {
 		if profile.Disabled {
@@ -44,7 +47,9 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 		if len(targets) == 0 {
 			continue
 		}
-		inputs, err := lintSnapshotInputs(ctx, project, profile, targets)
+		inputCtx, span := tracer.Start(ctx, "review.lint.inputs")
+		inputs, err := lintSnapshotInputs(inputCtx, project, profile, targets)
+		endPhase(span, err)
 		if err != nil {
 			return findings, CheckFailure(profile.Name, err)
 		}
@@ -57,7 +62,9 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 				}
 			}
 		}
+		inputs.ctx, span = tracer.Start(ctx, "review.lint.snapshot")
 		snapshot, err := capture(scope, inputs)
+		endPhase(span, err)
 		if err != nil {
 			return findings, CheckFailure(profile.Name, err)
 		}

@@ -258,7 +258,10 @@ func TestLintResourceBounds(t *testing.T) {
 			if test.script == "" {
 				command = []string{filepath.Join(root, "private-fixture")}
 			}
-			profile := LintProfile{Name: "fixture", Command: command, Files: []string{"**/*.go"}, TimeoutSeconds: 1}
+			profile := LintProfile{Name: "fixture", Command: command, Files: []string{"**/*.go"}, TimeoutSeconds: 10}
+			if test.name == "timeout" {
+				profile.TimeoutSeconds = 1
+			}
 			_, err := Lint(t.Context(), snapshot, []LintProfile{profile})
 			var detail interface{ CheckMessage() string }
 			if !errors.As(err, &detail) {

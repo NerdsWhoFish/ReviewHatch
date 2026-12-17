@@ -93,22 +93,6 @@ func acquireToolSlot(ctx context.Context) (func(), error) {
 	return func() { <-toolSlots }, nil
 }
 
-func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, caches goCaches) (*exec.Cmd, func(), error) {
-	release, err := acquireToolSlot(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	cmd, cleanup, err := newIsolatedCommand(ctx, source, cwd, command, runtimePaths, caches)
-	if err != nil {
-		release()
-		return nil, nil, err
-	}
-	return cmd, func() {
-		cleanup()
-		release()
-	}, nil
-}
-
 // sandboxGrants are the read-only paths, executable directories, and Go cache
 // settings a tool receives.
 type sandboxGrants struct {

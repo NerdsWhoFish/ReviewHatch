@@ -16,11 +16,12 @@ Project-scoped lint copies the matched project into a frozen snapshot. Files tha
 
 ## Decision outcome
 
-Record the distinct reasons (`linked`, `oversized`, `unreadable`) on the snapshot and fail a project-scoped required check with kind `incomplete_snapshot` when any are present. Files Git ignores are not discovered and do not count. A tracked file deleted in the worktree is absent rather than omitted. File-scoped checks discover no optional inputs and are unaffected. Navigation keeps its existing context-limit message.
+Record the distinct reasons (`linked`, `oversized`, `unreadable`) on the snapshot. Project-scoped required checks fail with kind `incomplete_snapshot` when links or unreadable files are omitted. An oversized optional file also causes a failure unless the profile declares its required configuration and ancillary inputs in `contextFiles`. Capture enforces the size and file-count limits on declared inputs and matched source files independently of this policy. Files Git ignores are omitted from discovery. A tracked file deleted in the worktree counts as absent. File-scoped checks discover no optional inputs. Navigation keeps its context-limit message.
 
 ### Consequences
 
-- A required project check no longer passes on a project it could not fully see.
-- Projects that keep tracked symbolic links, hard links, or files over 8 MiB inside a check's root fail that check until the files are ignored, replaced, or the root markers are narrowed.
+- Project checks surface unexpected omissions that could alter tool behavior.
+- Projects that keep tracked symbolic links or hard links within a check's root fail until the files are ignored, replaced, or the root markers are narrowed.
+- For projects with oversized assets, operators must declare required inputs or arrange for the unrelated files to fall outside snapshot discovery.
 - The message names the reasons without paths, so the operator may need to inspect the project to find the files.
 - Copying in-root links as files remains an option that would reduce these failures.

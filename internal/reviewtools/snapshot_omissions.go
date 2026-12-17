@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -41,18 +42,21 @@ func (s *Snapshot) OmittedInputs() ([]InputOmission, error) {
 	return reasons, nil
 }
 
-// RequireCompleteInputs fails a project-scoped check closed when the snapshot
-// lacks project files: a linter that cannot see a config or module can fall
-// back to defaults and report fewer findings.
-func (s *Snapshot) RequireCompleteInputs(check string) error {
+func (s *Snapshot) requireLintInputs(profile LintProfile) error {
 	reasons, err := s.OmittedInputs()
 	if err != nil {
 		return err
 	}
+	// A profile with explicit context files can distinguish required
+	// configuration from oversized assets. Capture already rejects oversized
+	// files matched by the profile or declared as context.
+	if len(profile.ContextFiles) > 0 {
+		reasons = slices.DeleteFunc(reasons, func(reason InputOmission) bool { return reason == OmittedOversized })
+	}
 	if len(reasons) == 0 {
 		return nil
 	}
-	return &incompleteInputsError{check: check, reasons: reasons}
+	return &incompleteInputsError{check: profile.Name, reasons: reasons}
 }
 
 type incompleteInputsError struct {

@@ -26,7 +26,10 @@ type LintProfile struct {
 	ConfigFiles        []string          `yaml:"configFiles"`
 	ContextFiles       []string          `yaml:"contextFiles"`
 	BlockingSeverities []string          `yaml:"blockingSeverities"`
-	FindingExitCodes   []int             `yaml:"findingExitCodes"`
+	// NonBlockingSeverities lists tool-specific severities that only report.
+	// Any other unrecognized severity blocks.
+	NonBlockingSeverities []string `yaml:"nonBlockingSeverities"`
+	FindingExitCodes      []int    `yaml:"findingExitCodes"`
 }
 
 type LSPProfile struct {
@@ -135,6 +138,16 @@ func lintOptions(p LintProfile) error {
 	for _, severity := range p.BlockingSeverities {
 		if !validLabel(severity) {
 			return fmt.Errorf("invalid blockingSeverities entry")
+		}
+	}
+	for _, severity := range p.NonBlockingSeverities {
+		if !validLabel(severity) {
+			return fmt.Errorf("invalid nonBlockingSeverities entry")
+		}
+		for _, blocking := range p.BlockingSeverities {
+			if strings.EqualFold(severity, blocking) {
+				return fmt.Errorf("severity %q cannot be both blocking and non-blocking", severity)
+			}
 		}
 	}
 	return nil

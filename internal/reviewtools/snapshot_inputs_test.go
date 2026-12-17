@@ -77,8 +77,15 @@ func TestProjectLintReservesSpaceForDeclaredInputs(t *testing.T) {
 	if _, err := LintScopedProject(t.Context(), revision, []LintProfile{profile}); err != nil {
 		t.Fatal(err)
 	}
+	undeclared := profile
+	undeclared.ContextFiles = nil
+	_, err := LintScopedProject(t.Context(), revision, []LintProfile{undeclared})
+	var incomplete *incompleteInputsError
+	if !errors.As(err, &incomplete) {
+		t.Fatalf("missing oversized optional input error: %v", err)
+	}
 	makeLargeSnapshotInput(t, root, "module/generated.cfg")
-	_, err := LintScopedProject(t.Context(), revision, []LintProfile{profile})
+	_, err = LintScopedProject(t.Context(), revision, []LintProfile{profile})
 	var limit *inputLimitError
 	if !errors.As(err, &limit) || !strings.Contains(limit.CheckMessage(), "8 MiB per-file") ||
 		!strings.Contains(limit.CheckMessage(), "project-go") {

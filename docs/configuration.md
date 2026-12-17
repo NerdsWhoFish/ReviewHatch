@@ -161,13 +161,15 @@ language_servers:
     timeoutSeconds: 30
 ```
 
-For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, `sarif`, and `paths`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths. The default blocking severities are `error` and `fatal`. Adjust them with `blockingSeverities`.
+For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, `sarif`, `paths`, and `locations`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths.
+
+The default blocking severities are `error` and `fatal`. Use `blockingSeverities` to change which standard severities block. Unknown severities also block by default. To report a tool-specific severity without blocking, list it in `nonBlockingSeverities`. For example, a tool that emits `low`, `medium`, and `high` can use `nonBlockingSeverities: [low, medium]` to block on `high`. SARIF findings without a level use the rule's default level when provided.
 
 File-scoped checks use changed files and the declared lint configuration. For project-scoped checks, `contextFiles` adds required paths or globs relative to each matched root. Declare an ignored input by its exact relative path to include it. Normal Git ignore rules apply to discovered files, while tracked files remain eligible. Proposed paths remain part of the review even when ignored.
 
 When an edit touches a checked-out Git submodule, project checks and navigation use that submodule's working files and ignore rules. Paths stay relative to the review workspace. ReviewHatch does not initialize submodules or fetch their contents.
 
-Unrelated large files can be left out of context. They do not prevent a review from opening. Required inputs that exceed snapshot limits block the check. Navigation can return a context-limit message when it cannot resolve a result from the captured source.
+A required project-scoped check fails if its snapshot omits discovered links or unreadable files. It also fails if discovered files exceed snapshot limits, except for optional assets in a profile that declares `contextFiles`. Required files always have to fit within the limits. Navigation can return a context-limit message when it cannot resolve a result from the captured source.
 
 For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
 

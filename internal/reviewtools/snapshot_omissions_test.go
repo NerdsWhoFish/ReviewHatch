@@ -39,7 +39,7 @@ func TestProjectLintSnapshotRecordsOmittedInputs(t *testing.T) {
 	if err != nil || !slices.Equal(reasons, []InputOmission{OmittedLinked, OmittedOversized}) {
 		t.Fatalf("omitted inputs: %v (%v)", reasons, err)
 	}
-	failure := CheckFailure("vet", snapshot.RequireCompleteInputs("vet"))
+	failure := CheckFailure("vet", snapshot.requireLintInputs(LintProfile{Name: "vet"}))
 	var kind interface{ CheckFailureKind() string }
 	var message interface{ CheckMessage() string }
 	if !errors.As(failure, &kind) || kind.CheckFailureKind() != "incomplete_snapshot" || !errors.As(failure, &message) {
@@ -56,7 +56,7 @@ func TestCompleteProjectLintSnapshotPasses(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "main.go", "package main\n")
 	writeFixture(t, root, "lint.yml", "rules: strict\n")
-	if err := captureProjectLint(t, root).RequireCompleteInputs("vet"); err != nil {
+	if err := captureProjectLint(t, root).requireLintInputs(LintProfile{Name: "vet"}); err != nil {
 		t.Fatalf("a complete snapshot failed: %v", err)
 	}
 }

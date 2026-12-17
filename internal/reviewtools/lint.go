@@ -15,6 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Finding struct {
@@ -91,6 +96,11 @@ func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Fi
 			continue
 		}
 		groups := lintGroups(tree, changed, profile)
+		if len(groups) != 0 && !fileScoped(profile) {
+			if err := snapshot.requireLintInputs(profile); err != nil {
+				return findings, CheckFailure(profile.Name, err)
+			}
+		}
 		var roots []string
 		for root := range groups {
 			roots = append(roots, root)
@@ -194,9 +204,27 @@ func projectRoot(tree, file string, markers []string) string {
 
 func runLint(parent context.Context, tree, root string, files []string, profile LintProfile) ([]Finding, error) {
 	timeout := toolTimeout(profile.TimeoutSeconds)
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	tracer := trace.SpanFromContext(parent).TracerProvider().Tracer(telemetryScope)
+	spanCtx, span := tracer.Start(parent, "review.lint.run", trace.WithAttributes(
+		attribute.String("reviewhatch.lint.scope", lintScope(profile)),
+		attribute.Int("reviewhatch.lint.files", len(files)),
+	))
+	defer span.End()
+	release, err := acquireToolSlot(spanCtx)
+	if err != nil {
+		if err := parent.Err(); err != nil {
+			return nil, err
+		}
+		span.SetAttributes(attribute.String("reviewhatch.check.failure_kind", "tool_slot"))
+		span.SetStatus(codes.Error, "tool slot unavailable")
+		return nil, CheckFailure(profile.Name, err)
+	}
+	defer release()
+	ctx, cancel := boundedContext(spanCtx, profile.TimeoutSeconds)
 	defer cancel()
 	failure := func(kind, hint string, cause error) error {
+		span.SetAttributes(attribute.String("reviewhatch.check.failure_kind", kind))
+		span.SetStatus(codes.Error, "lint failed")
 		return &checkFailure{name: profile.Name, kind: kind, hint: hint, cause: cause}
 	}
 	contextFailure := func() error {
@@ -205,8 +233,10 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 		}
 		return failure("timeout", fmt.Sprintf("Timed out after %s. Adjust timeoutSeconds or narrow the check's scope.", timeout), ctx.Err())
 	}
+	prepareStart := time.Now()
 	command := lintCommand(profile, files)
-	cmd, cleanup, err := isolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache})
+	cmd, cleanup, err := newIsolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache})
+	span.SetAttributes(attribute.Int64("reviewhatch.lint.prepare_ms", time.Since(prepareStart).Milliseconds()))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextFailure()
@@ -221,7 +251,9 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 	defer cleanup()
 	var output, stderr cappedOutput
 	cmd.Stdout, cmd.Stderr = &output, &stderr
+	runStart := time.Now()
 	err = cmd.Run()
+	span.SetAttributes(attribute.Int64("reviewhatch.lint.run_ms", time.Since(runStart).Milliseconds()))
 	if ctx.Err() != nil {
 		return nil, contextFailure()
 	}
@@ -261,7 +293,15 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 	if findingsExit && len(findings) == 0 {
 		return nil, failure("missing_findings", "The linter exited with a findings status but reported no findings. Verify the command output and findingExitCodes.", errors.New("no findings for a findings exit status"))
 	}
+	span.SetAttributes(attribute.Int("reviewhatch.lint.findings", len(findings)))
 	return findings, nil
+}
+
+func lintScope(profile LintProfile) string {
+	if profile.Scope == "" {
+		return "project"
+	}
+	return profile.Scope
 }
 
 func lintCommand(profile LintProfile, files []string) []string {
@@ -279,6 +319,27 @@ func lintCommand(profile LintProfile, files []string) []string {
 		command = append(command, files...)
 	}
 	return command
+}
+
+// A recognized severity blocks only when listed in blockingSeverities. Any
+// other, such as a numeric level or HIGH, blocks unless nonBlockingSeverities
+// lists it, so an unfamiliar tool cannot fail open.
+var knownSeverities = []string{"error", "fatal", "warning", "warn", "info", "information", "note", "hint", "style", "suggestion", "none"}
+
+func blockingSeverity(profile LintProfile, severity string) bool {
+	blocking := profile.BlockingSeverities
+	if len(blocking) == 0 {
+		blocking = []string{"error", "fatal"}
+	}
+	same := func(candidate string) bool { return strings.EqualFold(candidate, severity) }
+	switch {
+	case slices.ContainsFunc(blocking, same):
+		return true
+	case slices.ContainsFunc(profile.NonBlockingSeverities, same):
+		return false
+	default:
+		return !slices.ContainsFunc(knownSeverities, same)
+	}
 }
 
 func decodeFindings(raw []byte, tree, root string, profile LintProfile) ([]Finding, error) {
@@ -303,10 +364,6 @@ func decodeFindings(raw []byte, tree, root string, profile LintProfile) ([]Findi
 	if err != nil {
 		return nil, err
 	}
-	severities := profile.BlockingSeverities
-	if len(severities) == 0 {
-		severities = []string{"error", "fatal"}
-	}
 	for index := range findings {
 		finding := &findings[index]
 		finding.Linter = profile.Name
@@ -318,9 +375,7 @@ func decodeFindings(raw []byte, tree, root string, profile LintProfile) ([]Findi
 		if finding.Severity == "" {
 			finding.Severity = "error"
 		}
-		finding.Blocking = slices.ContainsFunc(severities, func(severity string) bool {
-			return strings.EqualFold(severity, finding.Severity)
-		})
+		finding.Blocking = blockingSeverity(profile, finding.Severity)
 		if finding.Message == "" || len(finding.Message) > 8192 || !validLabel(finding.Severity) ||
 			finding.Line < 0 || finding.Column < 0 || len(finding.Rule) > 512 {
 			return nil, errors.New("malformed lint finding")
@@ -415,13 +470,28 @@ func eslintFindings(raw []byte) ([]Finding, error) {
 	return findings, nil
 }
 
+type sarifRule struct {
+	ID                   string
+	DefaultConfiguration struct{ Level string }
+}
+
+type sarifRuleReference struct {
+	ID    string
+	Index *int
+}
+
 func sarifFindings(raw []byte) ([]Finding, error) {
 	var report struct {
 		Runs []struct {
+			Tool struct {
+				Driver struct{ Rules []sarifRule }
+			}
 			Results []struct {
-				RuleID, Level string
-				Message       struct{ Text string }
-				Locations     []struct {
+				RuleID, Level, Kind string
+				RuleIndex           *int
+				Rule                *sarifRuleReference
+				Message             struct{ Text string }
+				Locations           []struct {
 					PhysicalLocation struct {
 						ArtifactLocation struct{ URI string }
 						Region           struct{ StartLine, StartColumn int }
@@ -436,9 +506,27 @@ func sarifFindings(raw []byte) ([]Finding, error) {
 	var findings []Finding
 	for _, run := range report.Runs {
 		for _, result := range run.Results {
-			finding := Finding{Rule: result.RuleID, Severity: result.Level, Message: result.Message.Text}
+			// SARIF 2.1.0 section 3.27.10: only a failing result takes its
+			// level from the rule's default configuration, then warning.
+			switch result.Kind {
+			case "pass", "notApplicable":
+				continue
+			}
+			reference := sarifRuleReference{ID: result.RuleID, Index: result.RuleIndex}
+			if result.Rule != nil {
+				if reference.ID == "" {
+					reference.ID = result.Rule.ID
+				}
+				if reference.Index == nil {
+					reference.Index = result.Rule.Index
+				}
+			}
+			finding := Finding{Rule: reference.ID, Severity: result.Level, Message: result.Message.Text}
+			if finding.Severity == "" && result.Kind != "" && result.Kind != "fail" {
+				finding.Severity = "none"
+			}
 			if finding.Severity == "" {
-				finding.Severity = "warning"
+				finding.Severity = sarifDefaultLevel(run.Tool.Driver.Rules, reference)
 			}
 			if len(result.Locations) > 0 {
 				location := result.Locations[0].PhysicalLocation
@@ -449,6 +537,24 @@ func sarifFindings(raw []byte) ([]Finding, error) {
 		}
 	}
 	return findings, nil
+}
+
+func sarifDefaultLevel(rules []sarifRule, reference sarifRuleReference) string {
+	var rule *sarifRule
+	if index := reference.Index; index != nil && *index >= 0 && *index < len(rules) {
+		rule = &rules[*index]
+	} else if reference.ID != "" {
+		for candidate := range rules {
+			if rules[candidate].ID == reference.ID {
+				rule = &rules[candidate]
+				break
+			}
+		}
+	}
+	if rule != nil && rule.DefaultConfiguration.Level != "" {
+		return rule.DefaultConfiguration.Level
+	}
+	return "warning"
 }
 
 func toolPath(tree, root, name string) (string, error) {
