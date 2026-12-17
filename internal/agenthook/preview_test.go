@@ -227,6 +227,39 @@ func TestPreviewRejectsEscapesAndAmbiguousOperations(t *testing.T) {
 	assertFile(t, outside, "outside.txt", new("private"))
 }
 
+func TestPatchRejectsOneFileNamedTwoWays(t *testing.T) {
+	root := t.TempDir()
+	const composed, decomposed = "caf\u00e9.txt", "cafe\u0301.txt"
+	writeBaseline(t, root, composed, "one\n")
+	update := func(name, from, to string) string {
+		return "*** Update File: " + name + "\n@@\n-" + from + "\n+" + to + "\n"
+	}
+	for _, body := range []string{
+		update(composed, "one", "two") + update(decomposed, "one", "three"),
+		update(composed, "one", "two") + update("CAF\u00c9.txt", "one", "three"),
+		"*** Add File: new\u00e9\n+x\n*** Add File: newe\u0301\n+y\n",
+	} {
+		event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": "*** Begin Patch\n" + body + "*** End Patch"})
+		files, err := event.Prepare(root)
+		if reason, ok := PreviewFailureReason(err); !ok || files != nil || reason != "patch targets a path more than once" {
+			t.Errorf("duplicate target preview = %+v, %v", files, err)
+		}
+	}
+	assertFile(t, root, composed, new("one\n"))
+}
+
+func TestPatchShowsReviewedContentMovedIntoAnIgnoredPath(t *testing.T) {
+	root := t.TempDir()
+	writeBaseline(t, root, "source.txt", "old\n")
+	patch := "*** Begin Patch\n*** Update File: source.txt\n*** Move to: ignored.txt\n@@\n-old\n+new\n*** End Patch"
+	event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": patch})
+	files, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "ignored.txt" })
+	want := []File{{Path: "source.txt", Before: new("old\n")}, {Path: "ignored.txt", After: new("new\n")}}
+	if err != nil || !reflect.DeepEqual(files, want) {
+		t.Fatalf("move into ignored path = %+v, %v", files, err)
+	}
+}
+
 func TestPatchNoteKeyBindsThePatchAndBaseline(t *testing.T) {
 	root := t.TempDir()
 	writeBaseline(t, root, "keep.txt", "header\nold\nfooter\n")

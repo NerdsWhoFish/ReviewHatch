@@ -1,8 +1,12 @@
 package agenthook
 
 import (
+	"os"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -33,6 +37,8 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 	lines = lines[1 : len(lines)-1]
 	var files []File
 	updated := make(map[string]int)
+	// Reviewed content moved into an ignored path stays visible.
+	movedIn := make(map[string]bool)
 	remaining := maxRevisionBytes
 	entryCount := 0
 	for len(lines) > 0 {
@@ -70,6 +76,7 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 			}
 			skip = w.ignored(destination)
 			if skip {
+				// A skipped move counts as two entries, the same as a reviewed one.
 				entryCount++
 			}
 		}
@@ -107,6 +114,9 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 		if remaining < 0 || entryCount > maxFiles {
 			return nil, previewError("patch files exceed the preview size limit")
 		}
+		if move && len(entries) == 2 {
+			movedIn[entries[1].Path] = true
+		}
 		if plainUpdate && repeated {
 			files[index].After = entries[0].After
 		} else {
@@ -116,16 +126,32 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 			files = append(files, entries...)
 		}
 	}
-	if err := validatePatchFiles(files); err != nil {
+	if err := w.validatePatchFiles(files); err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(files, func(file File) bool { return w.ignored(file.Path) }), nil
+	return slices.DeleteFunc(files, func(file File) bool { return w.ignored(file.Path) && !movedIn[file.Path] }), nil
 }
 
-func validatePatchFiles(files []File) error {
+// APFS ignores case and Unicode normalization when naming files.
+func patchPathKey(path string) string {
+	return cases.Fold().String(norm.NFC.String(path))
+}
+
+func (w previewWorkspace) validatePatchFiles(files []File) error {
 	paths := make([]string, 0, len(files))
+	existing := make([]os.FileInfo, 0, len(files))
 	for _, file := range files {
-		paths = append(paths, strings.ToLower(file.Path))
+		paths = append(paths, patchPathKey(file.Path))
+		info, err := w.root.Lstat(file.Path)
+		if err != nil {
+			continue
+		}
+		for _, other := range existing {
+			if os.SameFile(info, other) {
+				return previewError("patch targets a path more than once")
+			}
+		}
+		existing = append(existing, info)
 	}
 	slices.Sort(paths)
 	for i, path := range paths {
