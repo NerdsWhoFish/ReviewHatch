@@ -15,6 +15,17 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
+const (
+	// The browser only sends decisions, answers, and settings; agents send
+	// whole file bodies and keep the larger agentBodyLimit.
+	browserBodyLimit = 4 << 20
+	agentBodyLimit   = 24 << 20
+	bodyReadTimeout  = 30 * time.Second
+
+	contentSecurityPolicy = "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; " +
+		"style-src 'self' 'unsafe-inline'; worker-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+)
+
 type BrowserAccess struct {
 	ListenAddress netip.Addr
 	ProxyOrigin   *url.URL
@@ -26,35 +37,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 		inbox, err := s.Inbox()
 		reply(w, inbox, err)
 	})
-	mux.HandleFunc("GET /api/reviews/{id}", func(w http.ResponseWriter, r *http.Request) {
-		item, err := s.Review(r.PathValue("id"))
-		view := struct {
-			Review
-			NavigationPaths   []string `json:"navigationPaths,omitempty"`
-			NavigationLimited bool     `json:"navigationLimited,omitempty"`
-			WrapLines         *bool    `json:"wrapLines,omitempty"`
-		}{Review: item}
-		if err == nil {
-			if session, ownerErr := s.reviewOwner(item.SessionID); ownerErr == nil {
-				s.startLocalChangeWork(r.Context(), session, item)
-				if s.ops.ReviewWrapLines != nil {
-					view.WrapLines = s.ops.ReviewWrapLines(session, item)
-				}
-				if s.ops.HasLanguageServer != nil && item.supportsNavigation() {
-					for _, file := range item.Files {
-						if s.ops.HasLanguageServer(session, item, file.Path) ||
-							(item.PullRequest != nil && item.PullRequest.PreviousPath != "" && s.ops.HasLanguageServer(session, item, item.PullRequest.PreviousPath)) {
-							view.NavigationPaths = append(view.NavigationPaths, file.Path)
-						}
-					}
-				}
-			}
-		}
-		if err == nil && s.ops.NavigationLimited != nil && item.supportsNavigation() {
-			view.NavigationLimited = s.ops.NavigationLimited(item)
-		}
-		reply(w, view, err)
-	})
+	mux.HandleFunc("GET /api/reviews/{id}", s.reviewRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/answer", s.answerQuestionRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/dismiss", s.dismissQuestionRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/dismiss-pr", s.dismissPRRequest)
@@ -81,23 +64,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 		replyNavigation(w, input.Action, result, err)
 	})
 	mux.HandleFunc("POST /api/sessions/{id}/close", s.closeSessionRequest)
-	mux.HandleFunc("GET /api/reviews/{id}/source", func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		path := query.Get("path")
-		source, err := s.Source(r.Context(), r.PathValue("id"), query.Get("revision"), query.Get("side"), path)
-		available := false
-		if err == nil && s.ops.HasLanguageServer != nil {
-			if item, err := s.Review(r.PathValue("id")); err == nil {
-				if session, err := s.reviewOwner(item.SessionID); err == nil {
-					available = s.ops.HasLanguageServer(session, item, path)
-				}
-			}
-		}
-		reply(w, map[string]any{
-			"path": path, "content": source,
-			"navigationAvailable": available,
-		}, err)
-	})
+	mux.HandleFunc("GET /api/reviews/{id}/source", s.sourceRequest)
 	mux.HandleFunc("GET /api/events", s.stream)
 	mux.Handle("/", fallback)
 
@@ -105,7 +72,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 		origin := "http://" + r.Host
 		if remote := access.ProxyOrigin; remote != nil {
 			if r.Host != remote.Host || strings.TrimSpace(r.Header.Get("X-ReviewHatch-User")) == "" {
@@ -121,8 +88,69 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		// Some GETs start language-server or analysis work. Fetch metadata stops
+		// another site from triggering them with an <img> or link prefetch.
+		if strings.HasPrefix(r.URL.Path, "/api/") && !sameOriginFetch(r) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			r.Body = http.MaxBytesReader(w, r.Body, browserBodyLimit)
+		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// sameOriginFetch accepts requests without fetch metadata so older browsers
+// and command-line clients keep working; the review ID is the remaining guard.
+func sameOriginFetch(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+		return true
+	}
+	return false
+}
+
+type reviewView struct {
+	Review
+	NavigationPaths   []string `json:"navigationPaths,omitempty"`
+	NavigationLimited bool     `json:"navigationLimited,omitempty"`
+	WrapLines         *bool    `json:"wrapLines,omitempty"`
+}
+
+func (s *Service) reviewRequest(w http.ResponseWriter, r *http.Request) {
+	item, err := s.Review(r.PathValue("id"))
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	view := reviewView{Review: item}
+	if session, err := s.reviewOwner(item.SessionID); err == nil {
+		s.startLocalChangeWork(r.Context(), session, item)
+		if s.ops.ReviewWrapLines != nil {
+			view.WrapLines = s.ops.ReviewWrapLines(session, item)
+		}
+		for _, file := range item.Files {
+			if s.navigationAvailable(session, item, file.Path) ||
+				(item.PullRequest != nil && item.PullRequest.PreviousPath != "" && s.navigationAvailable(session, item, item.PullRequest.PreviousPath)) {
+				view.NavigationPaths = append(view.NavigationPaths, file.Path)
+			}
+		}
+	}
+	if s.ops.NavigationLimited != nil && item.supportsNavigation() {
+		view.NavigationLimited = s.ops.NavigationLimited(item)
+	}
+	reply(w, view, nil)
+}
+
+func (s *Service) sourceRequest(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	path := query.Get("path")
+	source, err := s.readSource(r.Context(), r.PathValue("id"), query.Get("revision"), query.Get("side"), path)
+	reply(w, map[string]any{
+		"path": path, "content": source.content,
+		"navigationAvailable": source.navigation,
+	}, err)
 }
 
 func directBrowserHost(r *http.Request, address netip.Addr) bool {
@@ -150,6 +178,11 @@ func directBrowserHost(r *http.Request, address netip.Addr) bool {
 
 func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
 	disconnect := s.connectBrowser()
+	if disconnect == nil {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	defer disconnect()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -326,8 +359,14 @@ func bearer(r *http.Request) string {
 	return token
 }
 
+// decode bounds how long a body may trickle in. The deadline is cleared
+// afterwards because net/http keeps reading the connection to detect a
+// disconnect, and a stale deadline would cancel long-polling handlers.
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<20))
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(bodyReadTimeout))
+	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, agentBodyLimit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(value) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		reply(w, nil, ErrInvalid)

@@ -43,4 +43,6 @@ remote-agents.lan {
 }
 ```
 
-The Inbox uses same-origin Server-Sent Events for live updates. Allow long-lived responses through the proxy. The browser socket serves the UI and browser API. Agent registration, edit proposals, and delivery use a separate Unix socket and a per-session bearer credential.
+The Inbox uses same-origin Server-Sent Events for live updates. Allow long-lived responses through the proxy. ReviewHatch serves at most 32 event streams at once and answers further streams with `503` and `Retry-After`. The browser socket serves the UI and browser API.
+
+Pass the browser's `Sec-Fetch-Site` header through unchanged, as Caddy does by default. ReviewHatch rejects browser API requests that the browser marks as cross-site or same-site, so another page cannot start review analysis through an image or prefetch link. Requests without the header, such as from command-line clients, are accepted. Browser request bodies are limited to 4 MiB and must arrive within 30 seconds. Agent registration, edit proposals, and delivery use a separate Unix socket and a per-session bearer credential.

@@ -660,21 +660,41 @@ func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (
 }
 
 func (s *Service) Source(ctx context.Context, id, revision, side, path string) (string, error) {
+	source, err := s.readSource(ctx, id, revision, side, path)
+	return source.content, err
+}
+
+type sourceView struct {
+	content    string
+	navigation bool
+}
+
+func (s *Service) readSource(ctx context.Context, id, revision, side, path string) (sourceView, error) {
 	if s.ops.ReadSource == nil || !validatePath(path) || (side != "old" && side != "new") {
-		return "", ErrInvalid
+		return sourceView{}, ErrInvalid
 	}
 	item, err := s.Review(id)
 	if err != nil {
-		return "", err
+		return sourceView{}, err
 	}
 	if item.Revision != revision || !item.supportsNavigation() {
-		return "", ErrConflict
+		return sourceView{}, ErrConflict
 	}
 	session, err := s.reviewOwner(item.SessionID)
 	if err != nil {
-		return "", err
+		return sourceView{}, err
 	}
-	return s.ops.ReadSource(ctx, session, item, side, path)
+	content, err := s.ops.ReadSource(ctx, session, item, side, path)
+	if err != nil {
+		return sourceView{}, err
+	}
+	return sourceView{content: content, navigation: s.navigationAvailable(session, item, path)}, nil
+}
+
+// navigationAvailable is shared by the review view and /source so both
+// answer the same way for a path.
+func (s *Service) navigationAvailable(session Session, item Review, path string) bool {
+	return s.ops.HasLanguageServer != nil && item.supportsNavigation() && s.ops.HasLanguageServer(session, item, path)
 }
 
 func (s *Service) reviewOwner(id string) (Session, error) {
