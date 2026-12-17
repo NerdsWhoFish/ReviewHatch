@@ -161,6 +161,11 @@ func (s *Service) recover() error {
 				}
 				return nil
 			}
+			// Only edits have a hook waiting on them; markdown and local-change
+			// reviews stay pending across restarts without losing their reviewer.
+			if item.Kind != "edit" {
+				return nil
+			}
 			if item.Status == Linting || (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff) {
 				interrupted = append(interrupted, item)
 			}
