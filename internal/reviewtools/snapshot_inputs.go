@@ -70,11 +70,15 @@ func CaptureForReview(ctx context.Context, directory string, revision Revision, 
 }
 
 func copyInputs(stage string, root *os.Root, before, after string, changes map[string]File, inputs *snapshotInputs) (int, error) {
-	names, incomplete, err := inputNames(root, changes, inputs)
+	names, overflow, err := inputNames(root, changes, inputs)
 	if err != nil && !inputs.navigation {
 		return 0, err
 	}
-	incomplete = incomplete || inputs.incomplete || err != nil
+	incomplete := overflow || inputs.incomplete || err != nil
+	omitted := make(map[InputOmission]bool)
+	if overflow {
+		omitted[OmittedOversized] = true
+	}
 	budget := maxSourceBytes
 	for _, change := range changes {
 		for _, source := range []*string{change.Before, change.After} {
@@ -92,12 +96,15 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 			}
 			return 0, err
 		}
-		data, copied, err := readInput(root, name, inputs.isRequired(name), inputs.explicit[name], count, budget-size, inputs.check)
+		data, omission, err := readSnapshotInput(root, name, inputs.isRequired(name), inputs.explicit[name], count, budget-size, inputs.check)
 		if err != nil {
 			return 0, err
 		}
-		if !copied {
+		if omission != "" {
 			incomplete = true
+			if omission != inputAbsent {
+				omitted[omission] = true
+			}
 			continue
 		}
 		if err := copyUnchanged(before, after, name, data); err != nil {
@@ -111,7 +118,22 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 			return 0, err
 		}
 	}
-	return size, nil
+	return size, recordOmissions(inputs.ctx, stage, omitted)
+}
+
+func recordOmissions(ctx context.Context, stage string, omitted map[InputOmission]bool) error {
+	reasons := slices.Sorted(maps.Keys(omitted))
+	values := make([]string, 0, len(reasons))
+	var record []byte
+	for _, reason := range reasons {
+		values = append(values, string(reason))
+		record = fmt.Appendln(record, reason)
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.StringSlice("reviewhatch.snapshot.omitted_inputs", values))
+	if len(reasons) == 0 {
+		return nil
+	}
+	return os.WriteFile(filepath.Join(stage, omittedInputsFile), record, 0600)
 }
 
 // copyUnchanged stores one inode for both trees. Later writes replace entries.
@@ -130,13 +152,17 @@ func (inputs *snapshotInputs) isRequired(name string) bool {
 	return inputs.explicit[name] || inputs.required != nil && inputs.required(name)
 }
 
-func readInput(root *os.Root, name string, required, explicit bool, count, remaining int, check string) ([]byte, bool, error) {
+// A tracked file deleted in the worktree has nothing to copy and is not omitted.
+const inputAbsent InputOmission = "absent"
+
+// readSnapshotInput fails for a required input and reports why another is left out.
+func readSnapshotInput(root *os.Root, name string, required, explicit bool, count, remaining int, check string) ([]byte, InputOmission, error) {
 	info, err := inputInfo(root, name)
 	if err != nil || !info.Mode().IsRegular() {
 		if required && (explicit || !errors.Is(err, fs.ErrNotExist)) {
-			return nil, false, fmt.Errorf("required snapshot input %q is unavailable", name)
+			return nil, "", fmt.Errorf("required snapshot input %q is unavailable", name)
 		}
-		return nil, false, nil
+		return nil, unavailableInput(info, err), nil
 	}
 	var limit string
 	switch {
@@ -147,25 +173,41 @@ func readInput(root *os.Root, name string, required, explicit bool, count, remai
 	}
 	if limit != "" {
 		if required {
-			return nil, false, &inputLimitError{file: name, limit: limit, check: check}
+			return nil, "", &inputLimitError{file: name, limit: limit, check: check}
 		}
-		return nil, false, nil
+		return nil, OmittedOversized, nil
 	}
 	data, err := readInspected(root, name, true, info)
 	if err != nil {
 		if required {
-			return nil, false, fmt.Errorf("read required snapshot input %q: %w", name, err)
+			return nil, "", fmt.Errorf("read required snapshot input %q: %w", name, err)
 		}
-		return nil, false, nil
+		if errors.Is(err, errLinkedSource) {
+			return nil, OmittedLinked, nil
+		}
+		return nil, OmittedUnreadable, nil
 	}
 	if len(data) > remaining {
 		if required {
-			return nil, false, &inputLimitError{file: name, limit: "project size", check: check}
+			return nil, "", &inputLimitError{file: name, limit: "project size", check: check}
 		}
-		return nil, false, nil
+		return nil, OmittedOversized, nil
 	}
-	return data, true, nil
+	return data, "", nil
 }
+
+func unavailableInput(info fs.FileInfo, err error) InputOmission {
+	switch {
+	case errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir():
+		return inputAbsent
+	case errors.Is(err, errInputParent) || err == nil && info.Mode()&fs.ModeSymlink != 0:
+		return OmittedLinked
+	default:
+		return OmittedUnreadable
+	}
+}
+
+var errInputParent = errors.New("snapshot input parent is not a directory")
 
 func inputInfo(root *os.Root, name string) (fs.FileInfo, error) {
 	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
@@ -174,7 +216,7 @@ func inputInfo(root *os.Root, name string) (fs.FileInfo, error) {
 			return nil, err
 		}
 		if !info.IsDir() {
-			return nil, errors.New("snapshot input parent is not a directory")
+			return nil, errInputParent
 		}
 	}
 	return root.Lstat(name)

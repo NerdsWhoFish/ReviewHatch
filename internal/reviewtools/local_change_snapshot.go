@@ -67,14 +67,14 @@ func copyLocalChangeContext(ctx context.Context, stage string, root *os.Root, ba
 			incomplete = true
 			break
 		}
-		data, copied, err := readInput(root, name, false, false, count, budget, "")
+		data, omission, err := readSnapshotInput(root, name, false, false, count, budget, "")
 		if err != nil {
 			return err
 		}
 		object := tree[name].object
 		hash := gitBlobHasher(int64(len(data)), len(object))
 		_, _ = hash.Write(data)
-		if !copied || hex.EncodeToString(hash.Sum(nil)) != object {
+		if omission != "" || hex.EncodeToString(hash.Sum(nil)) != object {
 			// A saved review may be reopened after the worktree has moved on.
 			data, err = localGit(ctx, root.Name(), min(budget, maxSourceFile), "cat-file", "blob", object)
 			if err != nil {
