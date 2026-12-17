@@ -197,17 +197,9 @@ h1, h2, h3, p { margin: 0; }
   font: .7rem/1.25 var(--mono);
 }
 .agent-mark { position: relative; display: block; flex: 0 0 .85rem; width: .85rem; height: .72rem; }
-.provider-mark { height: .85rem; object-fit: contain; filter: invert(1); }
-:root[data-theme='alucard'] .provider-mark { filter: none; }
-.claude-mark {
-  display: grid;
-  place-items: center;
-  height: .85rem;
-  border: 1px solid currentColor;
-  border-radius: .18rem;
-  color: var(--warm);
-  font: 700 .64rem/1 var(--mono);
-}
+.provider-mark { height: .85rem; object-fit: contain; }
+.codex-mark { filter: invert(1); }
+:root[data-theme='alucard'] .codex-mark { filter: none; }
 .session-icon { border: 1px solid currentColor; border-radius: .15rem; opacity: .8; }
 .session-icon::after { content: ''; position: absolute; left: .16rem; top: .16rem; width: .22rem; height: .22rem; transform: rotate(45deg); border-top: 1px solid; border-right: 1px solid; }
 
