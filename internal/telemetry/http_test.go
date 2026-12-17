@@ -16,8 +16,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-func TestObserveHTTPContinuesTraceAndLogsOnlyRoute(t *testing.T) {
-	const traceID = "a87fda749574de8f4dce1b0149bf931c"
+func TestObserveHTTPLinksUntrustedTraceAndLogsOnlyRoute(t *testing.T) {
+	const remoteTraceID = "a87fda749574de8f4dce1b0149bf931c"
 	const parentID = "6bfda08cc22b9953"
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
@@ -31,14 +31,14 @@ func TestObserveHTTPContinuesTraceAndLogsOnlyRoute(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/items/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if got := baggage.FromContext(r.Context()).Member("test").Value(); got != "private-baggage" {
-			t.Errorf("baggage was not propagated: %q", got)
+		if members := baggage.FromContext(r.Context()).Members(); len(members) != 0 {
+			t.Errorf("untrusted baggage reached the handler: %v", members)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	handler := observeHTTP(mux, logger, provider.Tracer("test"), duration)
 	request := httptest.NewRequest(http.MethodPost, "/api/items/private-path?x=private-query", strings.NewReader("private-body"))
-	request.Header.Set("traceparent", "00-"+traceID+"-"+parentID+"-01")
+	request.Header.Set("traceparent", "00-"+remoteTraceID+"-"+parentID+"-01")
 	request.Header.Set("baggage", "test=private-baggage")
 	request.Header.Set("Authorization", "Bearer private-header")
 	handler.ServeHTTP(httptest.NewRecorder(), request)
@@ -48,9 +48,13 @@ func TestObserveHTTPContinuesTraceAndLogsOnlyRoute(t *testing.T) {
 		t.Fatalf("got %d request spans, want 1", len(spans))
 	}
 	span := spans[0]
-	if span.SpanContext.TraceID().String() != traceID || span.Parent.SpanID().String() != parentID {
-		t.Fatalf("span did not continue the trace: %v", span)
+	if span.SpanContext.TraceID().String() == remoteTraceID || span.Parent.IsValid() {
+		t.Fatalf("span continued an untrusted trace: %v", span)
 	}
+	if len(span.Links) != 1 || span.Links[0].SpanContext.TraceID().String() != remoteTraceID || span.Links[0].SpanContext.SpanID().String() != parentID {
+		t.Fatalf("span did not link the caller's trace: %v", span.Links)
+	}
+	traceID := span.SpanContext.TraceID().String()
 	if span.Name != "POST /api/items/{id}" || !hasAttribute(span.Attributes, attribute.String("http.route", "/api/items/{id}")) {
 		t.Fatalf("unexpected span name or route: %s %v", span.Name, span.Attributes)
 	}
