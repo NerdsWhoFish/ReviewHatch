@@ -16,6 +16,7 @@ import (
 // The reviewer gets only changed files. Project linters need the full project.
 func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, revision reviewtools.Revision) ([]reviewtools.Finding, error) {
 	projects := cfg
+	// Trusting all directories covers worktrees; bare parents are no project.
 	projects.Agent.ReviewGitWorktrees = cfg.Agent.ReviewGitWorktrees || cfg.Agent.TrustAllDirectories
 	projects.Agent.TrustAllDirectories = false
 	groups := make(map[string]reviewtools.Revision)
