@@ -179,7 +179,13 @@ export function statusTitle(status: Status, check?: Item['check'], kind?: Item['
     if (check === 'rejected') return 'Lint rejected'
     if (check === 'failed') return 'Check failed'
   }
-  return statuses[status] ?? status.replaceAll('_', ' ')
+  return Object.hasOwn(statuses, status) ? statuses[status] : readableState(status)
+}
+
+// Newer brokers can send states this build does not know yet.
+export function readableState(value: unknown): string {
+  const words = typeof value === 'string' ? value.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll(/[_-]+/g, ' ').trim().toLowerCase() : ''
+  return words ? words[0].toUpperCase() + words.slice(1) : 'Unknown'
 }
 
 export function githubSourceURL(value?: string): string | undefined {

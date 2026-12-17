@@ -15,8 +15,8 @@ function QuestionField({ question, answer, onChange }: {
     <fieldset className="question-field">
       <legend>{question.header || question.question}</legend>
       {question.header && question.header !== question.question && <p className="question-prompt">{question.question}</p>}
-      {options.map(({ label, description }) => (
-        <label key={label} className="question-option">
+      {options.map(({ label, description }, index) => (
+        <label key={index} className="question-option">
           <input type="radio" name={question.id} checked={answer?.mode === 'option' && answer.value === label}
             onChange={() => onChange({ mode: 'option', value: label })} />
           <span><strong>{label}</strong>{description && <small>{description}</small>}</span>

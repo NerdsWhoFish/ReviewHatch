@@ -3,40 +3,22 @@ import { createRoot } from 'react-dom/client'
 import { compareSessions, ConfirmCloseSession, formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
 import { sessionsWithInboxActivity } from './inbox-data'
 import type { Decision, InboxData, Review, Session } from './review-api'
-import { errorMessage, request, reviewURL } from './review-api'
+import { reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
 import { QuestionReview } from './question-review'
 import { applyTheme } from './appearance'
 import { useReviewSound } from './review-sound'
 import { useReviewFavicon } from './review-favicon'
 import { captureError, startTelemetry } from './telemetry'
+import { watchLiveUpdates } from './live-updates'
+import type { ConnectionState } from './live-updates'
+import { PanelBoundary } from './panel-boundary'
+import { useResource } from './use-resource'
 import './styles.css'
 
 function readRoute() {
   const params = new URLSearchParams(window.location.hash.slice(1))
   return { reviewID: params.get('review'), sessionID: params.get('session') }
-}
-
-function useResource<T>(url: string | null, version: number, discardOnFailure?: (item: T) => boolean) {
-  const [snapshot, setSnapshot] = useState<{ url: string; data?: T; error?: string }>()
-  useEffect(() => {
-    if (url === null) return
-    const abort = new AbortController()
-    void request<T>(url, { signal: abort.signal }).then(data => {
-      if (!abort.signal.aborted) setSnapshot({ url, data })
-    }, (cause: unknown) => {
-      if (!abort.signal.aborted) setSnapshot(previous => {
-        const cached = previous?.url === url ? previous.data : undefined
-        return {
-          url,
-          data: cached !== undefined && discardOnFailure?.(cached) ? undefined : cached,
-          error: errorMessage(cause),
-        }
-      })
-    })
-    return () => abort.abort()
-  }, [url, version, discardOnFailure])
-  return snapshot?.url === url ? snapshot : undefined
 }
 
 const isQuestion = (item: Review) => item.kind === 'question'
@@ -57,7 +39,7 @@ function App() {
   const [closingSession, setClosingSession] = useState<Session | null>(null)
   const [wrapLines, setWrapLines] = useState<boolean>()
   const [notice, setNotice] = useState({ hash: '', message: '' })
-  const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
+  const [connection, setConnection] = useState<ConnectionState>('connecting')
   const inboxHeading = useRef<HTMLHeadingElement>(null)
   const mainPane = useRef<HTMLElement>(null)
   const previousRoute = useRef(route)
@@ -84,53 +66,10 @@ function App() {
     previousRoute.current = route
   }, [route])
 
-  useEffect(() => {
-    let stream: EventSource | undefined
-    let lastSignal = 0
-    const refresh = () => setVersion(previous => previous + 1)
-
-    function connect() {
-      stream?.close()
-      lastSignal = Date.now()
-      const events = new EventSource('/api/events')
-      stream = events
-      function alive() {
-        lastSignal = Date.now()
-        setConnection('live')
-      }
-      function changed() {
-        alive()
-        refresh()
-      }
-      events.addEventListener('changed', changed)
-      events.addEventListener('heartbeat', alive)
-      events.onopen = changed
-      events.onerror = () => { setConnection('reconnecting') }
-    }
-
-    function resume() {
-      if (document.visibilityState === 'hidden') return
-      refresh()
-      if (stream?.readyState !== EventSource.OPEN) connect()
-    }
-
-    connect()
-    const monitor = window.setInterval(() => {
-      if (document.visibilityState === 'hidden') return
-      if (stream?.readyState !== EventSource.CLOSED && Date.now() - lastSignal < 25_000) return
-      setConnection('reconnecting')
-      refresh()
-      connect()
-    }, 2_000)
-    window.addEventListener('focus', resume)
-    document.addEventListener('visibilitychange', resume)
-    return () => {
-      window.clearInterval(monitor)
-      window.removeEventListener('focus', resume)
-      document.removeEventListener('visibilitychange', resume)
-      stream?.close()
-    }
-  }, [])
+  useEffect(() => watchLiveUpdates({
+    onChange: () => setVersion(previous => previous + 1),
+    onState: setConnection,
+  }), [])
 
   const reviews = inbox?.data?.reviews ?? []
   const inboxSessionID = (id: string) => inbox?.data?.sessionAliases?.[id] ?? id
@@ -194,8 +133,11 @@ function App() {
         </p>
       </header>
       <div className="workspace">
-        <InboxSidebar {...navigation} />
+        <PanelBoundary label="Agent sessions">
+          <InboxSidebar {...navigation} />
+        </PanelBoundary>
         <main className="review-area" ref={mainPane}>
+          <PanelBoundary label={reviewID ? 'This review' : 'The review queue'} resetKey={window.location.hash}>
           {!reviewID && <>
             {inbox?.error && <div className="review-error"><StatusNotice error={inbox.error} onRetry={reload} /></div>}
             {inbox?.data && <InboxQueue navigation={navigation} reviews={reviews} heading={inboxHeading}
@@ -224,11 +166,14 @@ function App() {
             <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">{selected ? 'No review available yet.' : 'Opening review…'}</p>
           </div>}
+          </PanelBoundary>
         </main>
       </div>
-      {closingSession && <ConfirmCloseSession session={closingSession}
-        label={formatSessionLabel(labels.get(closingSession.id)) ?? closingSession.name}
-        onDismiss={() => setClosingSession(null)} onClosed={closeSession} />}
+      {closingSession && <PanelBoundary label="The close session dialog" resetKey={closingSession.id}>
+        <ConfirmCloseSession session={closingSession}
+          label={formatSessionLabel(labels.get(closingSession.id)) ?? closingSession.name}
+          onDismiss={() => setClosingSession(null)} onClosed={closeSession} />
+      </PanelBoundary>}
     </>
   )
 }

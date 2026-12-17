@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import type { Item, Session, SessionTask } from './review-api'
-import { errorMessage, post, statusTitle } from './review-api'
+import { errorMessage, post, readableState, statusTitle } from './review-api'
 import { inboxGroups } from './inbox-data'
 import { SessionMenu } from './session-menu'
 import { ProviderMark } from './provider-mark'
@@ -15,6 +15,10 @@ const itemKinds = {
   'github-pr': { label: 'Pull request', icon: '#' },
   'local-change': { label: 'Local change', icon: '±' },
 } satisfies Record<Item['kind'], { label: string; icon: string }>
+
+function itemKind(kind: string) {
+  return Object.hasOwn(itemKinds, kind) ? itemKinds[kind as Item['kind']] : { label: readableState(kind), icon: '•' }
+}
 
 export function compareSessions(a: Session, b: Session) {
   return nameOrder.compare(a.name || a.agent, b.name || b.agent) || a.id.localeCompare(b.id)
@@ -185,13 +189,14 @@ function ReviewGroup({ title, items, scope }: {
       <ul>
         {items.map(item => {
           const date = new Date(item.updatedAt)
+          const kind = itemKind(item.kind)
           return <li key={item.id}>
             <a className="queue-item" href={inboxLink(scope, item.id)}>
-              <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{itemKinds[item.kind].icon}</span>
+              <span className="queue-icon" data-kind={item.kind} aria-hidden="true">{kind.icon}</span>
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
                 <span>{item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
-                  {itemKinds[item.kind].label}
+                  {kind.label}
                   {item.prGroup && (item.prGroup.files.length
                     ? ` · ${item.prGroup.files.length} ${item.prGroup.files.length === 1 ? 'file' : 'files'}${item.prGroup.pending ? ` · ${item.prGroup.pending} waiting` : ''}`
                     : ' · GitHub discussion')}</span>
@@ -217,6 +222,10 @@ const taskStates = {
   completed: { label: 'Completed', mark: '✓' },
 } as const
 
+function taskState(status: string) {
+  return Object.hasOwn(taskStates, status) ? taskStates[status as SessionTask['status']] : { label: readableState(status), mark: '•' }
+}
+
 function AgentTasks({ tasks }: { tasks: SessionTask[] }) {
   const complete = tasks.filter(task => task.status === 'completed').length
   return (
@@ -225,9 +234,9 @@ function AgentTasks({ tasks }: { tasks: SessionTask[] }) {
       <ol role="list">
         {tasks.map(({ step, status }, index) => (
           <li key={index} data-task-state={status}>
-            <span className="task-mark" aria-hidden="true">{taskStates[status].mark}</span>
+            <span className="task-mark" aria-hidden="true">{taskState(status).mark}</span>
             <span className="task-step">{step}</span>
-            <span className="task-state">{taskStates[status].label}</span>
+            <span className="task-state">{taskState(status).label}</span>
           </li>
         ))}
       </ol>
