@@ -177,6 +177,7 @@ type AdvisoryToolsResult struct {
 
 type Proposal struct {
 	ReserveFeedback bool         `json:"reserveFeedback,omitempty"`
+	DeferLint       bool         `json:"deferLint,omitempty"`
 	RequestID       string       `json:"requestId"`
 	Title           string       `json:"title"`
 	Subagent        string       `json:"subagent,omitempty"`

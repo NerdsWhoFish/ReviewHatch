@@ -56,7 +56,7 @@ func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, re
 		file.Path = filepath.ToSlash(relative)
 		group, exists := groups[root]
 		if !exists {
-			group = reviewtools.Revision{Root: root, FilesOnly: standalone}
+			group = reviewtools.Revision{Root: root, FilesOnly: standalone, LiveLint: revision.LiveLint}
 			roots = append(roots, root)
 		}
 		group.Files = append(group.Files, file)

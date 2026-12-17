@@ -54,6 +54,8 @@ type Operations struct {
 	WatchQuestion        func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
 	AuthenticateNative   func(Session) bool
 	Check                func(context.Context, Session, Review) ([]Finding, error)
+	CaptureDeferredEdit  func(context.Context, Session, Review) error
+	CheckTurn            func(context.Context, Session, map[string][]string) ([]Finding, error)
 	Baseline             func(Session, Review) error
 	Render               func(Session, Review, Delivery) (string, error)
 	HasLanguageServer    func(Session, Review, string) bool
@@ -76,8 +78,9 @@ type Navigation struct {
 
 type storedReview struct {
 	Review
-	HandedOff   bool      `json:"handedOff,omitempty"`
-	HandedOffAt time.Time `json:"handedOffAt,omitzero"`
+	HandedOff    bool      `json:"handedOff,omitempty"`
+	HandedOffAt  time.Time `json:"handedOffAt,omitzero"`
+	LintDeferred bool      `json:"lintDeferred,omitempty"`
 }
 
 type Service struct {

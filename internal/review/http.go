@@ -223,6 +223,7 @@ func (s *Service) AgentAPI() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /agent/v1/questions", s.agentOnly(s.questionObserverRequest))
 	mux.HandleFunc("POST /agent/v1/questions/claude", s.agentOnly(s.claudeQuestionRequest))
+	mux.HandleFunc("POST /agent/v1/lint/turn", s.agentOnly(s.turnLintRequest))
 	mux.HandleFunc("POST /agent/v1/tasks", s.agentOnly(s.updateTasksRequest))
 	mux.HandleFunc("POST /agent/v1/notes", s.agentOnly(s.queueNoteRequest))
 	mux.HandleFunc("POST /agent/v1/sessions", func(w http.ResponseWriter, r *http.Request) {

@@ -20,7 +20,7 @@ func CaptureLocalChangeSnapshot(parent context.Context, directory, project strin
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	files, err := proposedFiles(change.Files)
+	files, err := proposedFiles(change.Files, false)
 	if err != nil {
 		return nil, err
 	}

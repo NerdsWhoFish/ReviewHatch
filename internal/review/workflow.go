@@ -22,6 +22,9 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
 	}
+	if proposal.DeferLint && (proposal.Kind != "edit" || !s.mayDeferLint(session)) {
+		return Verdict{}, ErrForbidden
+	}
 	if proposal.NoteKey != "" && !s.canQueueNotes(session) {
 		return Verdict{}, ErrForbidden
 	}
@@ -142,6 +145,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: threadMode(group)},
 			Files: p.Files, Markdown: p.Markdown, Scope: p.Scope, Annotations: []Annotation{}, Findings: []Finding{},
 		}}
+		item.LintDeferred = p.DeferLint && item.Mode == NonBlocking
 		if p.Kind == "markdown" {
 			item.Status = Open
 		}
@@ -211,7 +215,10 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 	defer span.End()
 	var findings []Finding
 	var failure error
-	if s.ops.Check != nil {
+	if item.LintDeferred {
+		failure = s.ops.CaptureDeferredEdit(ctx, session, item.Review)
+		span.SetAttributes(attribute.Bool("reviewhatch.lint.deferred", true))
+	} else if s.ops.Check != nil {
 		findings, failure = s.ops.Check(ctx, session, item.Review)
 	}
 	if err := ctx.Err(); err != nil {
@@ -472,6 +479,11 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 			} else {
 				item.HandedOff, result.Released = true, true
 				item.HandedOffAt = time.Now().UTC()
+				if item.LintDeferred {
+					if err := queueTurnLint(tx, item); err != nil {
+						return err
+					}
+				}
 			}
 			if err := saveReview(tx, item); err != nil {
 				return err
@@ -582,6 +594,11 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 		}
 		if len(details.Files) != 0 || details.InputChanged {
 			item.Application = &details
+		}
+		if item.LintDeferred && item.Status == Released {
+			if err := updateTurnLint(tx, item, true); err != nil {
+				return err
+			}
 		}
 		item.Status, item.Handoff = status, ""
 		return saveReview(tx, item)

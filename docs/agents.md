@@ -108,7 +108,27 @@ ReviewHatch holds `Edit`, `Write`, and `MultiEdit` calls for review. It denies `
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
 
-The separate `AskUserQuestion` hook holds supported Claude Code questions in the Inbox for up to 30 minutes. You can choose an option, write your own answer, or select **Answer in terminal** to use Claude's native prompt. Multi-select questions and options with previews use the native prompt. An unreachable broker also leaves the native prompt available. Reload the hook configuration after adding this entry and use a broker and hook binary that both support Claude questions. [Claude Code question hook protocol](https://code.claude.com/docs/en/hooks#allow-with-updatedinput)
+The separate `AskUserQuestion` hook holds supported Claude Code questions in the Inbox for up to 30 minutes. You can choose an option, write your own answer, or select **Answer in terminal** to use Claude's native prompt. Multi-select questions and options with previews use the native prompt. An unreachable broker also leaves the native prompt available. Reload the hook configuration after adding this entry and use a broker and hook binary that both support Claude questions. [Claude Code question hook protocol](https://code.claude.com/docs/en/hooks#tools-that-require-user-interaction)
+
+## Lint non-blocking turns
+
+To opt in for a trusted project, add `--turn-lint` before the host name in the edit `PreToolUse` and synchronous `Stop` commands. Keep the edit `PostToolUse` and `PostToolUseFailure` hooks for the host installed, and give the synchronous `Stop` hook a timeout of 660 seconds. Keep the asynchronous Claude rewake command separate.
+
+With Claude Code, set this additional batch hook to get mid-turn findings after parallel calls finish.
+
+```json
+{
+  "hooks": {
+    "PostToolBatch": [{"hooks": [{
+      "type": "command",
+      "command": "/absolute/path/to/reviewhatch agent hook --turn-lint claude",
+      "timeout": 660
+    }]}]
+  }
+}
+```
+
+Blocking reviews still check each proposal before approval. Non-blocking edits accumulate paths until a clean Stop check. If a required check fails, the agent gets the findings and continues the turn. A user interrupt leaves the pending paths for a later turn. Claude Code also caps consecutive Stop continuations. [Turn lint design](../adr/0010-lint-non-blocking-edits-at-turn-boundaries.md) · [Claude Code Stop hooks](https://code.claude.com/docs/en/hooks#stop)
 
 ## Leave time for a blocking review
 

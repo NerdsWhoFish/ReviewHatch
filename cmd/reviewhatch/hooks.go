@@ -41,6 +41,10 @@ func runHook(ctx context.Context, cfg config.Config, event agenthook.Event, outp
 				response.Feedback = message
 			}
 		}
+		if event.Name == agenthook.Stop && event.TurnLint {
+			response.ContinueTurn = true
+			response.Feedback = message
+		}
 	}
 	if err := agenthook.Respond(output, event, response.Response); err != nil {
 		return err
@@ -89,11 +93,18 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	if event.IsClaudeQuestion() {
 		return relayClaudeQuestion(ctx, cfg, event), nil
 	}
-	if event.Name != agenthook.SessionEnd && !event.IsEdit() && !event.CanDeliver() {
+	checkTurn := event.ChecksTurnLint()
+	if event.Name == agenthook.PostToolBatch && !checkTurn {
+		return hookResponse{}, nil
+	}
+	if event.Name != agenthook.SessionEnd && !event.IsEdit() && !event.CanDeliver() && !checkTurn {
 		return hookResponse{}, nil
 	}
 	root, err := trustedWorkingRoot(cfg, event.CWD)
 	if err != nil {
+		if checkTurn && event.Name == agenthook.Stop {
+			return hookResponse{}, hookFailure("ReviewHatch could not finish turn lint from this directory. Return to a trusted workspace and retry.")
+		}
 		if !event.IsEdit() {
 			return hookResponse{}, nil
 		}
@@ -115,6 +126,12 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	response := hookResponse{client: client}
 	if err := registerHook(ctx, client, event, root); err != nil {
 		return response, brokerFailure("session registration", err)
+	}
+	if checkTurn {
+		err := response.checkTurnLint(ctx, event.Name == agenthook.Stop)
+		if err != nil || response.Feedback != "" || event.Name == agenthook.PostToolBatch {
+			return response, err
+		}
 	}
 	if event.Name == agenthook.SessionStart && event.Source != "compact" {
 		if err := client.send(ctx, "session/start", struct{}{}, nil); err != nil && !errors.Is(err, agentStatus(http.StatusNotFound)) {
@@ -175,9 +192,10 @@ func previewEdit(cfg config.Config, event agenthook.Event, root string) ([]agent
 func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse, prepared []agenthook.File, scope string) (hookResponse, error) {
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
-		NoteKey:  event.PatchNoteKey(scope, prepared),
-		Subagent: subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
-		Files:    make([]review.File, 0, len(prepared))}
+		DeferLint: event.TurnLint,
+		NoteKey:   event.PatchNoteKey(scope, prepared),
+		Subagent:  subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
+		Files:     make([]review.File, 0, len(prepared))}
 	for _, file := range prepared {
 		edit.Files = append(edit.Files, review.File(file))
 	}

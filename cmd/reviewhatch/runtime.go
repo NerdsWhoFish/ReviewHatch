@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -176,9 +177,11 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		AuthorizeScopedEdit: func(session review.Session, scope string, files []review.File) bool {
 			return authenticatedNativeHook(cfg, session) && authorizedScopedFiles(cfg, scope, files)
 		},
-		ReviewPathsAllowed: runtime.reviewPathsAllowed,
-		Check:              runtime.check,
-		Baseline:           runtime.baseline,
+		ReviewPathsAllowed:  runtime.reviewPathsAllowed,
+		Check:               runtime.check,
+		CaptureDeferredEdit: runtime.captureDeferredEdit,
+		CheckTurn:           runtime.checkTurn,
+		Baseline:            runtime.baseline,
 		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
 		},
@@ -239,22 +242,76 @@ func (r reviewRuntime) reviewPathsAllowed(session review.Session, scope string, 
 }
 
 func (r reviewRuntime) check(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
+	revision, err := r.captureEdit(ctx, session, item)
+	if err != nil {
+		return nil, err
+	}
+	return r.lintRevision(ctx, session, revision)
+}
+
+func (r reviewRuntime) captureDeferredEdit(ctx context.Context, session review.Session, item review.Review) error {
+	_, err := r.captureEdit(ctx, session, item)
+	return err
+}
+
+func (r reviewRuntime) captureEdit(ctx context.Context, session review.Session, item review.Review) (reviewtools.Revision, error) {
 	revision, err := toRevision(r.cfg, session, item)
 	if err != nil {
-		return nil, reviewtools.CheckFailure("workspace authorization", err)
+		return revision, reviewtools.CheckFailure("workspace authorization", err)
 	}
-	project := r.cfg.Project(session.Root)
-	if _, err := reviewtools.CaptureForReview(ctx, r.snapshotPath(item), revision, project.LanguageServers); err != nil {
-		return nil, reviewtools.CheckFailure("review snapshot", err)
+	_, err = reviewtools.CaptureForReview(ctx, r.snapshotPath(item), revision, r.cfg.Project(session.Root).LanguageServers)
+	if err != nil {
+		return revision, reviewtools.CheckFailure("review snapshot", err)
 	}
+	return revision, nil
+}
+
+func (r reviewRuntime) checkTurn(ctx context.Context, session review.Session, scopes map[string][]string) ([]review.Finding, error) {
+	var findings []review.Finding
+	var revisions []reviewtools.Revision
+	for _, scope := range slices.Sorted(maps.Keys(scopes)) {
+		item := review.Review{Scope: scope}
+		for _, path := range scopes[scope] {
+			item.Files = append(item.Files, review.File{Path: path})
+		}
+		if !r.reviewPathsAllowed(session, scope, item.Files) {
+			return nil, reviewtools.CheckFailure("workspace authorization", review.ErrForbidden)
+		}
+		revision, err := toRevision(r.cfg, session, item)
+		if err != nil {
+			return nil, reviewtools.CheckFailure("workspace authorization", err)
+		}
+		revision, err = reviewtools.ReadLintTargets(ctx, revision)
+		if err != nil {
+			return nil, reviewtools.CheckFailure("lint workspace preparation", err)
+		}
+		revisions = append(revisions, revision)
+	}
+	for _, revision := range revisions {
+		result, err := r.lintRevision(ctx, session, revision)
+		findings = append(findings, result...)
+		if err != nil {
+			return findings, err
+		}
+	}
+	for _, revision := range revisions {
+		if err := reviewtools.CheckBaseline(revision); err != nil {
+			return findings, reviewtools.CheckFailure("workspace changed during turn lint", err)
+		}
+	}
+	return findings, nil
+}
+
+func (r reviewRuntime) lintRevision(ctx context.Context, session review.Session, revision reviewtools.Revision) ([]review.Finding, error) {
 	var findings []reviewtools.Finding
+	var err error
 	if revision.FilesOnly {
 		findings, err = lintScopedEdit(ctx, r.cfg, session.Root, revision)
 		if err != nil {
 			err = reviewtools.CheckFailure("lint workspace preparation", err)
 		}
 	} else {
-		findings, err = reviewtools.LintScopedProject(ctx, revision, project.Linters)
+		findings, err = reviewtools.LintScopedProject(ctx, revision, r.cfg.Project(session.Root).Linters)
 	}
 	results := make([]review.Finding, 0, len(findings))
 	for _, finding := range findings {

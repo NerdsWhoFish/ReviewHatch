@@ -36,6 +36,7 @@ var (
 	prProgress        = []byte("pull-requests-v1")
 	prDiscussions     = []byte("pull-request-discussions-v2")
 	prInboxDismissals = []byte("pull-request-inbox-dismissals-v1")
+	pendingTurnLint   = []byte("pending-turn-lint-v1")
 
 	// Derived indexes. Every write to reviews or deliveries maintains them so
 	// the Inbox and delivery loop never decode file bodies or full history.
@@ -65,7 +66,7 @@ func openStore(directory string) (*bolt.DB, error) {
 		return nil, fmt.Errorf("open private review database: %w", err)
 	}
 	if err := db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{sessions, reviews, requests, deliveries, credentials, sessionKeys, queuedNotes, prProgress, prDiscussions, prInboxDismissals} {
+		for _, name := range [][]byte{sessions, reviews, requests, deliveries, credentials, sessionKeys, queuedNotes, prProgress, prDiscussions, prInboxDismissals, pendingTurnLint} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}

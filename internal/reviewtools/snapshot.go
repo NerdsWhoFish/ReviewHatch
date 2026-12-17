@@ -36,6 +36,7 @@ type Revision struct {
 	Root      string `json:"root"`
 	Files     []File `json:"files"`
 	FilesOnly bool   `json:"filesOnly,omitempty"`
+	LiveLint  bool   `json:"-"`
 }
 
 // Snapshot references immutable before and after trees on the agent host.
@@ -76,7 +77,7 @@ func captureAt(directory string, revision Revision, inputs *snapshotInputs) (*Sn
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	files, err := proposedFiles(revision.Files)
+	files, err := proposedFiles(revision.Files, revision.LiveLint)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +202,7 @@ func CheckBaseline(revision Revision) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	files, err := proposedFiles(revision.Files)
+	files, err := proposedFiles(revision.Files, revision.LiveLint)
 	if err != nil {
 		return err
 	}
@@ -236,13 +237,13 @@ func beneath(directory, name string) bool {
 	return err != nil || inside
 }
 
-func proposedFiles(input []File) (map[string]File, error) {
+func proposedFiles(input []File, allowMissing bool) (map[string]File, error) {
 	if len(input) == 0 || len(input) > 256 {
 		return nil, errors.New("a proposal must change between 1 and 256 files")
 	}
 	files := make(map[string]File, len(input))
 	for _, change := range input {
-		if !sourcePath(change.Path) || (change.Before == nil && change.After == nil) {
+		if !sourcePath(change.Path) || (!allowMissing && change.Before == nil && change.After == nil) {
 			return nil, errors.New("invalid proposed file")
 		}
 		if _, exists := files[change.Path]; exists {

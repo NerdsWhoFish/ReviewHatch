@@ -22,6 +22,7 @@ const (
 	PreToolUse         = "PreToolUse"
 	PostToolUse        = "PostToolUse"
 	PostToolUseFailure = "PostToolUseFailure"
+	PostToolBatch      = "PostToolBatch"
 	Stop               = "Stop"
 	Interrupt          = "Interrupt"
 
@@ -29,6 +30,7 @@ const (
 )
 
 type Event struct {
+	TurnLint       bool            `json:"-"`
 	Host           Host            `json:"-"`
 	Name           string          `json:"hook_event_name"`
 	SessionID      string          `json:"session_id"`
@@ -42,6 +44,9 @@ type Event struct {
 	ToolName       string          `json:"tool_name"`
 	ToolInput      json.RawMessage `json:"tool_input"`
 	StopHookActive bool            `json:"stop_hook_active"`
+	ToolCalls      []struct {
+		ToolName string `json:"tool_name"`
+	} `json:"tool_calls"`
 }
 
 func Decode(host Host, input io.Reader) (Event, error) {
@@ -89,6 +94,24 @@ func (event Event) IsNativeTaskUpdate() bool {
 
 func (event Event) IsClaudeQuestion() bool {
 	return event.Host == Claude && event.Name == PreToolUse && event.ToolName == "AskUserQuestion"
+}
+
+func (event Event) ChecksTurnLint() bool {
+	if !event.TurnLint {
+		return false
+	}
+	if event.Name == Stop {
+		return true
+	}
+	if event.Host == Claude && event.Name == PostToolBatch {
+		for _, call := range event.ToolCalls {
+			tool := Event{Host: Claude, Name: PostToolUse, ToolName: call.ToolName}
+			if tool.IsEdit() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // EditKey stays stable between the pre- and post-tool hooks.
@@ -156,6 +179,8 @@ func (event Event) CanDeliver() bool {
 		return true
 	case PostToolUseFailure:
 		return event.Host == Claude
+	case PostToolBatch:
+		return event.Host == Claude
 	case Stop:
 		return !event.StopHookActive
 	default:
@@ -165,6 +190,7 @@ func (event Event) CanDeliver() bool {
 
 type Response struct {
 	Deny                bool
+	ContinueTurn        bool
 	Feedback            string
 	ClaudeQuestionInput json.RawMessage
 }
@@ -186,6 +212,11 @@ type specificOutput struct {
 func Respond(w io.Writer, event Event, response Response) error {
 	output := hookOutput{}
 	switch {
+	case response.ContinueTurn:
+		if event.Name != Stop || response.Feedback == "" {
+			return errors.New("continuing a turn requires Stop hook feedback")
+		}
+		output.Decision, output.Reason = "block", response.Feedback
 	case response.Deny:
 		if event.Name != PreToolUse {
 			return errors.New("only a pre-tool hook can deny a tool call")
