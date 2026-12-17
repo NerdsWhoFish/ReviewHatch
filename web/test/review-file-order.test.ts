@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { buildReviewFileTree, reviewFilesInTreeOrder } from '../src/review-file-order.ts'
 
 test('review files follow the folder-first natural order of the tree', () => {

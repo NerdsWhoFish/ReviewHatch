@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { inboxGroups, sessionsWithInboxActivity } from '../src/inbox-data.ts'
 import type { Item, Session } from '../src/review-api.ts'
 

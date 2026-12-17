@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { chooseCommentRange, commentDisplayLocation, validCommentRange } from '../src/review-comment-range.ts'
 import type { Location } from '../src/review-api.ts'
 

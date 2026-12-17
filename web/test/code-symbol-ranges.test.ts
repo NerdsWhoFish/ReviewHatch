@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { codeSymbolRanges } from '../src/code-symbol-ranges.ts'
 
 test('symbol ranges keep UTF-16 columns and skip styled literals and comments', () => {

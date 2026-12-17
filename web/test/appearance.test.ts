@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { applyTheme, watchPendingReviews } from '../src/appearance.ts'
 
 test('only newly pending review IDs trigger a chime', () => {

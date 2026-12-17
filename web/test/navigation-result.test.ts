@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { editContext, editFiles, enabledActions, hoverBlocks, locations, outline, outlineKind } from '../src/navigation-result.ts'
 
 const range = { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } }

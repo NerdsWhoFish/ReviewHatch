@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { groupFindings } from '../src/review-findings.ts'
 
 test('groups lint findings by proposed line or fallback and deduplicates blocked reports', () => {
