@@ -31,9 +31,14 @@ func watchCodexQuestion(ctx context.Context, cfg config.Config, session review.S
 	if call.Async {
 		return watchCodexAsyncQuestion(ctx, cfg.Agent.CodexSocket, session, call, publish)
 	}
+	return watchCodexSyncQuestion(ctx, cfg.Agent.CodexSocket, session, call, publish)
+}
+
+func watchCodexSyncQuestion(ctx context.Context, socket string, session review.Session,
+	call review.NativeQuestionCall, publish review.PublishQuestion) (review.QuestionResolution, error) {
 	attach, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	client, err := connectCodex(attach, cfg.Agent.CodexSocket)
+	client, err := connectCodex(attach, socket)
 	if err != nil {
 		return review.QuestionResolution{}, err
 	}
@@ -42,18 +47,35 @@ func watchCodexQuestion(ctx context.Context, cfg config.Config, session review.S
 	if err != nil || thread.Status.Type != "active" {
 		return review.QuestionResolution{}, err
 	}
-	if err := client.call("thread/resume", map[string]any{"threadId": session.NativeID, "excludeTurns": true}, nil); err != nil {
+	var question *nativeCodexQuestion
+	err = client.resume(session.NativeID, func(message questionRPCMessage) {
+		if found, ok := matchNativeCodexQuestion(message, session.NativeID, call); ok && question == nil {
+			question = &found
+		}
+	})
+	if err != nil {
 		return review.QuestionResolution{}, err
 	}
-	id, prompts, err := readNativeCodexQuestion(attach, client.conn, session.NativeID, call)
-	if err != nil || len(prompts) == 0 {
-		return review.QuestionResolution{}, err
+	if question == nil {
+		// Unreplayed and completed means it was answered before we attached.
+		completed, err := completedCodexItems(client, session.NativeID, call)
+		if err != nil || len(completed) != 0 {
+			return review.QuestionResolution{}, err
+		}
+		found, err := readNativeCodexQuestion(attach, client.conn, session.NativeID, call)
+		if err != nil {
+			return review.QuestionResolution{}, err
+		}
+		question = &found
 	}
-	answers := publish(prompts)
+	if len(question.prompts) == 0 {
+		return review.QuestionResolution{}, nil
+	}
+	answers := publish(question.prompts)
 	if answers == nil {
 		return review.QuestionResolution{}, nil
 	}
-	return relayCodexQuestion(ctx, client.conn, session.NativeID, call.TurnID, id, answers)
+	return relayCodexQuestion(ctx, client.conn, session.NativeID, call.TurnID, question.id, answers)
 }
 
 func authenticatedCodexHook(cfg config.Config, session review.Session) bool {
@@ -79,38 +101,50 @@ func authenticatedNativeHook(cfg config.Config, session review.Session) bool {
 	return hmac.Equal([]byte(session.Credential), []byte(hex.EncodeToString(digest[:])))
 }
 
+// A nil prompts list means the question is secret and stays in Codex.
+type nativeCodexQuestion struct {
+	id      json.RawMessage
+	prompts []review.QuestionPrompt
+}
+
+func matchNativeCodexQuestion(message questionRPCMessage, thread string, call review.NativeQuestionCall) (nativeCodexQuestion, bool) {
+	if message.Method != "item/tool/requestUserInput" {
+		return nativeCodexQuestion{}, false
+	}
+	var input struct {
+		ThreadID  string `json:"threadId"`
+		TurnID    string `json:"turnId"`
+		ItemID    string `json:"itemId"`
+		Questions []struct {
+			review.QuestionPrompt
+			IsSecret bool `json:"isSecret"`
+		} `json:"questions"`
+	}
+	if json.Unmarshal(message.Params, &input) != nil || input.ThreadID != thread ||
+		input.TurnID != call.TurnID || input.ItemID != call.ToolUseID ||
+		len(message.ID) == 0 || bytes.Equal(message.ID, []byte("null")) {
+		return nativeCodexQuestion{}, false
+	}
+	prompts := make([]review.QuestionPrompt, 0, len(input.Questions))
+	for _, question := range input.Questions {
+		if question.IsSecret {
+			return nativeCodexQuestion{id: message.ID}, true
+		}
+		prompts = append(prompts, question.QuestionPrompt)
+	}
+	return nativeCodexQuestion{id: message.ID, prompts: prompts}, true
+}
+
 func readNativeCodexQuestion(ctx context.Context, conn *websocket.Conn, thread string,
-	call review.NativeQuestionCall) (json.RawMessage, []review.QuestionPrompt, error) {
+	call review.NativeQuestionCall) (nativeCodexQuestion, error) {
 	for {
 		var message questionRPCMessage
 		if err := wsjson.Read(ctx, conn, &message); err != nil {
-			return nil, nil, err
+			return nativeCodexQuestion{}, err
 		}
-		if message.Method != "item/tool/requestUserInput" {
-			continue
+		if question, ok := matchNativeCodexQuestion(message, thread, call); ok {
+			return question, nil
 		}
-		var input struct {
-			ThreadID  string `json:"threadId"`
-			TurnID    string `json:"turnId"`
-			ItemID    string `json:"itemId"`
-			Questions []struct {
-				review.QuestionPrompt
-				IsSecret bool `json:"isSecret"`
-			} `json:"questions"`
-		}
-		if json.Unmarshal(message.Params, &input) != nil || input.ThreadID != thread ||
-			input.TurnID != call.TurnID || input.ItemID != call.ToolUseID ||
-			len(message.ID) == 0 || bytes.Equal(message.ID, []byte("null")) {
-			continue
-		}
-		prompts := make([]review.QuestionPrompt, 0, len(input.Questions))
-		for _, question := range input.Questions {
-			if question.IsSecret {
-				return nil, nil, nil
-			}
-			prompts = append(prompts, question.QuestionPrompt)
-		}
-		return message.ID, prompts, nil
 	}
 }
 

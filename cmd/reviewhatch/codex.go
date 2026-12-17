@@ -178,6 +178,14 @@ func codexTitle(ctx context.Context, socket string, session review.Session) (str
 	return name, nil
 }
 
+// resume subscribes to a thread. Codex replays the thread's pending server
+// requests before it answers, so observe is the only place to catch them.
+func (c *codexRPC) resume(threadID string, observe func(questionRPCMessage)) error {
+	c.observe = observe
+	defer func() { c.observe = nil }()
+	return c.call("thread/resume", map[string]any{"threadId": threadID, "excludeTurns": true}, nil)
+}
+
 func queueCodexFeedback(client *codexRPC, session review.Session, feedback review.Feedback) string {
 	thread, err := client.readThread(session)
 	if errors.Is(err, errCodexThreadMismatch) {
@@ -207,7 +215,7 @@ func queueCodexFeedback(client *codexRPC, session review.Session, feedback revie
 		return "uncertain"
 	}
 	if thread.Status.Type == "notLoaded" {
-		if client.call("thread/resume", map[string]any{"threadId": session.NativeID, "excludeTurns": true}, nil) != nil {
+		if client.resume(session.NativeID, nil) != nil {
 			return "uncertain"
 		}
 	}

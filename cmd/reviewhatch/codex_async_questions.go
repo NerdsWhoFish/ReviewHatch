@@ -100,12 +100,15 @@ func (q *codexAsyncQuestion) collectReplies(text string) {
 		}
 		replies = []codexAsyncReply{reply}
 	}
-	for i := range 8 {
-		for _, reply := range replies {
-			if reply.QuestionItemID == asyncQuestionItemID(q.call.ToolUseID, i) {
-				q.replies[strconv.Itoa(i)] = reply.Answer
-			}
+	for _, reply := range replies {
+		var parts []json.RawMessage
+		var index int
+		if json.Unmarshal([]byte(reply.QuestionItemID), &parts) != nil || len(parts) != 3 ||
+			json.Unmarshal(parts[2], &index) != nil || index < 0 ||
+			reply.QuestionItemID != asyncQuestionItemID(q.call.ToolUseID, index) {
+			continue
 		}
+		q.replies[strconv.Itoa(index)] = reply.Answer
 	}
 }
 
@@ -137,35 +140,48 @@ func (q *codexAsyncQuestion) complete(prompts []review.QuestionPrompt) bool {
 	return true
 }
 
+type codexSavedItem struct {
+	TurnID      string         `json:"turnId"`
+	Item        codexAsyncItem `json:"item"`
+	CompletedAt *int64         `json:"completedAtMs"`
+}
+
+// completedCodexItems recovers a question whose events passed before the
+// watcher subscribed. Older app servers reject the method, which reads as none.
+func completedCodexItems(client *codexRPC, threadID string, call review.NativeQuestionCall) ([]codexSavedItem, error) {
+	var saved struct {
+		Data []codexSavedItem `json:"data"`
+	}
+	err := client.call("thread/items/read", map[string]any{
+		"threadId": threadID, "turnId": call.TurnID, "itemIds": []string{call.ToolUseID},
+	}, &saved)
+	var rejected *codexRPCError
+	if err != nil && !errors.As(err, &rejected) {
+		return nil, err
+	}
+	completed := saved.Data[:0]
+	for _, entry := range saved.Data {
+		if entry.CompletedAt != nil {
+			completed = append(completed, entry)
+		}
+	}
+	return completed, nil
+}
+
 func (q *codexAsyncQuestion) attach(client *codexRPC, session review.Session) error {
 	if _, err := client.readThread(session); err != nil {
 		return err
 	}
-	client.observe = q.observe
-	defer func() { client.observe = nil }()
-	if err := client.call("thread/resume", map[string]any{"threadId": q.threadID, "excludeTurns": true}, nil); err != nil {
+	if err := client.resume(q.threadID, q.observe); err != nil {
 		return err
 	}
 	if q.item == nil && !q.closed {
-		// The pre-tool hook can finish before the app-server subscription is ready.
-		var saved struct {
-			Data []struct {
-				TurnID      string         `json:"turnId"`
-				Item        codexAsyncItem `json:"item"`
-				CompletedAt *int64         `json:"completedAtMs"`
-			} `json:"data"`
-		}
-		err := client.call("thread/items/read", map[string]any{
-			"threadId": q.threadID, "turnId": q.call.TurnID, "itemIds": []string{q.call.ToolUseID},
-		}, &saved)
-		var rejected *codexRPCError
-		if err != nil && !errors.As(err, &rejected) {
+		saved, err := completedCodexItems(client, q.threadID, q.call)
+		if err != nil {
 			return err
 		}
-		for _, entry := range saved.Data {
-			if entry.CompletedAt != nil {
-				q.takeItem(entry.TurnID, entry.Item)
-			}
+		for _, entry := range saved {
+			q.takeItem(entry.TurnID, entry.Item)
 		}
 	}
 	for q.item == nil && !q.closed {
