@@ -59,6 +59,8 @@ var (
 	ErrUnauthorized = errors.New("GitHub pull request is unavailable or the repository is not authorized")
 	ErrPrivate      = errors.New("private GitHub repository is not authorized")
 	ErrChanged      = errors.New("GitHub pull request changed while it was loading; retry the import")
+	ErrRateLimited  = errors.New("GitHub API rate limit reached; sign in with gh auth login or retry after the limit resets")
+	ErrTimedOut     = errors.New("GitHub pull request took too long to load; retry the import")
 	errIncomplete   = errors.New("GitHub returned incomplete pull request data")
 	errTooLarge     = errors.New("GitHub response exceeds the supported size limit")
 	ownerPattern    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)

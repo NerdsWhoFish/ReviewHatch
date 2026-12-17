@@ -136,6 +136,14 @@ func (c *Client) Load(ctx context.Context, rawURL string, allowPrivate func(Ref)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	revision, err := c.load(ctx, ref, allowPrivate)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return Revision{}, ErrTimedOut
+	}
+	return revision, err
+}
+
+func (c *Client) load(ctx context.Context, ref Ref, allowPrivate func(Ref) bool) (Revision, error) {
 	token := c.credential(ctx)
 	meta, err := c.metadata(ctx, token, ref, allowPrivate)
 	if err != nil {

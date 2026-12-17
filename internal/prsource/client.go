@@ -112,6 +112,11 @@ func (c *Client) json(ctx context.Context, token, operation, endpoint string, in
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
 		return nil, ErrUnauthorized
 	}
+	if (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
+		(resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "") {
+		span.SetAttributes(attribute.Bool("reviewhatch.github.rate_limited", true))
+		return nil, ErrRateLimited
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, responseStatus(resp.StatusCode)
 	}
