@@ -272,14 +272,18 @@ func TestPreviewRejectsEscapesAndAmbiguousOperations(t *testing.T) {
 
 func TestPatchRejectsOneFileNamedTwoWays(t *testing.T) {
 	root := t.TempDir()
-	const composed, decomposed = "caf\u00e9.txt", "cafe\u0301.txt"
-	writeBaseline(t, root, composed, "one\n")
+	const composed, decomposed, upper = "caf\u00e9.txt", "cafe\u0301.txt", "CAF\u00c9.txt"
+	// A case-sensitive filesystem needs each spelling to exist before the
+	// preview reaches the duplicate-path check.
+	for _, name := range []string{composed, decomposed, upper} {
+		writeBaseline(t, root, name, "one\n")
+	}
 	update := func(name, from, to string) string {
 		return "*** Update File: " + name + "\n@@\n-" + from + "\n+" + to + "\n"
 	}
 	for _, body := range []string{
 		update(composed, "one", "two") + update(decomposed, "one", "three"),
-		update(composed, "one", "two") + update("CAF\u00c9.txt", "one", "three"),
+		update(composed, "one", "two") + update(upper, "one", "three"),
 		"*** Add File: new\u00e9\n+x\n*** Add File: newe\u0301\n+y\n",
 	} {
 		event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": "*** Begin Patch\n" + body + "*** End Patch"})
