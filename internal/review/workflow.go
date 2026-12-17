@@ -464,7 +464,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		result.FeedbackID = selected.ID
 		if reserveFeedback {
 			selected.ReservedUntil = time.Now().UTC().Add(30 * time.Second)
-			return put(tx, deliveries, selected.ID, selected)
+			return storeDelivery(tx, selected)
 		}
 		return nil
 	})

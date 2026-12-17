@@ -36,6 +36,12 @@ var (
 	prProgress        = []byte("pull-requests-v1")
 	prDiscussions     = []byte("pull-request-discussions-v2")
 	prInboxDismissals = []byte("pull-request-inbox-dismissals-v1")
+
+	// Derived indexes. Every write to reviews or deliveries maintains them so
+	// the Inbox and delivery loop never decode file bodies or full history.
+	reviewSummaries = []byte("review-summaries-v1")
+	activeReviews   = []byte("active-reviews-v1")
+	openDeliveries  = []byte("open-deliveries-v1")
 )
 
 func openStore(directory string) (*bolt.DB, error) {
@@ -64,12 +70,60 @@ func openStore(directory string) (*bolt.DB, error) {
 				return err
 			}
 		}
-		return initializeDetachedApprovals(tx)
+		if err := initializeDetachedApprovals(tx); err != nil {
+			return err
+		}
+		return initializeIndexes(tx)
 	}); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return db, nil
+}
+
+// reviewIndex is the Inbox projection of a review: everything the list view
+// and PR grouping need, without file contents, annotations, or findings.
+type reviewIndex struct {
+	Summary
+	PullRequest *PullRequest `json:"pullRequest,omitempty"`
+}
+
+func activeReview(status string) bool {
+	return status == Linting || status == Pending || status == Released
+}
+
+func indexReview(tx *bolt.Tx, item storedReview) error {
+	if err := put(tx, reviewSummaries, item.ID, reviewIndex{Summary: inboxSummary(item.Review), PullRequest: item.PullRequest}); err != nil {
+		return err
+	}
+	if activeReview(item.Status) {
+		return tx.Bucket(activeReviews).Put([]byte(item.ID), []byte{})
+	}
+	return tx.Bucket(activeReviews).Delete([]byte(item.ID))
+}
+
+func indexDelivery(tx *bolt.Tx, item Delivery) error {
+	if openDelivery(item) {
+		return tx.Bucket(openDeliveries).Put([]byte(item.ID), []byte{})
+	}
+	return tx.Bucket(openDeliveries).Delete([]byte(item.ID))
+}
+
+// initializeIndexes builds the derived buckets once, in the same transaction
+// that creates them, so an interrupted upgrade leaves no partial index.
+func initializeIndexes(tx *bolt.Tx) error {
+	if tx.Bucket(reviewSummaries) != nil {
+		return nil
+	}
+	for _, name := range [][]byte{reviewSummaries, activeReviews, openDeliveries} {
+		if _, err := tx.CreateBucketIfNotExists(name); err != nil {
+			return err
+		}
+	}
+	if err := each(tx, reviews, func(item storedReview) error { return indexReview(tx, item) }); err != nil {
+		return err
+	}
+	return each(tx, deliveries, func(item Delivery) error { return indexDelivery(tx, item) })
 }
 
 func get[T any](tx *bolt.Tx, bucket []byte, key string) (T, error) {

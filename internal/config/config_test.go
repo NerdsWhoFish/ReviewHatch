@@ -117,6 +117,8 @@ func TestLoadRejectsInvalidConfigWithoutEchoingValues(t *testing.T) {
 		"public-ip": {"listen:\n  address: 8.8.8.8\n", "listen.address"},
 		"limit-low": {"inbox:\n  recent_activity_limit: -1\n", "inbox.recent_activity_limit"},
 		"limit-big": {"inbox:\n  recent_activity_limit: 1001\n", "inbox.recent_activity_limit"},
+		"keep-low":  {"inbox:\n  history_retention_days: -1\n", "inbox.history_retention_days"},
+		"keep-big":  {"inbox:\n  history_retention_days: 3651\n", "inbox.history_retention_days"},
 		"origin":    {"remote:\n  origin: https://private-secret@host/\n", "remote.origin"},
 		"profile":   {"linters:\n  - name: lint\n    command: [private-secret]\n    files: ['*.go']\n", "linters"},
 		"document":  {"listen: {}\n---\nlisten: {}\n", "one YAML document"},

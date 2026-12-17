@@ -38,7 +38,16 @@ func queueFeedback(tx *bolt.Tx, item *Review, event string, comments []Comment) 
 	delivery := Delivery{ID: rand.Text(), SessionID: item.SessionID, ReviewID: item.ID,
 		Event: event, State: deliveryPending, Comments: comments, CreatedAt: time.Now().UTC()}
 	item.DeliveryStatus = deliveryPending
-	return put(tx, deliveries, delivery.ID, delivery)
+	return storeDelivery(tx, delivery)
+}
+
+// storeDelivery is the only way to write a delivery record; it keeps the
+// open-delivery index in step with the record's state.
+func storeDelivery(tx *bolt.Tx, delivery Delivery) error {
+	if err := put(tx, deliveries, delivery.ID, delivery); err != nil {
+		return err
+	}
+	return indexDelivery(tx, delivery)
 }
 
 // openDelivery reports whether a delivery can still change without an agent
@@ -51,13 +60,31 @@ func openDelivery(d Delivery) bool {
 	return false
 }
 
+// eachOpenDelivery visits indexed open deliveries. It rechecks each record's
+// state so a stale index entry can only cost a lookup, never a wrong result.
 func eachOpenDelivery(tx *bolt.Tx, visit func(Delivery) error) error {
-	return each(tx, deliveries, func(item Delivery) error {
-		if !openDelivery(item) {
-			return nil
+	var ids []string
+	if err := tx.Bucket(openDeliveries).ForEach(func(key, _ []byte) error {
+		ids = append(ids, string(key))
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		item, err := get[Delivery](tx, deliveries, id)
+		if errors.Is(err, errMissing) {
+			continue
 		}
-		return visit(item)
-	})
+		if err != nil {
+			return err
+		}
+		if openDelivery(item) {
+			if err := visit(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // hasWaiter is safe to call inside a storage transaction: s.mu is only ever
@@ -237,7 +264,7 @@ func (s *Service) AckFeedback(session Session, id, state string) error {
 }
 
 func saveDelivery(tx *bolt.Tx, delivery Delivery) error {
-	if err := put(tx, deliveries, delivery.ID, delivery); err != nil {
+	if err := storeDelivery(tx, delivery); err != nil {
 		return err
 	}
 	review, err := get[storedReview](tx, reviews, delivery.ReviewID)
@@ -246,7 +273,7 @@ func saveDelivery(tx *bolt.Tx, delivery Delivery) error {
 	}
 	review.DeliveryStatus = delivery.State
 	if delivery.State == deliveryExpired {
-		return put(tx, reviews, review.ID, review)
+		return storeReview(tx, review)
 	}
 	return saveReview(tx, review)
 }
@@ -256,12 +283,17 @@ type WakeFunc func(context.Context, Session, Feedback) string
 func (s *Service) Deliver(ctx context.Context, wake WakeFunc) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	pruned := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
 			s.deliverNext(ctx, wake)
+			if now.Sub(pruned) >= pruneInterval {
+				pruned = now
+				_, _ = s.PruneHistory(ctx, now)
+			}
 		}
 	}
 }
@@ -424,7 +456,7 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 		if !rendered {
 			current.ClaimedAt = now.UTC().Add(5 * time.Second)
 			current.Attempt = max(current.Attempt, 1)
-			return put(tx, deliveries, current.ID, current)
+			return storeDelivery(tx, current)
 		}
 		current.State, current.ClaimedAt = deliveryWaking, now.UTC()
 		current.Attempt++

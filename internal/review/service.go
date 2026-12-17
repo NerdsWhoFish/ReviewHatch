@@ -39,7 +39,10 @@ type Operations struct {
 	AnalyzePR           func(context.Context, prsource.Revision, func(string, AdvisoryToolsResult))
 	AuthorizePrivatePR  func(string, string) bool
 	RecentActivityLimit *int
-	ReviewSound         *bool
+	// HistoryRetentionDays bounds finished review history. Nil uses the
+	// default; zero keeps history forever.
+	HistoryRetentionDays *int
+	ReviewSound          *bool
 	WrapLines           *bool
 	ReviewWrapLines     func(Session, Review) *bool
 	Theme               ThemeSettings
@@ -130,6 +133,8 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Retention failures are logged and retried by the maintenance loop.
+	_, _ = s.PruneHistory(context.Background(), time.Now())
 	if ops.WatchQuestion != nil {
 		s.questions = newLiveQuestions()
 	}
@@ -150,11 +155,38 @@ func (s *Service) Close() error {
 	return s.db.Close()
 }
 
+// eachActiveReview decodes only reviews that are linting, pending, or
+// released, so startup and maintenance cost does not grow with history.
+func eachActiveReview(tx *bolt.Tx, visit func(storedReview) error) error {
+	var ids []string
+	if err := tx.Bucket(activeReviews).ForEach(func(key, _ []byte) error {
+		ids = append(ids, string(key))
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		item, err := get[storedReview](tx, reviews, id)
+		if errors.Is(err, errMissing) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if activeReview(item.Status) {
+			if err := visit(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) recover() error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		var interrupted []storedReview
 		var detachedPRs []storedReview
-		if err := each(tx, reviews, func(item storedReview) error {
+		if err := eachActiveReview(tx, func(item storedReview) error {
 			if item.Kind == GitHubPR {
 				if item.Status == Pending && item.Detached {
 					detachedPRs = append(detachedPRs, item)
@@ -183,7 +215,7 @@ func (s *Service) recover() error {
 			if item.Reason == detachedReviewReason {
 				item.Reason = ""
 			}
-			if err := put(tx, reviews, item.ID, item); err != nil {
+			if err := storeReview(tx, item); err != nil {
 				return err
 			}
 		}
@@ -439,7 +471,16 @@ func (s *Service) changed() {
 
 func saveReview(tx *bolt.Tx, item storedReview) error {
 	item.UpdatedAt = time.Now().UTC()
-	return put(tx, reviews, item.ID, item)
+	return storeReview(tx, item)
+}
+
+// storeReview is the only way to write a review record; it keeps the
+// summary and active indexes in step with the full record.
+func storeReview(tx *bolt.Tx, item storedReview) error {
+	if err := put(tx, reviews, item.ID, item); err != nil {
+		return err
+	}
+	return indexReview(tx, item)
 }
 
 func validatePath(path string) bool {

@@ -109,16 +109,16 @@ func (s *Service) Inbox() (Inbox, error) {
 				view.SessionAliases[id] = member.primary
 			}
 		}
-		return each(tx, reviews, func(item storedReview) error {
-			if item.Status == Linting || !s.prReviewAllowed(item.Review) {
+		return each(tx, reviewSummaries, func(item reviewIndex) error {
+			pr := item.PullRequest
+			if item.Status == Linting || !s.prReviewAllowed(Review{PullRequest: pr}) {
 				return nil
 			}
-			pr := item.PullRequest
 			thread := membership[item.SessionID].thread
 			if pr != nil && (prInboxDismissed(tx, thread, pr) || item.Status == Dismissed) {
 				return nil
 			}
-			summary := project(inboxSummary(item.Review))
+			summary := project(item.Summary)
 			withActivity[summary.SessionID] = true
 			if pr != nil {
 				if !hidden[summary.SessionID] || activeInInbox(summary.Status) {
