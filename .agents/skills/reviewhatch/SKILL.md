@@ -5,7 +5,9 @@ description: Use ReviewHatch to describe the current work, send native agent que
 
 # ReviewHatch
 
-ReviewHatch routes work to the Inbox for the current agent session. Use the configured native file tools for edits so the broker can preview, check, and route them.
+ReviewHatch routes work to the Inbox for the current agent session. Use the configured native file tools for edits so the broker can preview, check, and route them. In Claude Code, change a notebook by writing the complete `.ipynb` file with `Write`; ReviewHatch denies `NotebookEdit` because it cannot preview that tool's output.
+
+If a denial says ReviewHatch is restarting or unreachable, the hooks already waited about 30 seconds. Wait a few seconds and retry the same edit before reporting a problem. Other denials name the failing stage or check; address that cause instead of retrying unchanged.
 
 ## Maintain the session description
 
