@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -38,6 +39,9 @@ type NavigationRequest struct {
 type NavigationResult struct {
 	Actions []string        `json:"actions"`
 	Result  json.RawMessage `json:"result"`
+	// Omitted counts result locations outside the review snapshot, such as
+	// standard library definitions, that were left out of Result.
+	Omitted int `json:"omitted,omitempty"`
 }
 
 type lspAction struct {
@@ -102,12 +106,14 @@ func (n *Navigator) NavigateProject(parent context.Context, snapshot *Snapshot, 
 		return empty, err
 	}
 
-	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
-	defer cancel()
 	workspace := languageWorkspace{
 		tree: tree, root: projectRoot(tree, request.Path, profile.RootMarkers), profile: profile.Name, project: project,
 	}
-	return n.run(ctx, workspace, *profile, func(session *languageSession) (NavigationResult, error) {
+	action := request.Action
+	if !slices.ContainsFunc(lspActions, func(known lspAction) bool { return known.name == action }) {
+		action = "capabilities"
+	}
+	return n.dispatch(parent, workspace, *profile, action, func(ctx context.Context, session *languageSession) (NavigationResult, error) {
 		return session.navigate(ctx, snapshot, tree, string(source), request, params, atSymbol)
 	})
 }
@@ -153,7 +159,7 @@ func (s *languageSession) navigate(ctx context.Context, snapshot *Snapshot, tree
 			return empty, err
 		}
 	}
-	empty.Result, err = sanitizeNavigation(tree, response)
+	empty.Result, empty.Omitted, err = sanitizeNavigation(tree, response)
 	if request.Action != "documentSymbol" && request.Action != "codeAction" &&
 		(errors.Is(err, ErrNavigationLocation) || err == nil && emptyNavigationResult(empty.Result)) {
 		if snapshot.NavigationLimited() {
@@ -318,10 +324,13 @@ func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, ro
 		responses: make(chan rpcMessage, 1), readDone: make(chan struct{}),
 	}
 	go client.read(bufio.NewReader(output))
+	// Wait closes this end of the stdout pipe once the server exits, which
+	// unblocks the reader even when a descendant outside the process group
+	// still holds the write end. Draining readDone first would hang on it.
 	closeServer := func() {
 		_ = command.Cancel()
-		<-client.readDone
 		_ = command.Wait()
+		<-client.readDone
 		cleanup()
 	}
 	return client, closeServer, nil
@@ -571,23 +580,54 @@ func readMessage(reader *bufio.Reader) (rpcMessage, error) {
 	return message, nil
 }
 
-func sanitizeNavigation(tree string, raw json.RawMessage) (json.RawMessage, error) {
+// Out-of-snapshot locations are dropped from lists, but an out-of-snapshot
+// workspace edit fails whole because a partial preview would misrepresent it.
+func sanitizeNavigation(tree string, raw json.RawMessage) (json.RawMessage, int, error) {
 	if len(raw) > toolOutputLimit {
-		return nil, errors.New("language server result exceeds the output limit")
+		return nil, 0, errors.New("language server result exceeds the output limit")
 	}
 	var result any
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, errors.New("language server response is not valid JSON")
+		return nil, 0, errors.New("language server response is not valid JSON")
 	}
-	if err := filterLocations(tree, result, 0); err != nil {
-		return nil, err
+	filter := newNavigationFilter(tree)
+	result, err := filter.clean(result, 0)
+	if err != nil {
+		return nil, 0, err
 	}
-	return json.Marshal(result)
+	if list, ok := result.([]any); ok && len(list) == 0 && filter.omitted > 0 {
+		return nil, filter.omitted, ErrNavigationLocation
+	}
+	encoded, err := json.Marshal(result)
+	return encoded, filter.omitted, err
 }
 
-func filterLocations(tree string, value any, depth int) error {
+type navigationFilter struct {
+	tree    string
+	scrub   *strings.Replacer
+	omitted int
+}
+
+// Hover and detail text can quote absolute host paths. Snapshot paths
+// become relative and the home directory becomes ~.
+func newNavigationFilter(tree string) *navigationFilter {
+	var replacements []string
+	prefixes := []string{tree}
+	if resolved, err := filepath.EvalSymlinks(tree); err == nil && resolved != tree {
+		prefixes = append(prefixes, resolved)
+	}
+	for _, prefix := range prefixes {
+		replacements = append(replacements, sourceURI(prefix)+"/", "", prefix+string(filepath.Separator), "")
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) && home != string(filepath.Separator) {
+		replacements = append(replacements, sourceURI(home), "file://~", home, "~")
+	}
+	return &navigationFilter{tree: tree, scrub: strings.NewReplacer(replacements...)}
+}
+
+func (f *navigationFilter) clean(value any, depth int) (any, error) {
 	if depth > 48 {
-		return errors.New("language server response is too deeply nested")
+		return nil, errors.New("language server response is too deeply nested")
 	}
 	switch item := value.(type) {
 	case map[string]any:
@@ -596,41 +636,84 @@ func filterLocations(tree string, value any, depth int) error {
 		for key, child := range item {
 			switch key {
 			case "uri", "targetUri", "oldUri", "newUri":
-				uri, ok := child.(string)
-				if !ok || !strings.HasPrefix(uri, "file://") {
-					return errors.New("language server returned a non-file location")
-				}
-				file, err := toolPath(tree, tree, uri)
+				file, err := f.location(child)
 				if err != nil {
-					return ErrNavigationLocation
+					return nil, err
 				}
 				item[key] = file
 			case "changes":
 				changes, ok := child.(map[string]any)
 				if !ok {
-					return errors.New("invalid workspace edit")
+					return nil, errors.New("invalid workspace edit")
 				}
 				paths := make(map[string]any, len(changes))
 				for uri, edits := range changes {
-					file, err := toolPath(tree, tree, uri)
+					file, err := toolPath(f.tree, f.tree, uri)
 					if err != nil {
-						return err
+						return nil, err
 					}
-					paths[file] = edits
+					if paths[file], err = f.clean(edits, depth+1); err != nil {
+						return nil, err
+					}
 				}
 				item[key] = paths
 			default:
-				if err := filterLocations(tree, child, depth+1); err != nil {
-					return err
+				cleaned, err := f.clean(child, depth+1)
+				if err != nil {
+					return nil, err
 				}
+				item[key] = cleaned
 			}
 		}
+		return item, nil
 	case []any:
+		kept := item[:0]
 		for _, child := range item {
-			if err := filterLocations(tree, child, depth+1); err != nil {
-				return err
+			if f.outsideLocation(child) {
+				f.omitted++
+				continue
 			}
+			cleaned, err := f.clean(child, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			kept = append(kept, cleaned)
+		}
+		return kept, nil
+	case string:
+		return f.scrub.Replace(item), nil
+	}
+	return value, nil
+}
+
+func (f *navigationFilter) location(value any) (string, error) {
+	uri, ok := value.(string)
+	if !ok || !strings.HasPrefix(uri, "file://") {
+		return "", errors.New("language server returned a non-file location")
+	}
+	file, err := toolPath(f.tree, f.tree, uri)
+	if err != nil {
+		return "", ErrNavigationLocation
+	}
+	return file, nil
+}
+
+// outsideLocation reports a Location or LocationLink list entry that points
+// outside the snapshot.
+func (f *navigationFilter) outsideLocation(value any) bool {
+	item, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	uri, found := item["targetUri"]
+	if !found {
+		if _, ranged := item["range"]; !ranged {
+			return false
+		}
+		if uri, found = item["uri"]; !found {
+			return false
 		}
 	}
-	return nil
+	_, err := f.location(uri)
+	return err != nil
 }

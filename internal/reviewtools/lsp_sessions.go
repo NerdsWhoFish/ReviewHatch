@@ -2,17 +2,26 @@ package reviewtools
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
 
 const (
 	languageServerLimit = 2
 	languageServerIdle  = 2 * time.Minute
+	languageServerWait  = 30 * time.Second
+	// A request past its deadline is cancelled through LSP first. Only a
+	// server that has not answered by the end of this grace period is
+	// discarded, so a slow first load is not thrown away and restarted.
+	languageServerGrace = 5 * time.Second
 )
+
+var ErrNavigationBusy = errors.New("language servers are busy with other reviews")
 
 // Navigator owns the isolated language servers for one broker configuration.
 type Navigator struct {
@@ -23,8 +32,11 @@ type Navigator struct {
 	sessions map[languageWorkspace]*languageSession
 	changed  chan struct{}
 	idle     time.Duration
+	wait     time.Duration
+	grace    time.Duration
 	closed   bool
 	active   sync.WaitGroup
+	stopping sync.WaitGroup
 }
 
 type languageWorkspace struct {
@@ -49,10 +61,12 @@ func NewNavigator(profiles []LSPProfile) *Navigator {
 	return &Navigator{
 		profiles: profiles, configErr: ValidateProfiles(nil, profiles),
 		sessions: make(map[languageWorkspace]*languageSession),
-		changed:  make(chan struct{}), idle: languageServerIdle,
+		changed:  make(chan struct{}), idle: languageServerIdle, wait: languageServerWait, grace: languageServerGrace,
 	}
 }
 
+// Close stops idle sessions, cancels busy ones, and waits for every server
+// process to exit.
 func (n *Navigator) Close() {
 	n.mu.Lock()
 	if !n.closed {
@@ -60,46 +74,61 @@ func (n *Navigator) Close() {
 		for workspace, session := range n.sessions {
 			session.cancel()
 			if !session.busy {
-				n.remove(workspace, session)
+				n.detach(workspace, session)
 			}
 		}
 		n.signal()
 	}
 	n.mu.Unlock()
 	n.active.Wait()
+	n.stopping.Wait()
 }
 
-func (n *Navigator) run(
-	ctx context.Context, workspace languageWorkspace, profile LSPProfile,
-	request func(*languageSession) (NavigationResult, error),
+func (n *Navigator) dispatch(
+	parent context.Context, workspace languageWorkspace, profile LSPProfile, action string,
+	request func(context.Context, *languageSession) (NavigationResult, error),
 ) (NavigationResult, error) {
-	session, err := n.acquire(ctx, workspace)
+	span := trace.SpanFromContext(parent)
+	tracer := span.TracerProvider().Tracer(telemetryScope)
+	waitCtx, waitSpan := tracer.Start(parent, "review.navigation.wait")
+	waitCtx, cancelWait := context.WithTimeout(waitCtx, n.wait)
+	waitStart := time.Now()
+	session, err := n.acquire(waitCtx, workspace)
+	cancelWait()
+	span.SetAttributes(attribute.Int64("reviewhatch.navigation.wait_ms", time.Since(waitStart).Milliseconds()))
+	if err != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		err = ErrNavigationBusy
+	}
+	endPhase(waitSpan, err)
 	if err != nil {
 		return NavigationResult{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		n.release(workspace, session)
-		return NavigationResult{}, err
-	}
-	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.navigation.warm", session.client != nil))
+	span.SetAttributes(attribute.Bool("reviewhatch.navigation.warm", session.client != nil))
 
+	// The deadline starts once this request owns the session, so waiting
+	// behind other reviews does not shorten a cold start.
+	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
 	type reply struct {
 		result NavigationResult
 		err    error
 	}
 	finished := make(chan reply, 1)
-	// An abandoned browser request stops waiting immediately. Its bounded
-	// exchange can finish so a healthy server keeps its workspace state.
-	deadline, _ := ctx.Deadline()
+	// An abandoned or expired request is cancelled through LSP and stops
+	// waiting immediately. Its bounded exchange can finish so a healthy server
+	// keeps its workspace state.
 	go func() {
+		defer cancel()
 		defer n.release(workspace, session)
-		timer := time.AfterFunc(time.Until(deadline), session.cancel)
-		err := session.start(workspace, profile)
+		discard := time.AfterFunc(toolTimeout(profile.TimeoutSeconds)+n.grace, session.cancel)
+		err := session.start(ctx, workspace, profile)
 		var result NavigationResult
 		if err == nil {
-			result, err = request(session)
+			requestCtx, requestSpan := tracer.Start(ctx, "review.lsp.request",
+				trace.WithAttributes(attribute.String("reviewhatch.navigation.action", action)))
+			result, err = request(requestCtx, session)
+			endPhase(requestSpan, err)
 		}
-		if !timer.Stop() {
+		if !discard.Stop() {
 			session.cancel()
 			err = context.DeadlineExceeded
 		}
@@ -126,7 +155,7 @@ func (n *Navigator) acquire(ctx context.Context, workspace languageWorkspace) (*
 		session := n.sessions[workspace]
 		if session == nil || !session.busy {
 			if session != nil && session.ctx.Err() != nil {
-				n.remove(workspace, session)
+				n.detach(workspace, session)
 				session = nil
 			}
 			if session == nil && len(n.sessions) == languageServerLimit {
@@ -164,7 +193,7 @@ func (n *Navigator) release(workspace languageWorkspace, session *languageSessio
 	defer n.active.Done()
 	session.busy = false
 	if session.ctx.Err() != nil {
-		n.remove(workspace, session)
+		n.detach(workspace, session)
 	} else {
 		session.idleSince = time.Now()
 		var timer *time.Timer
@@ -172,7 +201,7 @@ func (n *Navigator) release(workspace languageWorkspace, session *languageSessio
 			n.mu.Lock()
 			defer n.mu.Unlock()
 			if session.idleTimer == timer {
-				n.remove(workspace, session)
+				n.detach(workspace, session)
 				n.signal()
 			}
 		})
@@ -191,20 +220,30 @@ func (n *Navigator) evictIdle() {
 		}
 	}
 	if idle != nil {
-		n.remove(oldest, idle)
+		n.detach(oldest, idle)
 	}
 }
 
-func (n *Navigator) remove(workspace languageWorkspace, session *languageSession) {
+// detach removes a session and stops its process without holding n.mu:
+// teardown waits for the process and removes its scratch files, and one slow
+// teardown must not block every other review's navigation.
+func (n *Navigator) detach(workspace languageWorkspace, session *languageSession) {
 	if session.idleTimer != nil {
 		session.idleTimer.Stop()
 		session.idleTimer = nil
 	}
 	session.cancel()
-	if session.stop != nil {
-		session.stop()
+	if n.sessions[workspace] == session {
+		delete(n.sessions, workspace)
 	}
-	delete(n.sessions, workspace)
+	if stop := session.stop; stop != nil {
+		session.stop = nil
+		n.stopping.Add(1)
+		go func() {
+			defer n.stopping.Done()
+			stop()
+		}()
+	}
 }
 
 func (n *Navigator) signal() {
@@ -212,7 +251,7 @@ func (n *Navigator) signal() {
 	n.changed = make(chan struct{})
 }
 
-func (s *languageSession) start(workspace languageWorkspace, profile LSPProfile) (err error) {
+func (s *languageSession) start(ctx context.Context, workspace languageWorkspace, profile LSPProfile) (err error) {
 	if s.client != nil {
 		return nil
 	}
@@ -221,10 +260,24 @@ func (s *languageSession) start(workspace languageWorkspace, profile LSPProfile)
 			s.cancel()
 		}
 	}()
+	tracer := trace.SpanFromContext(ctx).TracerProvider().Tracer(telemetryScope)
+	_, span := tracer.Start(ctx, "review.lsp.start")
 	s.client, s.stop, err = openLanguageServer(s.ctx, s.cancel, workspace.tree, workspace.root, profile)
+	endPhase(span, err)
 	if err != nil {
 		return err
 	}
+	_, span = tracer.Start(ctx, "review.lsp.initialize")
 	s.available, err = s.client.initialize()
+	endPhase(span, err)
 	return err
+}
+
+const telemetryScope = "github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+
+func endPhase(span trace.Span, err error) {
+	if err != nil {
+		span.SetStatus(codes.Error, "phase failed")
+	}
+	span.End()
 }

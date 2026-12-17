@@ -336,6 +336,9 @@ func TestLSPFixtureProcess(t *testing.T) {
 		case "textDocument/references":
 			result = []map[string]string{{"uri": "file:///unapproved/outside.txt"}}
 		case "textDocument/hover":
+			if variant == "lsp-fixture-slow" && bytes.Contains(message.Params, []byte(`"line":1`)) {
+				time.Sleep(1500 * time.Millisecond)
+			}
 			result = map[string]string{"contents": document.Text, "instance": instance}
 		case "textDocument/rename":
 			write(map[string]any{"id": 99, "method": "workspace/applyEdit", "params": map[string]any{}})
