@@ -24,7 +24,7 @@ export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, b
             {busy === 'request_changes' ? 'Sending…' : 'Request changes'}
           </button>
           {canAskAgent && <button className="button button-outline" type="button" onClick={() => onSubmit('ask_agent')}
-            disabled={blocked || needsNote}>
+            disabled={blocked || needsNote} aria-describedby={needsNote && !editing ? 'request-changes-hint' : undefined}>
             {busy === 'ask_agent' ? 'Sending…' : 'Send to agent'}
           </button>}
         </>
@@ -32,7 +32,7 @@ export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, b
           {busy === 'feedback' ? 'Sending…' : 'Send feedback'}
         </button>}
       {editing && <small>Save or cancel the open comment first.</small>}
-      {!editing && pending && needsNote && <small id="request-changes-hint">Add a comment or general note to request changes.</small>}
+      {!editing && pending && needsNote && <small id="request-changes-hint">Add a comment or general note to request changes or send it to the agent.</small>}
     </div>
   )
 }
