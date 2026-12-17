@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func TestInputDigestIgnoresLayoutButNotContent(t *testing.T) {
+	digest := func(input string) string {
+		return Event{Host: Claude, Name: PostToolUse, ToolName: "MultiEdit", ToolInput: []byte(input)}.InputDigest()
+	}
+	original := digest(`{"file_path":"a.go","edits":[{"old_string":"x","new_string":"y"}]}`)
+	if original == "" || digest(`{ "edits":[{"new_string":"y","old_string":"x","replace_all":false}], "file_path":"a.go", "extra":1}`) != original {
+		t.Fatal("equivalent inputs must share a digest")
+	}
+	if digest(`{"file_path":"a.go","edits":[{"old_string":"x","new_string":"z"}]}`) == original {
+		t.Fatal("a rewritten replacement must change the digest")
+	}
+}
+
 func TestNativeIdentity(t *testing.T) {
 	input := `{"session_id":"thread-1","turn_id":"turn-2","tool_use_id":"call-3","cwd":"/tmp/project","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"a patch"}}`
 	pre, err := Decode(Codex, strings.NewReader(input))

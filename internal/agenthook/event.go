@@ -97,6 +97,36 @@ func (event Event) EditKey() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// InputDigest identifies what an edit writes, ignoring JSON layout and fields
+// the preview does not read, so pre- and post-tool inputs compare reliably.
+func (event Event) InputDigest() string {
+	if !event.IsEdit() {
+		return ""
+	}
+	var input struct {
+		Command *string             `json:"command,omitempty"`
+		Path    *string             `json:"file_path,omitempty"`
+		Content *string             `json:"content,omitempty"`
+		Old     *string             `json:"old_string,omitempty"`
+		New     *string             `json:"new_string,omitempty"`
+		All     *bool               `json:"replace_all,omitempty"`
+		Edits   []claudeReplacement `json:"edits,omitempty"`
+	}
+	if json.Unmarshal(event.ToolInput, &input) != nil {
+		return ""
+	}
+	if input.Command != nil {
+		canonical := canonicalPatch(*input.Command)
+		input.Command = &canonical
+	}
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
 func (event Event) PatchNoteKey(scope string, files []File) string {
 	if event.Host != Codex || event.Name != PreToolUse || !event.IsEdit() {
 		return ""

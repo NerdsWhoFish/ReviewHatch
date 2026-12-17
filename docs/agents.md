@@ -101,7 +101,7 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
 }
 ```
 
-ReviewHatch holds `Edit`, `Write`, and `MultiEdit` calls for review. It denies `NotebookEdit` outside ignored paths because Claude Code rewrites the whole notebook and no preview can match those bytes. The denial asks the agent to write the complete notebook with `Write`, which goes through review. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Hooks that rewrite an edit's input need to run before the review hook. Feedback to a closed Claude session remains available when that session resumes.
+ReviewHatch holds `Edit`, `Write`, and `MultiEdit` calls for review. It denies `NotebookEdit` outside ignored paths because Claude Code rewrites the whole notebook and no preview can match those bytes. The denial asks the agent to write the complete notebook with `Write`, which goes through review. Use host sandbox or permission policy to restrict shell and arbitrary MCP writers if edits must always enter ReviewHatch. Claude Code runs every matching hook for an event in parallel, so no hook order can make ReviewHatch review an input that another `PreToolUse` hook rewrites with `updatedInput`. Avoid input-rewriting hooks on the edit tools. If one changes the write anyway, the `PostToolUse` hook reports the changed input and which files hold the reviewed content. [Claude Code hook execution](https://code.claude.com/docs/en/hooks#hook-handler-fields) Feedback to a closed Claude session remains available when that session resumes.
 
 ReviewHatch uses the `session_title` field when Claude sends it through `SessionStart` or `UserPromptSubmit`. Older hooks that omit the field leave the last known title in place.
 
@@ -251,7 +251,7 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 | `/session/start` | `{}` to show the authenticated session before its first Inbox item |
 | `/session/end` | `{}` to close the authenticated session |
 | `/reviews` | Unique `requestId` and `kind`. Use `url` for `github-pr`. Use `title`, `files` or `markdown`, and optional `comments` and `subagent` for `edit` or `markdown`. |
-| `/reviews/{id}/applied` | `revision` and Boolean `applied` |
+| `/reviews/{id}/applied` | `revision` and Boolean `applied`, with optional `files` (each a reviewed `path` and Boolean `applied`) and `inputChanged` when the tool input changed after review. A broker that rejects the optional fields with HTTP 400 receives the two required fields again. |
 | `/reviews/{id}/annotations` | `revision` and `comments` |
 | `/feedback/claim` | Optional `id`, or `waitSeconds` (up to 30) for the next available delivery |
 | `/feedback/{id}/ack` | `state` (`delivered`, `uncertain`, or `failed`) |

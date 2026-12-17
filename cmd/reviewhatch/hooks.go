@@ -205,6 +205,7 @@ type releaseReceipt struct {
 	Verdict review.Verdict    `json:"verdict"`
 	Targets map[string]string `json:"targets"`
 	Scope   string            `json:"scope,omitempty"`
+	Input   string            `json:"input,omitempty"`
 }
 
 func rememberRelease(ctx context.Context, cfg config.Config, event agenthook.Event, response hookResponse, verdict review.Verdict, edit review.Proposal) (hookResponse, error) {
@@ -216,7 +217,7 @@ func rememberRelease(ctx context.Context, cfg config.Config, event agenthook.Eve
 			targets[file.Path] = hex.EncodeToString(sum[:])
 		}
 	}
-	encoded, err := json.Marshal(releaseReceipt{Verdict: verdict, Targets: targets, Scope: edit.Scope})
+	encoded, err := json.Marshal(releaseReceipt{Verdict: verdict, Targets: targets, Scope: edit.Scope, Input: event.InputDigest()})
 	if err != nil {
 		return response, err
 	}
@@ -249,9 +250,17 @@ func finishEdit(ctx context.Context, cfg config.Config, event agenthook.Event, r
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return err
 	}
-	targetRoot, scopeErr := reviewScopeRoot(root, receipt.Scope)
-	applied := scopeErr == nil && event.Name == agenthook.PostToolUse && releaseMatches(targetRoot, receipt.Targets)
-	if err := reportApplication(ctx, client, receipt.Verdict, applied); err != nil {
+	report := applicationReport{Revision: receipt.Verdict.Revision}
+	if targetRoot, err := reviewScopeRoot(root, receipt.Scope); err == nil {
+		report.Files = releaseMatches(targetRoot, receipt.Targets)
+	}
+	report.Applied = event.Name == agenthook.PostToolUse && len(report.Files) == len(receipt.Targets) && len(report.Files) != 0
+	for _, file := range report.Files {
+		report.Applied = report.Applied && file.Applied
+	}
+	// A concurrent hook's updatedInput can change the write after review.
+	report.InputChanged = receipt.Input != "" && event.InputDigest() != receipt.Input
+	if err := reportFileApplication(ctx, client, receipt.Verdict, report); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -260,18 +269,42 @@ func finishEdit(ctx context.Context, cfg config.Config, event agenthook.Event, r
 	return nil
 }
 
-func releaseMatches(directory string, targets map[string]string) bool {
+type appliedFile struct {
+	Path    string `json:"path"`
+	Applied bool   `json:"applied"`
+}
+
+type applicationReport struct {
+	Revision     string        `json:"revision"`
+	Applied      bool          `json:"applied"`
+	Files        []appliedFile `json:"files,omitempty"`
+	InputChanged bool          `json:"inputChanged,omitempty"`
+}
+
+func releaseMatches(directory string, targets map[string]string) []appliedFile {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer func() { _ = root.Close() }()
+	files := make([]appliedFile, 0, len(targets))
 	for path, expected := range targets {
-		if !matchesTarget(root, path, expected) {
-			return false
-		}
+		files = append(files, appliedFile{Path: path, Applied: matchesTarget(root, path, expected)})
 	}
-	return len(targets) != 0
+	return files
+}
+
+// reportFileApplication falls back to the original body for a broker that
+// rejects the per-file fields as unknown.
+func reportFileApplication(ctx context.Context, client agentClient, verdict review.Verdict, report applicationReport) error {
+	if !validRecordID(verdict.ID) {
+		return errors.New("invalid released review ID")
+	}
+	err := client.send(ctx, "reviews/"+verdict.ID+"/applied", report, nil)
+	if errors.Is(err, agentStatus(http.StatusBadRequest)) && (len(report.Files) != 0 || report.InputChanged) {
+		return reportApplication(ctx, client, verdict, report.Applied)
+	}
+	return err
 }
 
 func matchesTarget(root *os.Root, path, expected string) bool {
@@ -331,7 +364,8 @@ func registerHook(ctx context.Context, client agentClient, event agenthook.Event
 	} else {
 		capabilities = append(capabilities, "async_rewake")
 	}
-	name := kind + " " + event.SessionID[max(0, len(event.SessionID)-8):]
+	id := []rune(event.SessionID)
+	name := kind + " " + string(id[max(0, len(id)-8):])
 	return client.send(ctx, "sessions", review.Registration{Agent: kind, Name: name,
 		Root: root, NativeID: event.SessionID, Capabilities: capabilities, NativeTitle: claudeTitle(event)}, nil)
 }
