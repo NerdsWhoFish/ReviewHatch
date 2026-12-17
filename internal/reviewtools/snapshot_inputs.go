@@ -61,9 +61,7 @@ func CaptureForReview(ctx context.Context, directory string, revision Revision, 
 	}
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	snapshot, err := captureAt(directory, revision, &snapshotInputs{
-		ctx: bounded, discover: true, navigation: true, optional: func(string) bool { return true },
-	})
+	snapshot, err := captureAt(directory, revision, workspaceInputs(bounded))
 	if err == nil || ctx.Err() != nil {
 		return snapshot, err
 	}
@@ -102,14 +100,7 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 			incomplete = true
 			continue
 		}
-		if err := writeSource(before, name, data); err != nil {
-			return 0, err
-		}
-		dst := filepath.Join(after, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
-			return 0, err
-		}
-		if err := os.Link(filepath.Join(before, filepath.FromSlash(name)), dst); err != nil {
+		if err := copyUnchanged(before, after, name, data); err != nil {
 			return 0, err
 		}
 		count++
@@ -121,6 +112,18 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 		}
 	}
 	return size, nil
+}
+
+// copyUnchanged stores one inode for both trees. Later writes replace entries.
+func copyUnchanged(before, after, name string, data []byte) error {
+	if err := writeSource(before, name, data); err != nil {
+		return err
+	}
+	dst := filepath.Join(after, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return err
+	}
+	return os.Link(filepath.Join(before, filepath.FromSlash(name)), dst)
 }
 
 func (inputs *snapshotInputs) isRequired(name string) bool {
@@ -148,7 +151,7 @@ func readInput(root *os.Root, name string, required, explicit bool, count, remai
 		}
 		return nil, false, nil
 	}
-	data, err := readRegular(root, name, true)
+	data, err := readInspected(root, name, true, info)
 	if err != nil {
 		if required {
 			return nil, false, fmt.Errorf("read required snapshot input %q: %w", name, err)

@@ -2,6 +2,7 @@ package reviewtools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -294,6 +295,22 @@ func noSymlinks(root *os.Root, name string) error {
 var errLinkedSource = errors.New("live source has multiple hard links")
 
 func readRegular(root *os.Root, name string, live bool) ([]byte, error) {
+	return readInspected(root, name, live, nil)
+}
+
+// readInspected opens only the file the caller, or this function, found with
+// Lstat. os.Root follows in-root symlinks even with O_NOFOLLOW, so identity is
+// what stops a swap from substituting an excluded file under a benign name.
+func readInspected(root *os.Root, name string, live bool, inspected fs.FileInfo) ([]byte, error) {
+	if inspected == nil {
+		var err error
+		if inspected, err = root.Lstat(name); err != nil {
+			return nil, err
+		}
+	}
+	if inspected.Mode()&fs.ModeSymlink != 0 {
+		return nil, errors.New("symbolic links are not review files")
+	}
 	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -302,6 +319,9 @@ func readRegular(root *os.Root, name string, live bool) ([]byte, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !os.SameFile(inspected, info) {
+		return nil, errors.New("file changed while it was being read")
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxSourceFile {
 		return nil, fmt.Errorf("expected a regular file of at most %d bytes", maxSourceFile)
@@ -316,6 +336,11 @@ func readRegular(root *os.Root, name string, live bool) ([]byte, error) {
 	return data, err
 }
 
+// workspaceInputs copies every discoverable project file, as navigation does.
+func workspaceInputs(ctx context.Context) *snapshotInputs {
+	return &snapshotInputs{ctx: ctx, discover: true, navigation: true, optional: func(string) bool { return true }}
+}
+
 func populate(stage string, root *os.Root, changes map[string]File, filesOnly bool, inputs *snapshotInputs) error {
 	before := filepath.Join(stage, "before")
 	after := filepath.Join(stage, "after")
@@ -324,16 +349,13 @@ func populate(stage string, root *os.Root, changes map[string]File, filesOnly bo
 			return err
 		}
 	}
+	if inputs == nil && !filesOnly {
+		inputs = workspaceInputs(context.Background())
+	}
 	var size int
 	if inputs != nil {
 		var err error
 		size, err = copyInputs(stage, root, before, after, changes, inputs)
-		if err != nil {
-			return err
-		}
-	} else if !filesOnly {
-		var err error
-		size, err = copyWorkspace(root, before, after, changes)
 		if err != nil {
 			return err
 		}
@@ -358,57 +380,28 @@ func populate(stage string, root *os.Root, changes map[string]File, filesOnly bo
 	return nil
 }
 
-func copyWorkspace(root *os.Root, before, after string, changes map[string]File) (int, error) {
-	var count, size int
-	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || name == "." {
-			return err
-		}
-		if !sourcePath(name) {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() || entry.IsDir() {
-			return nil
-		}
-		if _, changed := changes[name]; changed {
-			return nil
-		}
-		count++
-		if count > maxSourceFiles {
-			return errors.New("project exceeds snapshot file limit")
-		}
-		data, err := readRegular(root, name, true)
-		if errors.Is(err, errLinkedSource) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("snapshot project file %q: %w", name, err)
-		}
-		size += len(data)
-		if size > maxSourceBytes {
-			return errors.New("project exceeds snapshot size limit")
-		}
-		if err := writeSource(before, name, data); err != nil {
-			return err
-		}
-		dest := filepath.Join(after, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-			return err
-		}
-		return os.Link(filepath.Join(before, filepath.FromSlash(name)), dest)
-	})
-	return size, err
-}
-
+// writeSource replaces the directory entry rather than writing through it.
+// Unchanged files share one inode between the trees, and on a case-insensitive
+// volume a proposed path can name one of them under a different case.
 func writeSource(directory, name string, data []byte) error {
 	dest := filepath.Join(directory, filepath.FromSlash(name))
 	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 		return err
 	}
-	return os.WriteFile(dest, data, 0600)
+	temporary, err := os.CreateTemp(filepath.Dir(dest), ".source-*")
+	if err != nil {
+		return err
+	}
+	_, writeErr := temporary.Write(data)
+	if err := errors.Join(writeErr, temporary.Close()); err != nil {
+		_ = os.Remove(temporary.Name())
+		return err
+	}
+	if err := os.Rename(temporary.Name(), dest); err != nil {
+		_ = os.Remove(temporary.Name())
+		return err
+	}
+	return nil
 }
 
 func sourcePath(name string) bool {

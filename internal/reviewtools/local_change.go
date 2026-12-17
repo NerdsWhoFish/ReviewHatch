@@ -397,7 +397,7 @@ func collectLocalFile(ctx context.Context, root *os.Root, name string, entry, ex
 				note = "Executable bit cleared."
 			}
 		}
-		current, err = readRegular(root, name, true)
+		current, err = readInspected(root, name, true, info)
 		if errors.Is(err, errLinkedSource) {
 			return file, "", fmt.Errorf("local change has a hard-linked file at %q", name)
 		}

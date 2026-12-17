@@ -82,14 +82,7 @@ func copyLocalChangeContext(ctx context.Context, stage string, root *os.Root, ba
 				continue
 			}
 		}
-		if err := writeSource(before, name, data); err != nil {
-			return err
-		}
-		dst := filepath.Join(after, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
-			return err
-		}
-		if err := os.Link(filepath.Join(before, filepath.FromSlash(name)), dst); err != nil {
+		if err := copyUnchanged(before, after, name, data); err != nil {
 			return err
 		}
 		count++
