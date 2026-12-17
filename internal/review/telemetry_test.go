@@ -66,6 +66,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	if _, err := s.Register(token, registration); err != nil {
 		t.Fatal(err)
 	}
+	agentAPI := diag.AgentHandler(s.AgentAPI())
 	session, err := s.Agent(token)
 	if err != nil {
 		t.Fatal(err)
@@ -83,21 +84,21 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/agent/v1/session/name", strings.NewReader(`{"name":"private-fixture explicit name"}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	rename := httptest.NewRecorder()
-	diag.Handler(s.AgentAPI()).ServeHTTP(rename, req)
+	agentAPI.ServeHTTP(rename, req)
 	if rename.Code != http.StatusOK {
 		t.Fatalf("rename status %d", rename.Code)
 	}
 	descriptionRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/description", strings.NewReader(`{"description":"private-fixture current work"}`))
 	descriptionRequest.Header.Set("Authorization", "Bearer "+token)
 	described := httptest.NewRecorder()
-	diag.Handler(s.AgentAPI()).ServeHTTP(described, descriptionRequest)
+	agentAPI.ServeHTTP(described, descriptionRequest)
 	if described.Code != http.StatusOK {
 		t.Fatalf("describe status %d", described.Code)
 	}
 	modeRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/mode", strings.NewReader(`{"mode":"non-blocking"}`))
 	modeRequest.Header.Set("Authorization", "Bearer "+token)
 	mode := httptest.NewRecorder()
-	diag.Handler(s.AgentAPI()).ServeHTTP(mode, modeRequest)
+	agentAPI.ServeHTTP(mode, modeRequest)
 	if mode.Code != http.StatusOK {
 		t.Fatalf("mode status %d", mode.Code)
 	}
@@ -111,14 +112,14 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	endRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/end", strings.NewReader("{}"))
 	endRequest.Header.Set("Authorization", "Bearer "+token)
 	ended := httptest.NewRecorder()
-	diag.Handler(s.AgentAPI()).ServeHTTP(ended, endRequest)
+	agentAPI.ServeHTTP(ended, endRequest)
 	if ended.Code != http.StatusOK {
 		t.Fatalf("session end status %d", ended.Code)
 	}
 	startRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/session/start", strings.NewReader("{}"))
 	startRequest.Header.Set("Authorization", "Bearer "+token)
 	started := httptest.NewRecorder()
-	diag.Handler(s.AgentAPI()).ServeHTTP(started, startRequest)
+	agentAPI.ServeHTTP(started, startRequest)
 	if started.Code != http.StatusOK {
 		t.Fatalf("session start status %d", started.Code)
 	}
@@ -130,7 +131,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("traceparent", "00-11111111111111111111111111111111-2222222222222222-01")
 	response := httptest.NewRecorder()
-	diag.Handler(s.AgentAPI()).ServeHTTP(response, request)
+	agentAPI.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("submit: %d %s", response.Code, response.Body)
 	}

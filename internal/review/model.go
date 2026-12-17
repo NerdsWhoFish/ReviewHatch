@@ -125,6 +125,7 @@ type Summary struct {
 	Reason           string    `json:"reason,omitempty"`
 	Mode             string    `json:"mode"`
 	DeliveryStatus   string    `json:"deliveryStatus,omitempty"`
+	Handoff          string    `json:"handoff,omitempty"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 	PRGroup          *PRGroup  `json:"prGroup,omitempty"`
 }
@@ -137,6 +138,8 @@ type Review struct {
 	Findings        []Finding        `json:"findings"`
 	Questions       []QuestionPrompt `json:"questions,omitempty"`
 	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
+	AnswerStatus    string           `json:"answerStatus,omitempty"`
+	Application     *Application     `json:"application,omitempty"`
 	Scope           string           `json:"scope,omitempty"`
 	PullRequest     *PullRequest     `json:"pullRequest,omitempty"`
 	LocalChange     *LocalChange     `json:"localChange,omitempty"`

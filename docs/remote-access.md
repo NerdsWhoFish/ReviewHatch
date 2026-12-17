@@ -26,7 +26,7 @@ remote:
   socket: /absolute/private/reviewhatch/browser.sock
 ```
 
-Use the exact browser origin, including any nondefault port. Run the proxy with access to the private socket directory and keep the agent socket private. The proxy must authenticate every request, preserve the browser Host and Origin, and overwrite `X-ReviewHatch-User` with the authenticated identity. ReviewHatch checks that identity header on the private browser socket and requires the configured Origin on browser writes.
+Use the exact browser origin, including any nondefault port. ReviewHatch lowercases the host and drops an explicit `:443` to match what browsers send. Run the proxy with access to the private socket directory and keep the agent socket private. The proxy must authenticate every request, preserve the browser Host and Origin, and overwrite `X-ReviewHatch-User` with the authenticated identity. ReviewHatch checks that identity header on the private browser socket and requires the configured Origin on browser writes.
 
 This Caddy example uses its internal certificate authority and HTTP Basic authentication over TLS. Use a trusted certificate for your environment and supply a real hashed password through the proxy configuration or secret store. Devices must trust the CA used for the HTTPS endpoint.
 
@@ -43,4 +43,6 @@ remote-agents.lan {
 }
 ```
 
-The Inbox uses same-origin Server-Sent Events for live updates. Allow long-lived responses through the proxy. The browser socket serves the UI and browser API. Agent registration, edit proposals, and delivery use a separate Unix socket and a per-session bearer credential.
+The Inbox uses same-origin Server-Sent Events for live updates. Allow long-lived responses through the proxy. ReviewHatch serves at most 32 event streams at once and answers further streams with `503` and `Retry-After`. The browser socket serves the UI and browser API.
+
+Pass the browser's `Sec-Fetch-Site` header through unchanged, as Caddy does by default. ReviewHatch rejects browser API requests that the browser marks as cross-site or same-site, so another page cannot start review analysis through an image or prefetch link. Requests without the header, such as from command-line clients, are accepted. Browser request bodies are limited to 4 MiB and must arrive within 30 seconds. Agent registration, edit proposals, and delivery use a separate Unix socket and a per-session bearer credential.

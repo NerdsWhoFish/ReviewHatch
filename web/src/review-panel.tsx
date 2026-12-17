@@ -126,7 +126,8 @@ function FileReviewPanel(props: ReviewPanelProps) {
   const queuedDecision = busy === 'approve' || busy === 'request_changes'
   const displayedStatus = busy === 'approve' ? 'approved' : busy === 'request_changes' ? 'denied' : review.status
   const displayedLabel = busy === 'approve' ? (isPullRequest ? 'Marked reviewed' : 'Approved')
-    : busy === 'request_changes' ? 'Changes requested' : statusTitle(displayedStatus, undefined, review.kind)
+    : busy === 'request_changes' ? 'Changes requested'
+    : review.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(displayedStatus, undefined, review.kind)
   const { preview, handlers: drag } = useCommentDrag(lastLine, finishCommentDrag)
   const releaseFileJump = useCurrentFile({ contents: source, desktop, paused: Boolean(snapshot), jump: fileJump, onCurrent: setPath })
 
@@ -389,6 +390,15 @@ function FileReviewPanel(props: ReviewPanelProps) {
         </div>
         <h2 ref={title} tabIndex={-1}>{props.prTitle ?? (review.title || 'Untitled review')}</h2>
         {review.reason && review.reason !== advisoryFailure && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
+        {review.handoff === 'unconfirmed' && <p className="review-reason">The hook did not confirm whether this edit was applied.</p>}
+        {review.application?.inputChanged && <p className="notice" role="status">The edit input changed after review.</p>}
+        {review.status === 'apply_failed' && Boolean(review.application?.files?.length) && (
+          <ul className="review-reason">
+            {review.application?.files?.map(file => (
+              <li key={file.path}><code>{file.path}</code> · {file.applied ? 'Matches the reviewed change' : 'Does not match the reviewed change'}</li>
+            ))}
+          </ul>
+        )}
         {isPullRequest && <PRReviewActions {...props} disabled={busy !== null} />}
       </header>
 

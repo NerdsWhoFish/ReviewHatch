@@ -53,13 +53,16 @@ ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remo
 ```yaml
 inbox:
   recent_activity_limit: 10
+  history_retention_days: 30
   review_sound: true
   wrap_lines: true
   auto_open: true
   theme: dracula
 ```
 
-Recent activity shows each session's newest 10 completed or asynchronous items by default, including lint rejections and failed checks. Use a value from 0 to 1000. Zero hides recent activity. Edits appear after linting finishes. Pending human reviews stay visible, and older review links still open.
+Recent activity shows each session's newest 10 completed or asynchronous items by default, including lint rejections and failed checks. Use a value from 0 to 1000. Zero hides recent activity. Edits appear after linting finishes. Pending human reviews stay visible, and older review links still open until history retention removes them.
+
+ReviewHatch keeps finished reviews for `history_retention_days`, 30 by default, measured from each review's last update. It prunes at startup and hourly. Reviews awaiting a decision, released edits, reviews with feedback the agent has not received, and GitHub pull request files are never pruned. Use a value from 0 to 3650. Zero keeps history forever. See [ADR 0009](../adr/0009-bound-review-history.md).
 
 Closing a session from its menu or with a [`SessionEnd` hook](agents.md#close-finished-sessions) hides its recent activity. The session remains selectable while it has a review awaiting a decision. A new review submission brings the session back. The session keeps its name, review history, and feedback.
 

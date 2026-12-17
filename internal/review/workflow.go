@@ -117,7 +117,6 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	var queuedAttached, queuedInvalid, carriedNotes int
 	revision := proposalDigest(p)
 	key := session.ID + ":" + p.RequestID
-	s.mu.Lock()
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		id, err := get[string](tx, requests, key)
 		if err == nil {
@@ -181,10 +180,13 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		isNew = true
 		return put(tx, requests, key, item.ID)
 	})
+	// Registering after commit is safe: no delivery or decision can target the
+	// edit until check() moves it out of Linting.
 	if err == nil && isNew && item.Kind == "edit" {
+		s.mu.Lock()
 		s.waiters[item.ID] = ctx
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	if err == nil && carriedNotes > 0 {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Int("reviewhatch.retry_notes.attached", carriedNotes))
 	}
@@ -286,6 +288,10 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Review, error) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.decide")
 	defer span.End()
+	if verdict.Action == "request_changes" && len(verdict.Comments) == 0 {
+		recordChangeOutcome(span, false, errRequestChangesNeedsNote)
+		return Review{}, errRequestChangesNeedsNote
+	}
 	if verdict.Action == "approve" {
 		item, err := s.Review(id)
 		if err == nil && item.Kind == LocalChangeKind && item.Status == Pending && item.Revision == verdict.Revision {
@@ -295,7 +301,6 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 			}
 		}
 	}
-	s.mu.Lock()
 	var item storedReview
 	var prKey string
 	err := s.write(ctx, func(tx *bolt.Tx) error {
@@ -320,60 +325,11 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		if item.Kind == LocalChangeKind {
 			return decideLocalChange(tx, &item, verdict)
 		}
-		event := ""
-		switch verdict.Action {
-		case "approve", "request_changes":
-			if item.Status != Pending || item.Kind != "edit" {
-				return ErrConflict
-			}
-			item.Detached = item.Detached || !s.waiterActive(id)
-			if verdict.Action == "request_changes" {
-				item.Status, item.Reason, event = Denied, "The reviewer requested changes.", "request_changes"
-			} else if item.Detached {
-				item.Status, item.Reason, event = Approved, detachedApprovalReason, "approve_with_notes"
-			} else {
-				item.Status = Released
-				if len(verdict.Comments) > 0 {
-					event = "approve_with_notes"
-				}
-			}
-		case "feedback":
-			switch item.Status {
-			case Released, Applied, ApplyFailed, Open:
-			case Approved, Denied:
-				if item.Kind != "edit" {
-					return ErrConflict
-				}
-			default:
-				return ErrConflict
-			}
-			if len(verdict.Comments) == 0 {
-				return ErrInvalid
-			}
-			event = "feedback"
-		case "ask_agent":
-			if item.Status != Pending || item.Kind != "edit" {
-				return ErrConflict
-			}
-			if len(verdict.Comments) == 0 {
-				return ErrInvalid
-			}
-			// The edit hook must return before the same turn can answer.
-			item.Detached = true
-			item.Reason = "The agent can answer your question. This edit is still awaiting a decision."
-			event = EditQuestionEvent
-			span.SetAttributes(attribute.String("reviewhatch.action", event))
-		default:
-			return ErrInvalid
+		if item.Kind == "edit" {
+			return s.decideEdit(ctx, tx, &item, verdict)
 		}
-		if event != "" {
-			if err := queueFeedback(tx, &item.Review, event, verdict.Comments); err != nil {
-				return err
-			}
-		}
-		return saveReviewDecision(tx, item)
+		return decideMarkdown(tx, &item, verdict)
 	})
-	s.mu.Unlock()
 	recordChangeOutcome(span, err == nil, err)
 	if err == nil {
 		if prKey != "" {
@@ -383,6 +339,78 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		s.changed()
 	}
 	return item.Review, err
+}
+
+func (s *Service) decideEdit(ctx context.Context, tx *bolt.Tx, item *storedReview, decision Decision) error {
+	event := ""
+	switch decision.Action {
+	case "approve", "request_changes":
+		if item.Status != Pending {
+			return ErrConflict
+		}
+		item.Detached = item.Detached || !s.waiterActive(item.ID)
+		switch {
+		case decision.Action == "request_changes":
+			item.Status, item.Reason, event = Denied, "The reviewer requested changes.", "request_changes"
+		case item.Detached:
+			item.Status, item.Reason, event = Approved, detachedApprovalReason, "approve_with_notes"
+		default:
+			item.Status = Released
+			if len(decision.Comments) > 0 {
+				event = "approve_with_notes"
+			}
+		}
+	case "feedback":
+		switch item.Status {
+		case Released, Applied, ApplyFailed, Approved, Denied:
+		default:
+			return ErrConflict
+		}
+		if len(decision.Comments) == 0 {
+			return ErrInvalid
+		}
+		event = "feedback"
+	case "ask_agent":
+		if item.Status != Pending {
+			return ErrConflict
+		}
+		if len(decision.Comments) == 0 {
+			return ErrInvalid
+		}
+		// Return the edit hook so the same turn can answer.
+		item.Detached = true
+		item.Reason = "The agent can answer your question. This edit is still awaiting a decision."
+		event = EditQuestionEvent
+		trace.SpanFromContext(ctx).SetAttributes(attribute.String("reviewhatch.action", event))
+	default:
+		return ErrInvalid
+	}
+	if event != "" {
+		if err := queueFeedback(tx, &item.Review, event, decision.Comments); err != nil {
+			return err
+		}
+	}
+	return saveReviewDecision(tx, *item)
+}
+
+func decideMarkdown(tx *bolt.Tx, item *storedReview, decision Decision) error {
+	switch decision.Action {
+	case "feedback":
+		if item.Status != Open {
+			return ErrConflict
+		}
+		if len(decision.Comments) == 0 {
+			return ErrInvalid
+		}
+		if err := queueFeedback(tx, &item.Review, decision.Action, decision.Comments); err != nil {
+			return err
+		}
+		return saveReviewDecision(tx, *item)
+	case "approve", "request_changes", "ask_agent":
+		return ErrConflict
+	default:
+		return ErrInvalid
+	}
 }
 
 func decideLocalChange(tx *bolt.Tx, item *storedReview, decision Decision) error {
@@ -443,6 +471,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 				}
 			} else {
 				item.HandedOff, result.Released = true, true
+				item.HandedOffAt = time.Now().UTC()
 			}
 			if err := saveReview(tx, item); err != nil {
 				return err
@@ -450,7 +479,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		}
 		result.Status = item.Status
 		var selected Delivery
-		err = each(tx, deliveries, func(delivery Delivery) error {
+		err = eachOpenDelivery(tx, func(delivery Delivery) error {
 			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
 				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational" || delivery.Event == EditQuestionEvent) &&
 				(selected.ID == "" || delivery.CreatedAt.Before(selected.CreatedAt)) {
@@ -464,7 +493,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		result.FeedbackID = selected.ID
 		if reserveFeedback {
 			selected.ReservedUntil = time.Now().UTC().Add(30 * time.Second)
-			return put(tx, deliveries, selected.ID, selected)
+			return storeDelivery(tx, selected)
 		}
 		return nil
 	})
@@ -478,6 +507,8 @@ const detachedReviewReason = "The agent stopped waiting for this edit. You can f
 const detachedApprovalReason = "The agent stopped waiting. The approval is recorded and the original edit stayed blocked."
 
 func (s *Service) waiterActive(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	waiter := s.waiters[id]
 	return waiter != nil && waiter.Err() == nil
 }
@@ -485,6 +516,7 @@ func (s *Service) waiterActive(id string) bool {
 func (s *Service) endWait(ctx context.Context, id string) {
 	s.mu.Lock()
 	delete(s.waiters, id)
+	s.mu.Unlock()
 	var retained bool
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		item, err := get[storedReview](tx, reviews, id)
@@ -494,10 +526,9 @@ func (s *Service) endWait(ctx context.Context, id string) {
 		retained = (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff && item.Mode == Blocking)
 		return disconnectReview(tx, item)
 	})
-	s.mu.Unlock()
 	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.review.retained_after_disconnect", retained && err == nil))
 	if err != nil {
-		s.ops.Logger.WarnContext(ctx, "Could not reconcile a closed review waiter")
+		s.warnFailure(ctx, "Could not reconcile a closed review waiter", err)
 	}
 	s.changed()
 }
@@ -522,7 +553,16 @@ func disconnectReview(tx *bolt.Tx, item storedReview) error {
 }
 
 func (s *Service) ReportApply(session Session, id, revision string, applied bool) error {
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	return s.reportApplication(context.Background(), session, id, revision, applied, Application{})
+}
+
+func (s *Service) reportApplication(ctx context.Context, session Session, id, revision string, applied bool, details Application) error {
+	ctx, span := s.ops.Tracer.Start(ctx, "review.edit.report_application")
+	defer span.End()
+	span.SetAttributes(attribute.Bool("reviewhatch.edit.applied", applied),
+		attribute.Bool("reviewhatch.edit.input_changed", details.InputChanged),
+		attribute.Int("reviewhatch.edit.files_reported", len(details.Files)))
+	err := s.write(ctx, func(tx *bolt.Tx) error {
 		item, err := get[storedReview](tx, reviews, id)
 		if err != nil {
 			return err
@@ -537,13 +577,50 @@ func (s *Service) ReportApply(session Session, id, revision string, applied bool
 		if item.Revision != revision || !item.HandedOff || (item.Status != Released && item.Status != status) {
 			return ErrConflict
 		}
-		item.Status = status
+		if !details.valid(item.Files, applied) {
+			return ErrInvalid
+		}
+		if len(details.Files) != 0 || details.InputChanged {
+			item.Application = &details
+		}
+		item.Status, item.Handoff = status, ""
 		return saveReview(tx, item)
 	})
+	recordChangeOutcome(span, err == nil, err)
 	if err == nil {
 		s.changed()
 	}
 	return err
+}
+
+type Application struct {
+	Files        []FileApplication `json:"files,omitempty"`
+	InputChanged bool              `json:"inputChanged,omitempty"`
+}
+
+type FileApplication struct {
+	Path    string `json:"path"`
+	Applied bool   `json:"applied"`
+}
+
+func (report Application) valid(files []File, applied bool) bool {
+	if len(report.Files) == 0 {
+		return true
+	}
+	if len(report.Files) != len(files) {
+		return false
+	}
+	expected := make(map[string]bool, len(files))
+	for _, file := range files {
+		expected[file.Path] = true
+	}
+	for _, file := range report.Files {
+		if !expected[file.Path] || (applied && !file.Applied) {
+			return false
+		}
+		delete(expected, file.Path)
+	}
+	return true
 }
 
 func (s *Service) Annotate(session Session, id, revision string, comments []Comment) error {
@@ -657,21 +734,41 @@ func (s *Service) Navigation(ctx context.Context, id string, input Navigation) (
 }
 
 func (s *Service) Source(ctx context.Context, id, revision, side, path string) (string, error) {
+	source, err := s.readSource(ctx, id, revision, side, path)
+	return source.content, err
+}
+
+type sourceView struct {
+	content    string
+	navigation bool
+}
+
+func (s *Service) readSource(ctx context.Context, id, revision, side, path string) (sourceView, error) {
 	if s.ops.ReadSource == nil || !validatePath(path) || (side != "old" && side != "new") {
-		return "", ErrInvalid
+		return sourceView{}, ErrInvalid
 	}
 	item, err := s.Review(id)
 	if err != nil {
-		return "", err
+		return sourceView{}, err
 	}
 	if item.Revision != revision || !item.supportsNavigation() {
-		return "", ErrConflict
+		return sourceView{}, ErrConflict
 	}
 	session, err := s.reviewOwner(item.SessionID)
 	if err != nil {
-		return "", err
+		return sourceView{}, err
 	}
-	return s.ops.ReadSource(ctx, session, item, side, path)
+	content, err := s.ops.ReadSource(ctx, session, item, side, path)
+	if err != nil {
+		return sourceView{}, err
+	}
+	return sourceView{content: content, navigation: s.navigationAvailable(session, item, path)}, nil
+}
+
+// navigationAvailable is shared by the review view and /source so both
+// answer the same way for a path.
+func (s *Service) navigationAvailable(session Session, item Review, path string) bool {
+	return s.ops.HasLanguageServer != nil && item.supportsNavigation() && s.ops.HasLanguageServer(session, item, path)
 }
 
 func (s *Service) reviewOwner(id string) (Session, error) {

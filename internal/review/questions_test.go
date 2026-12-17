@@ -145,6 +145,73 @@ func TestNativeQuestionInboxAndAnswer(t *testing.T) {
 	}
 }
 
+func TestQuestionAnswerReportsAwaitingConfirmation(t *testing.T) {
+	confirm := make(chan struct{})
+	received := make(chan struct{})
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+		AuthorizeRoot:      filepath.Abs,
+		AuthenticateNative: func(Session) bool { return true },
+		WatchQuestion: func(ctx context.Context, _ Session, _ NativeQuestionCall, publish PublishQuestion) (QuestionResolution, error) {
+			answers := publish([]QuestionPrompt{{ID: "confirmation", Header: "Confirm", Question: "Continue?"}})
+			var selected map[string]string
+			select {
+			case selected = <-answers:
+				close(received)
+			case <-ctx.Done():
+				return QuestionResolution{}, ctx.Err()
+			}
+			select {
+			case <-confirm:
+				return QuestionResolution{Resolved: true, Forwarded: selected}, nil
+			case <-ctx.Done():
+				return QuestionResolution{}, ctx.Err()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	token := strings.Repeat("t", 32)
+	session, err := s.Register(token, Registration{Agent: "codex", NativeID: "thread", Root: t.TempDir(), Name: "Agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := s.Agent(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.observeQuestion(agent, NativeQuestionCall{TurnID: "turn", ToolUseID: "tool"}); err != nil {
+		t.Fatal(err)
+	}
+	waiting := awaitReview(t, s, session.ID, Pending)
+	body, _ := json.Marshal(questionAnswer{Revision: waiting.Revision, Answers: map[string]string{"confirmation": "Yes"}})
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/reviews/"+waiting.ID+"/answer", bytes.NewReader(body))
+	req.Header.Set("Origin", "http://localhost")
+	response := httptest.NewRecorder()
+	s.Browser(http.NotFoundHandler(), BrowserAccess{}).ServeHTTP(response, req)
+	var acknowledged Review
+	if response.Code != http.StatusAccepted || json.Unmarshal(response.Body.Bytes(), &acknowledged) != nil ||
+		acknowledged.Status != Pending || acknowledged.AnswerStatus != "awaiting_confirmation" {
+		t.Fatalf("answer acknowledgment: %d %s", response.Code, response.Body)
+	}
+	select {
+	case <-received:
+	default:
+		t.Fatal("native watcher did not receive the answer")
+	}
+	current, err := s.Review(waiting.ID)
+	if err != nil || current.AnswerStatus != acknowledged.AnswerStatus {
+		t.Fatalf("answer state was lost on refresh: %+v, %v", current, err)
+	}
+	close(confirm)
+	settled := awaitReview(t, s, session.ID, Resolved)
+	current, err = s.Review(settled.ID)
+	if err != nil || current.AnswerStatus != "" || len(current.QuestionReplies) != 1 || current.QuestionReplies[0].Answer != "Yes" {
+		t.Fatalf("native confirmation did not settle the answer: %+v, %v", current, err)
+	}
+}
+
 func TestDismissQuestionClearsEndedSessionWithoutAnswer(t *testing.T) {
 	observed := make(chan string, 3)
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{

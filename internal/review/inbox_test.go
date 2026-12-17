@@ -80,7 +80,8 @@ func TestClosedSessionPreservesWorkUntilNewSubmission(t *testing.T) {
 		len(inbox.Reviews) != 1 || inbox.Reviews[0].ID != item.ID {
 		t.Fatalf("closing the session lost the pending edit or retained the history: %+v, %v", inbox, err)
 	}
-	if _, err := s.Decide(ctx, item.ID, Decision{Revision: item.Revision, Action: "request_changes"}); err != nil {
+	if _, err := s.Decide(ctx, item.ID, Decision{Revision: item.Revision, Action: "request_changes",
+		Comments: []Comment{{Body: "Keep the original behavior."}}}); err != nil {
 		t.Fatal(err)
 	}
 	decision := <-pending
@@ -201,7 +202,8 @@ func TestInboxAutomaticCheckResults(t *testing.T) {
 		result := submitAsync(ctx, s, session, edit)
 		if title == "Human denied" {
 			current := awaitReview(t, s, session.ID, Pending)
-			if _, err := s.Decide(ctx, current.ID, Decision{Revision: current.Revision, Action: "request_changes"}); err != nil {
+			if _, err := s.Decide(ctx, current.ID, Decision{Revision: current.Revision, Action: "request_changes",
+				Comments: []Comment{{Body: "Keep the original behavior."}}}); err != nil {
 				t.Fatal(err)
 			}
 		}

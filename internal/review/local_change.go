@@ -140,7 +140,7 @@ func (s *Service) startLocalChangeWork(ctx context.Context, session Session, ite
 				if result.Findings != nil {
 					current.Findings = result.Findings
 				}
-				return put(tx, reviews, current.ID, current)
+				return storeReview(tx, current)
 			})
 			if err == nil {
 				s.changed()

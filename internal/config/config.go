@@ -51,12 +51,13 @@ type Remote struct {
 }
 
 type Inbox struct {
-	RecentActivityLimit *int             `yaml:"recent_activity_limit"`
-	ReviewSound         *bool            `yaml:"review_sound"`
-	WrapLines           *bool            `yaml:"wrap_lines"`
-	AutoOpen            *bool            `yaml:"auto_open"`
-	Theme               string           `yaml:"theme"`
-	Themes              map[string]Theme `yaml:"themes"`
+	RecentActivityLimit  *int             `yaml:"recent_activity_limit"`
+	HistoryRetentionDays *int             `yaml:"history_retention_days"`
+	ReviewSound          *bool            `yaml:"review_sound"`
+	WrapLines            *bool            `yaml:"wrap_lines"`
+	AutoOpen             *bool            `yaml:"auto_open"`
+	Theme                string           `yaml:"theme"`
+	Themes               map[string]Theme `yaml:"themes"`
 }
 
 type Config struct {
@@ -241,6 +242,9 @@ func (cfg *Config) validate() error {
 	if limit := cfg.Inbox.RecentActivityLimit; limit != nil && (*limit < 0 || *limit > 1000) {
 		return errors.New("inbox.recent_activity_limit: expected an integer from 0 to 1000")
 	}
+	if days := cfg.Inbox.HistoryRetentionDays; days != nil && (*days < 0 || *days > 3650) {
+		return errors.New("inbox.history_retention_days: expected an integer from 0 to 3650")
+	}
 	if err := cfg.Inbox.validateThemes(); err != nil {
 		return err
 	}
@@ -266,7 +270,17 @@ func (cfg *Config) validateRemote() error {
 	if !validURL(cfg.Remote.Origin, true) {
 		return errors.New("remote.origin: expected an HTTPS origin without credentials, path, query, or fragment")
 	}
-	cfg.Remote.Origin = strings.TrimSuffix(cfg.Remote.Origin, "/")
+	// Browsers send a lowercase host and omit the default port in Host and
+	// Origin, so compare against that canonical form.
+	parsed, _ := url.Parse(cfg.Remote.Origin)
+	host := strings.ToLower(parsed.Host)
+	if port := parsed.Port(); port == "443" {
+		host = strings.ToLower(parsed.Hostname())
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+	}
+	cfg.Remote.Origin = "https://" + host
 	if !absolutePath(cfg.Remote.Socket) || cfg.Remote.Socket == cfg.Agent.Socket {
 		return errors.New("remote.socket: expected an absolute path distinct from agent.socket")
 	}

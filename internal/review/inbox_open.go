@@ -8,10 +8,19 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-const inboxOpenCooldown = 15 * time.Second
+const (
+	inboxOpenCooldown = 15 * time.Second
+	maxBrowserStreams = 32
+)
 
+// connectBrowser returns nil when the stream cap is reached, so a LAN peer
+// cannot hold an unbounded number of event streams open.
 func (s *Service) connectBrowser() func() {
 	s.mu.Lock()
+	if s.browserStreams >= maxBrowserStreams {
+		s.mu.Unlock()
+		return nil
+	}
 	s.browserStreams++
 	s.lastBrowserOpen = time.Time{}
 	s.mu.Unlock()

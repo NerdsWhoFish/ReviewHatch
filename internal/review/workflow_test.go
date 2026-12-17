@@ -137,7 +137,8 @@ func TestReviewDecisionsAndDeliveryRecovery(t *testing.T) {
 	if err := s.ReportApply(a, one.ID, one.Revision, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Decide(ctx, two.ID, Decision{Revision: two.Revision, Action: "request_changes"}); err != nil {
+	if _, err := s.Decide(ctx, two.ID, Decision{Revision: two.Revision, Action: "request_changes",
+		Comments: []Comment{{Body: "Keep the original behavior."}}}); err != nil {
 		t.Fatal(err)
 	}
 	denied := <-second

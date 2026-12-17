@@ -52,6 +52,7 @@ export interface Item {
   check?: 'rejected' | 'failed'
   reason?: string
   deliveryStatus?: string
+  handoff?: 'unconfirmed'
   updatedAt: string
   prGroup?: PRGroup
 }
@@ -108,6 +109,10 @@ export interface Finding {
 
 export interface Review extends Item {
   files: FileDiff[]
+  application?: {
+    files?: { path: string; applied: boolean }[]
+    inputChanged?: boolean
+  }
   localChange?: {
     base: string
     mergeBase: string

@@ -39,26 +39,29 @@ type Operations struct {
 	AnalyzePR           func(context.Context, prsource.Revision, func(string, AdvisoryToolsResult))
 	AuthorizePrivatePR  func(string, string) bool
 	RecentActivityLimit *int
-	ReviewSound         *bool
-	WrapLines           *bool
-	ReviewWrapLines     func(Session, Review) *bool
-	Theme               ThemeSettings
-	OpenInbox           func(context.Context) error
-	AuthorizeRoot       func(string) (string, error)
-	AuthorizeScopedEdit func(Session, string, []File) bool
-	ReviewPathsAllowed  func(Session, string, []File) bool
-	LookupCodexTitle    func(context.Context, Session) (string, error)
-	WatchQuestion       func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
-	AuthenticateNative  func(Session) bool
-	Check               func(context.Context, Session, Review) ([]Finding, error)
-	Baseline            func(Session, Review) error
-	Render              func(Session, Review, Delivery) (string, error)
-	HasLanguageServer   func(Session, Review, string) bool
-	NavigationLimited   func(Review) bool
-	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
-	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
-	Logger              *slog.Logger
-	Tracer              trace.Tracer
+	// HistoryRetentionDays bounds finished review history. Nil uses the
+	// default; zero keeps history forever.
+	HistoryRetentionDays *int
+	ReviewSound          *bool
+	WrapLines            *bool
+	ReviewWrapLines      func(Session, Review) *bool
+	Theme                ThemeSettings
+	OpenInbox            func(context.Context) error
+	AuthorizeRoot        func(string) (string, error)
+	AuthorizeScopedEdit  func(Session, string, []File) bool
+	ReviewPathsAllowed   func(Session, string, []File) bool
+	LookupCodexTitle     func(context.Context, Session) (string, error)
+	WatchQuestion        func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
+	AuthenticateNative   func(Session) bool
+	Check                func(context.Context, Session, Review) ([]Finding, error)
+	Baseline             func(Session, Review) error
+	Render               func(Session, Review, Delivery) (string, error)
+	HasLanguageServer    func(Session, Review, string) bool
+	NavigationLimited    func(Review) bool
+	Navigate             func(context.Context, Session, Review, Navigation) (any, error)
+	ReadSource           func(context.Context, Session, Review, string, string) (string, error)
+	Logger               *slog.Logger
+	Tracer               trace.Tracer
 }
 
 type Navigation struct {
@@ -73,7 +76,8 @@ type Navigation struct {
 
 type storedReview struct {
 	Review
-	HandedOff bool `json:"handedOff,omitempty"`
+	HandedOff   bool      `json:"handedOff,omitempty"`
+	HandedOffAt time.Time `json:"handedOffAt,omitzero"`
 }
 
 type Service struct {
@@ -130,6 +134,8 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Retention failures are logged and retried by the maintenance loop.
+	_, _ = s.PruneHistory(context.Background(), time.Now())
 	s.questions = newLiveQuestions()
 	s.reviewContext, s.reviewCancel = context.WithCancel(context.Background())
 	s.prAnalyzing = make(map[string]bool)
@@ -148,15 +154,47 @@ func (s *Service) Close() error {
 	return s.db.Close()
 }
 
+// eachActiveReview decodes only reviews that are linting, pending, or
+// released, so startup and maintenance cost does not grow with history.
+func eachActiveReview(tx *bolt.Tx, visit func(storedReview) error) error {
+	var ids []string
+	if err := tx.Bucket(activeReviews).ForEach(func(key, _ []byte) error {
+		ids = append(ids, string(key))
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		item, err := get[storedReview](tx, reviews, id)
+		if errors.Is(err, errMissing) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if activeReview(item.Status) {
+			if err := visit(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) recover() error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		var interrupted []storedReview
 		var detachedPRs []storedReview
-		if err := each(tx, reviews, func(item storedReview) error {
+		if err := eachActiveReview(tx, func(item storedReview) error {
 			if item.Kind == GitHubPR {
 				if item.Status == Pending && item.Detached {
 					detachedPRs = append(detachedPRs, item)
 				}
+				return nil
+			}
+			// Only edits have a hook waiting on them; markdown and local-change
+			// reviews stay pending across restarts without losing their reviewer.
+			if item.Kind != "edit" {
 				return nil
 			}
 			if item.Status == Linting || (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff) {
@@ -176,7 +214,7 @@ func (s *Service) recover() error {
 			if item.Reason == detachedReviewReason {
 				item.Reason = ""
 			}
-			if err := put(tx, reviews, item.ID, item); err != nil {
+			if err := storeReview(tx, item); err != nil {
 				return err
 			}
 		}
@@ -184,7 +222,7 @@ func (s *Service) recover() error {
 			return err
 		}
 		var interruptedDeliveries []Delivery
-		if err := each(tx, deliveries, func(item Delivery) error {
+		if err := eachOpenDelivery(tx, func(item Delivery) error {
 			if item.State == deliveryWaking || item.State == deliveryClaimed {
 				interruptedDeliveries = append(interruptedDeliveries, item)
 			}
@@ -253,7 +291,10 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 	key := tokenDigest(data.Agent + "\x00" + data.NativeID + "\x00" + root)
 	var session Session
 	visibleChange := false
-	err = s.db.Update(func(tx *bolt.Tx) error {
+	err = s.write(ctx, func(tx *bolt.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		id, found := get[string](tx, sessionKeys, key)
 		if found == nil {
 			session, err = get[Session](tx, sessions, id)
@@ -432,7 +473,16 @@ func (s *Service) changed() {
 
 func saveReview(tx *bolt.Tx, item storedReview) error {
 	item.UpdatedAt = time.Now().UTC()
-	return put(tx, reviews, item.ID, item)
+	return storeReview(tx, item)
+}
+
+// storeReview is the only way to write a review record; it keeps the
+// summary and active indexes in step with the full record.
+func storeReview(tx *bolt.Tx, item storedReview) error {
+	if err := put(tx, reviews, item.ID, item); err != nil {
+		return err
+	}
+	return indexReview(tx, item)
 }
 
 func validatePath(path string) bool {

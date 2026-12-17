@@ -217,7 +217,7 @@ func (s *Service) savePRTools(ctx context.Context, key, snapshot, path string, r
 			if result.Findings != nil {
 				item.Findings = result.Findings
 			}
-			if err := put(tx, reviews, item.ID, item); err != nil {
+			if err := storeReview(tx, item); err != nil {
 				return err
 			}
 			changed = true
