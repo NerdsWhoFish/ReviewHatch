@@ -157,7 +157,12 @@ const inputAbsent InputOmission = "absent"
 
 // readSnapshotInput fails for a required input and reports why another is left out.
 func readSnapshotInput(root *os.Root, name string, required, explicit bool, count, remaining int, check string) ([]byte, InputOmission, error) {
-	info, err := inputInfo(root, name)
+	parent, leaf, closeParent, err := openInputParent(root, name)
+	var info fs.FileInfo
+	if err == nil {
+		defer closeParent()
+		info, err = parent.Lstat(leaf)
+	}
 	if err != nil || !info.Mode().IsRegular() {
 		if required && (explicit || !errors.Is(err, fs.ErrNotExist)) {
 			return nil, "", fmt.Errorf("required snapshot input %q is unavailable", name)
@@ -177,7 +182,7 @@ func readSnapshotInput(root *os.Root, name string, required, explicit bool, coun
 		}
 		return nil, OmittedOversized, nil
 	}
-	data, err := readInspected(root, name, true, info)
+	data, err := readInputFile(parent, leaf, true, info)
 	if err != nil {
 		if required {
 			return nil, "", fmt.Errorf("read required snapshot input %q: %w", name, err)
@@ -210,16 +215,12 @@ func unavailableInput(info fs.FileInfo, err error) InputOmission {
 var errInputParent = errors.New("snapshot input parent is not a directory")
 
 func inputInfo(root *os.Root, name string) (fs.FileInfo, error) {
-	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
-		info, err := root.Lstat(parent)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, errInputParent
-		}
+	parent, leaf, closeParent, err := openInputParent(root, name)
+	if err != nil {
+		return nil, err
 	}
-	return root.Lstat(name)
+	defer closeParent()
+	return parent.Lstat(leaf)
 }
 
 func inputNames(root *os.Root, changes map[string]File, inputs *snapshotInputs) ([]string, bool, error) {

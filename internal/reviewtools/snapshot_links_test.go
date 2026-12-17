@@ -73,3 +73,22 @@ func TestReadInspectedRefusesSwappedOrLinkedFiles(t *testing.T) {
 		t.Fatal("followed a final symbolic link")
 	}
 }
+
+func TestReadRegularRejectsLinkedParent(t *testing.T) {
+	directory := t.TempDir()
+	writeFixture(t, directory, "actual/nested/value.go", "original\n")
+	if err := os.Symlink("actual", filepath.Join(directory, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if data, err := readRegular(root, "actual/nested/value.go", true); err != nil || string(data) != "original\n" {
+		t.Fatalf("ordinary nested path: %q (%v)", data, err)
+	}
+	if _, err := readRegular(root, "alias/nested/value.go", true); err == nil {
+		t.Fatal("followed a symbolic link in a parent directory")
+	}
+}

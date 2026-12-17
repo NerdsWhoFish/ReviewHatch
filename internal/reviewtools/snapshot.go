@@ -260,9 +260,6 @@ func proposedFiles(input []File) (map[string]File, error) {
 
 func checkBaseline(root *os.Root, files map[string]File) error {
 	for name, change := range files {
-		if err := noSymlinks(root, name); err != nil {
-			return fmt.Errorf("inspect proposed path %q: %w", name, err)
-		}
 		data, err := readRegular(root, name, true)
 		switch {
 		case change.Before == nil && errors.Is(err, fs.ErrNotExist):
@@ -298,20 +295,64 @@ func readRegular(root *os.Root, name string, live bool) ([]byte, error) {
 	return readInspected(root, name, live, nil)
 }
 
-// readInspected opens only the file the caller, or this function, found with
-// Lstat. os.Root follows in-root symlinks even with O_NOFOLLOW, so identity is
-// what stops a swap from substituting an excluded file under a benign name.
+// Each parent is kept open while descending, since checking an entire path
+// and opening it later would let a renamed parent redirect the read.
+func openInputParent(root *os.Root, name string) (*os.Root, string, func(), error) {
+	leaf := path.Base(name)
+	directory := path.Dir(name)
+	parent := root
+	closeParent := func() {}
+	if directory == "." {
+		return parent, leaf, closeParent, nil
+	}
+	for part := range strings.SplitSeq(directory, "/") {
+		info, err := parent.Lstat(part)
+		if err != nil {
+			closeParent()
+			return nil, "", nil, err
+		}
+		if !info.IsDir() {
+			closeParent()
+			return nil, "", nil, errInputParent
+		}
+		next, err := parent.OpenRoot(part)
+		closeParent()
+		if err != nil {
+			return nil, "", nil, err
+		}
+		opened, err := next.Stat(".")
+		if err != nil || !os.SameFile(info, opened) {
+			_ = next.Close()
+			return nil, "", nil, errInputParent
+		}
+		parent = next
+		closeParent = func() { _ = next.Close() }
+	}
+	return parent, leaf, closeParent, nil
+}
+
 func readInspected(root *os.Root, name string, live bool, inspected fs.FileInfo) ([]byte, error) {
+	parent, leaf, closeParent, err := openInputParent(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer closeParent()
+	return readInputFile(parent, leaf, live, inspected)
+}
+
+// os.Root can follow in-root links, so compare the file we opened to the
+// directory entry we inspected before reading it.
+func readInputFile(parent *os.Root, leaf string, live bool, inspected fs.FileInfo) ([]byte, error) {
 	if inspected == nil {
 		var err error
-		if inspected, err = root.Lstat(name); err != nil {
+		if inspected, err = parent.Lstat(leaf); err != nil {
 			return nil, err
 		}
 	}
 	if inspected.Mode()&fs.ModeSymlink != 0 {
 		return nil, errors.New("symbolic links are not review files")
 	}
-	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := parent.OpenFile(leaf, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
