@@ -3,11 +3,17 @@ package review
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -20,6 +26,12 @@ const (
 	deliveryFailed       = "failed"
 	deliveryExpired      = "expired"
 	approvalNoticeTTL    = 5 * time.Minute
+	claimRetries         = 3
+)
+
+var (
+	errRender        = errors.New("render review feedback")
+	errDeliveryMoved = errors.New("delivery changed while rendering")
 )
 
 func queueFeedback(tx *bolt.Tx, item *Review, event string, comments []Comment) error {
@@ -29,20 +41,68 @@ func queueFeedback(tx *bolt.Tx, item *Review, event string, comments []Comment) 
 	return put(tx, deliveries, delivery.ID, delivery)
 }
 
+// openDelivery reports whether a delivery can still change without an agent
+// naming it by ID. Only these records are scanned by the delivery loop.
+func openDelivery(d Delivery) bool {
+	switch d.State {
+	case deliveryPending, deliveryNotified, deliveryWaking, deliveryClaimed:
+		return true
+	}
+	return false
+}
+
+func eachOpenDelivery(tx *bolt.Tx, visit func(Delivery) error) error {
+	return each(tx, deliveries, func(item Delivery) error {
+		if !openDelivery(item) {
+			return nil
+		}
+		return visit(item)
+	})
+}
+
+// hasWaiter is safe to call inside a storage transaction: s.mu is only ever
+// held briefly and never while waiting on storage.
+func (s *Service) hasWaiter(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.waiters[id]
+	return ok
+}
+
 func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string) (Feedback, error) {
 	if s.ops.Render == nil {
 		return Feedback{}, ErrNotFound
 	}
 	ctx, span := s.ops.Tracer.Start(ctx, "review.feedback.claim")
 	defer span.End()
+	for range claimRetries {
+		feedback, err := s.claimOnce(ctx, session, id)
+		if errors.Is(err, errDeliveryMoved) && id == "" {
+			continue
+		}
+		if errors.Is(err, errDeliveryMoved) {
+			err = ErrConflict
+		}
+		if err != nil {
+			span.SetStatus(codes.Error, "")
+			return Feedback{}, err
+		}
+		s.changed()
+		return feedback, nil
+	}
+	return Feedback{}, ErrNotFound
+}
+
+// claimOnce renders outside any transaction so a slow renderer cannot hold
+// the bbolt writer lock. The claim commits only if the delivery is unchanged.
+func (s *Service) claimOnce(ctx context.Context, session Session, id string) (Feedback, error) {
 	var selected Delivery
-	var rendered string
-	s.mu.Lock()
-	err := s.write(ctx, func(tx *bolt.Tx) error {
+	var item storedReview
+	now := time.Now()
+	err := s.db.View(func(tx *bolt.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		now := time.Now()
 		if id != "" {
 			var err error
 			selected, err = get[Delivery](tx, deliveries, id)
@@ -56,16 +116,18 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 				return ErrConflict
 			}
 		} else {
-			if err := each(tx, deliveries, func(item Delivery) error {
-				if item.SessionID == session.ID && s.waiters[item.ReviewID] == nil && claimable(item) && !item.expiredApprovalNotice(now) && !item.ReservedUntil.After(now) &&
-					(selected.ID == "" || item.CreatedAt.Before(selected.CreatedAt)) {
-					review, err := get[storedReview](tx, reviews, item.ReviewID)
-					if err != nil {
-						return err
-					}
-					if s.prReviewAllowed(review.Review) {
-						selected = item
-					}
+			if err := eachOpenDelivery(tx, func(candidate Delivery) error {
+				if candidate.SessionID != session.ID || !claimable(candidate) || candidate.expiredApprovalNotice(now) ||
+					candidate.ReservedUntil.After(now) || s.hasWaiter(candidate.ReviewID) ||
+					(selected.ID != "" && !candidate.CreatedAt.Before(selected.CreatedAt)) {
+					return nil
+				}
+				review, err := get[storedReview](tx, reviews, candidate.ReviewID)
+				if err != nil {
+					return err
+				}
+				if s.prReviewAllowed(review.Review) {
+					selected = candidate
 				}
 				return nil
 			}); err != nil {
@@ -75,28 +137,47 @@ func (s *Service) ClaimFeedback(ctx context.Context, session Session, id string)
 				return ErrNotFound
 			}
 		}
-		item, err := get[storedReview](tx, reviews, selected.ReviewID)
+		var err error
+		item, err = get[storedReview](tx, reviews, selected.ReviewID)
 		if err != nil {
 			return err
 		}
 		if !s.prReviewAllowed(item.Review) {
 			return ErrForbidden
 		}
-		rendered, err = s.ops.Render(session, item.Review, selected)
+		return nil
+	})
+	if err != nil {
+		return Feedback{}, err
+	}
+	rendered, err := s.ops.Render(session, item.Review, selected)
+	if err != nil {
+		return Feedback{}, fmt.Errorf("%w: %w", errRender, err)
+	}
+	err = s.write(ctx, func(tx *bolt.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, err := get[Delivery](tx, deliveries, selected.ID)
 		if err != nil {
 			return err
 		}
-		selected.State, selected.ClaimedAt = deliveryClaimed, time.Now().UTC()
-		selected.ReservedUntil = time.Time{}
-		return saveDelivery(tx, selected)
+		if !sameDeliveryState(current, selected) {
+			return errDeliveryMoved
+		}
+		current.State, current.ClaimedAt = deliveryClaimed, time.Now().UTC()
+		current.ReservedUntil = time.Time{}
+		return saveDelivery(tx, current)
 	})
-	s.mu.Unlock()
-	if err == nil {
-		s.changed()
-		return Feedback{ID: selected.ID, Text: rendered}, nil
+	if err != nil {
+		return Feedback{}, err
 	}
-	span.SetStatus(codes.Error, "")
-	return Feedback{}, err
+	return Feedback{ID: selected.ID, Text: rendered}, nil
+}
+
+func sameDeliveryState(current, observed Delivery) bool {
+	return current.State == observed.State && current.Attempt == observed.Attempt &&
+		current.ClaimedAt.Equal(observed.ClaimedAt) && current.ReservedUntil.Equal(observed.ReservedUntil)
 }
 
 func (s *Service) WaitFeedback(ctx context.Context, session Session, wait time.Duration) (Feedback, error) {
@@ -185,12 +266,19 @@ func (s *Service) Deliver(ctx context.Context, wake WakeFunc) {
 	}
 }
 
+func (s *Service) warnFailure(ctx context.Context, message string, err error) {
+	kind := failureKind(err)
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("reviewhatch.failure_kind", kind))
+	s.ops.Logger.WarnContext(ctx, message, "reviewhatch.failure_kind", kind)
+}
+
 func (s *Service) deliverNext(ctx context.Context, wake WakeFunc) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.feedback.wake")
 	defer span.End()
 	session, delivery, body, err := s.reserveWake(ctx)
 	if err != nil {
-		s.ops.Logger.WarnContext(ctx, "Could not reserve review feedback")
+		span.SetStatus(codes.Error, "")
+		s.warnFailure(ctx, "Could not reserve review feedback", err)
 		return
 	}
 	if delivery.ID == "" {
@@ -219,33 +307,34 @@ func (s *Service) deliverNext(ctx context.Context, wake WakeFunc) {
 		}
 		return saveDelivery(tx, current)
 	}); err != nil {
-		s.ops.Logger.WarnContext(ctx, "Could not record feedback wake result")
+		s.warnFailure(ctx, "Could not record feedback wake result", err)
 	}
 	s.changed()
 }
 
-func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, error) {
-	var session Session
-	var chosen Delivery
-	var body string
-	var expired []Delivery
-	if s.ops.Render == nil {
-		return session, chosen, body, nil
-	}
-	s.mu.Lock()
-	err := s.write(ctx, func(tx *bolt.Tx) error {
-		now := time.Now()
-		var chosenReview storedReview
-		if err := each(tx, deliveries, func(item Delivery) error {
+type wakeCandidate struct {
+	session Session
+	review  storedReview
+	chosen  Delivery
+	expired []Delivery
+}
+
+// selectWake reads without a write transaction so an idle Inbox does not
+// commit (and fsync) once per tick.
+func (s *Service) selectWake(now time.Time) (wakeCandidate, error) {
+	var found wakeCandidate
+	err := s.db.View(func(tx *bolt.Tx) error {
+		return eachOpenDelivery(tx, func(item Delivery) error {
 			if claimable(item) && item.expiredApprovalNotice(now) {
-				expired = append(expired, item)
+				found.expired = append(found.expired, item)
 				return nil
 			}
 			// Codex can hold queued input behind a long-running turn.
 			if item.approvalNotice() {
 				return nil
 			}
-			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.waiters[item.ReviewID] != nil || (chosen.ID != "" && !item.CreatedAt.Before(chosen.CreatedAt)) {
+			if item.State != deliveryPending || item.ReservedUntil.After(now) || s.hasWaiter(item.ReviewID) ||
+				(found.chosen.ID != "" && !item.CreatedAt.Before(found.chosen.CreatedAt)) {
 				return nil
 			}
 			if now.Before(item.ClaimedAt.Add(time.Duration(item.Attempt*item.Attempt) * time.Second)) {
@@ -255,58 +344,123 @@ func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, e
 			if err != nil {
 				return err
 			}
-			if !s.sessionAuthorized(agent) {
+			if !s.sessionAuthorized(agent) || !slices.Contains(agent.Capabilities, "wake") {
 				return nil
 			}
-			for _, capability := range agent.Capabilities {
-				if capability == "wake" {
-					review, err := get[storedReview](tx, reviews, item.ReviewID)
-					if err != nil {
-						return err
-					}
-					if s.prReviewAllowed(review.Review) {
-						session, chosen, chosenReview = agent, item, review
-					}
-					break
-				}
+			review, err := get[storedReview](tx, reviews, item.ReviewID)
+			if err != nil {
+				return err
+			}
+			if s.prReviewAllowed(review.Review) {
+				found.session, found.chosen, found.review = agent, item, review
 			}
 			return nil
-		}); err != nil {
-			return err
-		}
-		for _, item := range expired {
+		})
+	})
+	return found, err
+}
+
+func (s *Service) expireApprovalNotices(ctx context.Context, observed []Delivery, now time.Time) error {
+	expired := 0
+	err := s.write(ctx, func(tx *bolt.Tx) error {
+		for _, notice := range observed {
+			item, err := get[Delivery](tx, deliveries, notice.ID)
+			if err != nil {
+				return err
+			}
+			if !claimable(item) || !item.expiredApprovalNotice(now) {
+				continue
+			}
 			item.State = deliveryExpired
 			if err := saveDelivery(tx, item); err != nil {
 				return err
 			}
+			expired++
 		}
-		if chosen.ID == "" {
-			return nil
-		}
-		event := chosen
-		event.Event = "wake"
-		var err error
-		event.Rendered, err = s.ops.Render(session, chosenReview.Review, chosen)
-		if err == nil {
-			body, err = s.ops.Render(session, chosenReview.Review, event)
-		}
-		if err != nil {
-			chosen.ClaimedAt = now.UTC().Add(5 * time.Second)
-			chosen.Attempt = max(chosen.Attempt, 1)
-			if err := put(tx, deliveries, chosen.ID, chosen); err != nil {
-				return err
-			}
-			chosen = Delivery{}
-			return nil
-		}
-		chosen.State, chosen.ClaimedAt = deliveryWaking, now.UTC()
-		chosen.Attempt++
-		return saveDelivery(tx, chosen)
+		return nil
 	})
-	s.mu.Unlock()
-	if err == nil && len(expired) > 0 {
-		s.ops.Logger.InfoContext(ctx, "Expired detached approval notices", "count", len(expired))
+	if err == nil && expired > 0 {
+		s.ops.Logger.InfoContext(ctx, "Expired detached approval notices", "count", expired)
 		s.changed()
 	}
-	return session, chosen, body, err
+	return err
+}
+
+func (s *Service) reserveWake(ctx context.Context) (Session, Delivery, string, error) {
+	if s.ops.Render == nil {
+		return Session{}, Delivery{}, "", nil
+	}
+	now := time.Now()
+	found, err := s.selectWake(now)
+	if err != nil {
+		return Session{}, Delivery{}, "", err
+	}
+	if len(found.expired) > 0 {
+		if err := s.expireApprovalNotices(ctx, found.expired, now); err != nil {
+			return Session{}, Delivery{}, "", err
+		}
+	}
+	if found.chosen.ID == "" {
+		return Session{}, Delivery{}, "", nil
+	}
+	chosen := found.chosen
+	event := chosen
+	event.Event = "wake"
+	var body string
+	event.Rendered, err = s.ops.Render(found.session, found.review.Review, chosen)
+	if err == nil {
+		body, err = s.ops.Render(found.session, found.review.Review, event)
+	}
+	rendered := err == nil
+	reserved := false
+	err = s.write(ctx, func(tx *bolt.Tx) error {
+		current, err := get[Delivery](tx, deliveries, chosen.ID)
+		if err != nil {
+			return err
+		}
+		if !sameDeliveryState(current, chosen) || s.hasWaiter(current.ReviewID) {
+			return nil
+		}
+		if !rendered {
+			current.ClaimedAt = now.UTC().Add(5 * time.Second)
+			current.Attempt = max(current.Attempt, 1)
+			return put(tx, deliveries, current.ID, current)
+		}
+		current.State, current.ClaimedAt = deliveryWaking, now.UTC()
+		current.Attempt++
+		chosen = current
+		reserved = true
+		return saveDelivery(tx, current)
+	})
+	if err != nil || !reserved {
+		return Session{}, Delivery{}, "", err
+	}
+	return found.session, chosen, body, nil
+}
+
+// failureKind maps an internal error to a bounded label that is safe to log
+// and attach to spans without exposing paths, identifiers, or content.
+func failureKind(err error) string {
+	var syntax *json.SyntaxError
+	var typed *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, errMissing):
+		return "missing"
+	case errors.Is(err, errRender):
+		return "render"
+	case errors.As(err, &syntax), errors.As(err, &typed):
+		return "decode"
+	case errors.Is(err, bolterrors.ErrDatabaseNotOpen), errors.Is(err, bolterrors.ErrTimeout),
+		errors.Is(err, bolterrors.ErrTxClosed), errors.Is(err, bolterrors.ErrDatabaseReadOnly),
+		errors.Is(err, bolterrors.ErrMaxSizeReached), errors.Is(err, bolterrors.ErrBucketNotFound):
+		return "storage"
+	default:
+		return "unknown"
+	}
 }

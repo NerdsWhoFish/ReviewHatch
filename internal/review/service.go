@@ -191,7 +191,7 @@ func (s *Service) recover() error {
 			return err
 		}
 		var interruptedDeliveries []Delivery
-		if err := each(tx, deliveries, func(item Delivery) error {
+		if err := eachOpenDelivery(tx, func(item Delivery) error {
 			if item.State == deliveryWaking || item.State == deliveryClaimed {
 				interruptedDeliveries = append(interruptedDeliveries, item)
 			}

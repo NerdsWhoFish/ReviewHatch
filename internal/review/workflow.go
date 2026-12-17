@@ -117,7 +117,6 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	var queuedAttached, queuedInvalid, carriedNotes int
 	revision := proposalDigest(p)
 	key := session.ID + ":" + p.RequestID
-	s.mu.Lock()
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		id, err := get[string](tx, requests, key)
 		if err == nil {
@@ -181,10 +180,13 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		isNew = true
 		return put(tx, requests, key, item.ID)
 	})
+	// Registering after commit is safe: no delivery or decision can target the
+	// edit until check() moves it out of Linting.
 	if err == nil && isNew && item.Kind == "edit" {
+		s.mu.Lock()
 		s.waiters[item.ID] = ctx
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	if err == nil && carriedNotes > 0 {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Int("reviewhatch.retry_notes.attached", carriedNotes))
 	}
@@ -295,7 +297,6 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 			}
 		}
 	}
-	s.mu.Lock()
 	var item storedReview
 	var prKey string
 	err := s.write(ctx, func(tx *bolt.Tx) error {
@@ -373,7 +374,6 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		}
 		return saveReviewDecision(tx, item)
 	})
-	s.mu.Unlock()
 	recordChangeOutcome(span, err == nil, err)
 	if err == nil {
 		if prKey != "" {
@@ -450,7 +450,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		}
 		result.Status = item.Status
 		var selected Delivery
-		err = each(tx, deliveries, func(delivery Delivery) error {
+		err = eachOpenDelivery(tx, func(delivery Delivery) error {
 			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
 				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational" || delivery.Event == EditQuestionEvent) &&
 				(selected.ID == "" || delivery.CreatedAt.Before(selected.CreatedAt)) {
@@ -478,6 +478,8 @@ const detachedReviewReason = "The agent stopped waiting for this edit. You can f
 const detachedApprovalReason = "The agent stopped waiting. The approval is recorded and the original edit stayed blocked."
 
 func (s *Service) waiterActive(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	waiter := s.waiters[id]
 	return waiter != nil && waiter.Err() == nil
 }
@@ -485,6 +487,7 @@ func (s *Service) waiterActive(id string) bool {
 func (s *Service) endWait(ctx context.Context, id string) {
 	s.mu.Lock()
 	delete(s.waiters, id)
+	s.mu.Unlock()
 	var retained bool
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		item, err := get[storedReview](tx, reviews, id)
@@ -494,10 +497,9 @@ func (s *Service) endWait(ctx context.Context, id string) {
 		retained = (item.Status == Pending && !item.Detached) || (item.Status == Released && !item.HandedOff && item.Mode == Blocking)
 		return disconnectReview(tx, item)
 	})
-	s.mu.Unlock()
 	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.review.retained_after_disconnect", retained && err == nil))
 	if err != nil {
-		s.ops.Logger.WarnContext(ctx, "Could not reconcile a closed review waiter")
+		s.warnFailure(ctx, "Could not reconcile a closed review waiter", err)
 	}
 	s.changed()
 }
