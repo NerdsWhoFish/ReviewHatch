@@ -170,25 +170,38 @@ function highlightBlock(removed: Line[], added: Line[], deadline: number) {
   return limited
 }
 
-export function hunksForDiff(lines: Line[], anchored: ReadonlySet<string>, selection: LineSelection | null = null): Hunk[] {
-  const boundaries: { start: number; end: number }[] = []
+// Inclusive before-side line numbers. Omitted lines are context, so both sides
+// exist, and these stay valid when a new anchor splits the gap.
+export interface LineRange {
+  start: number
+  end: number
+}
+
+export function omittedRange(hunk: Hunk): LineRange | undefined {
+  const start = hunk.lines[0]?.old
+  const end = hunk.lines.at(-1)?.old
+  return start === undefined || end === undefined ? undefined : { start, end }
+}
+
+export function hunksForDiff(lines: Line[], anchored: ReadonlySet<string>, selection: LineSelection | null = null,
+  expanded: readonly LineRange[] = []): Hunk[] {
+  const shown = new Uint8Array(lines.length)
   lines.forEach((line, index) => {
     if (line.kind === 'context' && !anchored.has(`old:${line.old}`) && !anchored.has(`new:${line.new}`)
-      && !selectedRow(selection, line.old, line.new)) return
-    const start = Math.max(0, index - 3)
-    const end = Math.min(lines.length, index + 4)
-    const previous = boundaries.at(-1)
-    if (previous && previous.end >= start) previous.end = end
-    else boundaries.push({ start, end })
+      && !selectedRow(selection, line.old, line.new)) {
+      const old = line.old
+      if (old !== undefined && expanded.some(range => old >= range.start && old <= range.end)) shown[index] = 1
+      return
+    }
+    shown.fill(1, Math.max(0, index - 3), Math.min(lines.length, index + 4))
   })
 
   const hunks: Hunk[] = []
-  let next = 0
-  for (const { start, end } of boundaries) {
-    if (next < start) hunks.push({ key: next, lines: lines.slice(next, start), omitted: true })
-    hunks.push({ key: start, lines: lines.slice(start, end), omitted: false })
-    next = end
+  for (let start = 0; start < lines.length;) {
+    let end = start + 1
+    while (end < lines.length && shown[end] === shown[start]) end++
+    hunks.push({ key: start, lines: lines.slice(start, end), omitted: shown[start] === 0 })
+    start = end
   }
-  if (next < lines.length) hunks.push({ key: next, lines: lines.slice(next), omitted: true })
   return hunks
 }
