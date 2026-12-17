@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +9,38 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestAgentRegistrationReturnsRetryAfterDuringShutdown(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("s", 32)
+	request := func(ctx context.Context) *http.Request {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/agent/v1/sessions", strings.NewReader(
+			`{"agent":"custom","name":"Agent","root":"/","nativeId":"native"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		return req
+	}
+	assertUnavailable := func(ctx context.Context) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		s.AgentAPI().ServeHTTP(response, request(ctx))
+		if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "2" {
+			t.Fatalf("registration during shutdown: %d %v %s", response.Code, response.Header(), response.Body)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	assertUnavailable(ctx)
+	if _, err := s.Agent(token); err == nil {
+		t.Fatal("canceled request registered a session")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertUnavailable(t.Context())
+}
 
 func TestBrowserFetchMetadataCSPAndBodyLimit(t *testing.T) {
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{AuthorizeRoot: filepath.Abs})

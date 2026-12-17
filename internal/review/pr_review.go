@@ -88,6 +88,9 @@ func (s *Service) SubmitPR(ctx context.Context, session Session, proposal Propos
 			return PRSubmission{}, errPRChanged
 		}
 		recordChangeOutcome(span, false, err)
+		if errors.Is(err, prsource.ErrRateLimited) || errors.Is(err, prsource.ErrTimedOut) {
+			return PRSubmission{}, err
+		}
 		return PRSubmission{}, errPRLoad
 	}
 	if !validPRRevision(ref, revision) {

@@ -204,7 +204,6 @@ func TestQueuedNotesDoNotEnterReviewerFeedback(t *testing.T) {
 	}{
 		{name: "approval with only agent notes", action: "approve"},
 		{name: "approval with reviewer notes", action: "approve", humanNote: "Reviewer approval note", event: "approve_with_notes"},
-		{name: "denial with only agent notes", action: "request_changes", event: "request_changes"},
 		{name: "denial with reviewer notes", action: "request_changes", humanNote: "Reviewer requests a fix", event: "request_changes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -239,6 +238,12 @@ func TestQueuedNotesDoNotEnterReviewerFeedback(t *testing.T) {
 			defer cancel()
 			result := submitAsync(ctx, s, session, proposal)
 			pending := awaitReview(t, s, session.ID, Pending)
+			if tc.action == "request_changes" {
+				_, err := s.Decide(ctx, pending.ID, Decision{Action: tc.action, Revision: pending.Revision})
+				if !errors.Is(err, errRequestChangesNeedsNote) {
+					t.Fatalf("agent annotations passed the reviewer note requirement: %v", err)
+				}
+			}
 			decision := Decision{Action: tc.action, Revision: pending.Revision}
 			if tc.humanNote != "" {
 				decision.Comments = []Comment{{Body: tc.humanNote}}

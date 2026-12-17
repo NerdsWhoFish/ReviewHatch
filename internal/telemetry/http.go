@@ -13,21 +13,37 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// observeHTTP starts every request span as a new root. Callers on the browser
-// and LAN listeners are untrusted, so an incoming traceparent is kept only as
-// a link and baggage is never extracted into the request context.
+// AgentHandler continues the caller's W3C trace context. Use it only for the
+// private agent socket, where every request carries a session credential.
+func (r *Runtime) AgentHandler(next http.Handler) http.Handler {
+	return observe(next, r.logger, r.traces.Tracer(serviceName), r.duration, true)
+}
+
+// observeHTTP serves untrusted browser and LAN callers: each request span is
+// a new root, an incoming traceparent is kept only as a link, and baggage is
+// never extracted into the request context.
 func observeHTTP(next http.Handler, logger *slog.Logger, tracer trace.Tracer, duration metric.Float64Histogram) http.Handler {
+	return observe(next, logger, tracer, duration, false)
+}
+
+func observe(next http.Handler, logger *slog.Logger, tracer trace.Tracer, duration metric.Float64Histogram, trusted bool) http.Handler {
 	propagator := propagation.TraceContext{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		method := metricMethod(r.Method)
-		options := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindServer), trace.WithNewRoot()}
+		options := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindServer)}
 		headerOnly := trace.ContextWithSpanContext(r.Context(), trace.SpanContext{})
 		remote := trace.SpanContextFromContext(propagator.Extract(headerOnly, propagation.HeaderCarrier(r.Header)))
-		if remote.IsValid() {
-			options = append(options, trace.WithLinks(trace.Link{SpanContext: remote}))
+		parent := r.Context()
+		switch {
+		case trusted && remote.IsValid():
+			parent = trace.ContextWithRemoteSpanContext(r.Context(), remote)
+		case remote.IsValid():
+			options = append(options, trace.WithNewRoot(), trace.WithLinks(trace.Link{SpanContext: remote}))
+		default:
+			options = append(options, trace.WithNewRoot())
 		}
-		ctx, span := tracer.Start(r.Context(), method, options...)
+		ctx, span := tracer.Start(parent, method, options...)
 		defer span.End()
 
 		request := r.WithContext(ctx)

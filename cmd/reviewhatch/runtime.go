@@ -109,7 +109,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	group, run := errgroup.WithContext(ctx)
 	start := func(listener net.Listener, handler http.Handler) {
 		group.Go(func() error {
-			return server.Serve(run, listener, diagnostics.Handler(handler))
+			return server.Serve(run, listener, handler)
 		})
 	}
 	if cfg.Remote.Origin != "" {
@@ -122,10 +122,10 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 			return err
 		}
 		defer func() { _ = remote.Close() }()
-		start(remote, service.Browser(frontend, review.BrowserAccess{ProxyOrigin: origin}))
+		start(remote, diagnostics.Handler(service.Browser(frontend, review.BrowserAccess{ProxyOrigin: origin})))
 	}
-	start(listener, service.Browser(frontend, review.BrowserAccess{ListenAddress: address}))
-	start(agent, service.AgentAPI())
+	start(listener, diagnostics.Handler(service.Browser(frontend, review.BrowserAccess{ListenAddress: address})))
+	start(agent, diagnostics.AgentHandler(service.AgentAPI()))
 	group.Go(func() error {
 		service.RefreshNativeTitles(run)
 		return nil
@@ -160,11 +160,12 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 	runtime := reviewRuntime{cfg: cfg, navigator: reviewtools.NewNavigator(cfg.LanguageServers)}
 	theme := cfg.Inbox.SelectedTheme()
 	return review.Operations{
-		DefaultMode:         cfg.Agent.DefaultMode,
-		ProjectDefaultMode:  func(root string) string { return cfg.Project(root).DefaultMode },
-		RecentActivityLimit: cfg.Inbox.RecentActivityLimit,
-		ReviewSound:         cfg.Inbox.ReviewSound,
-		WrapLines:           cfg.Inbox.WrapLines,
+		DefaultMode:          cfg.Agent.DefaultMode,
+		ProjectDefaultMode:   func(root string) string { return cfg.Project(root).DefaultMode },
+		RecentActivityLimit:  cfg.Inbox.RecentActivityLimit,
+		HistoryRetentionDays: cfg.Inbox.HistoryRetentionDays,
+		ReviewSound:          cfg.Inbox.ReviewSound,
+		WrapLines:            cfg.Inbox.WrapLines,
 		ReviewWrapLines: func(session review.Session, item review.Review) *bool {
 			return cfg.Project(projectForReview(session, item)).WrapLines
 		},

@@ -43,25 +43,25 @@ type Operations struct {
 	// default; zero keeps history forever.
 	HistoryRetentionDays *int
 	ReviewSound          *bool
-	WrapLines           *bool
-	ReviewWrapLines     func(Session, Review) *bool
-	Theme               ThemeSettings
-	OpenInbox           func(context.Context) error
-	AuthorizeRoot       func(string) (string, error)
-	AuthorizeScopedEdit func(Session, string, []File) bool
-	ReviewPathsAllowed  func(Session, string, []File) bool
-	LookupCodexTitle    func(context.Context, Session) (string, error)
-	WatchQuestion       func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
-	AuthenticateNative  func(Session) bool
-	Check               func(context.Context, Session, Review) ([]Finding, error)
-	Baseline            func(Session, Review) error
-	Render              func(Session, Review, Delivery) (string, error)
-	HasLanguageServer   func(Session, Review, string) bool
-	NavigationLimited   func(Review) bool
-	Navigate            func(context.Context, Session, Review, Navigation) (any, error)
-	ReadSource          func(context.Context, Session, Review, string, string) (string, error)
-	Logger              *slog.Logger
-	Tracer              trace.Tracer
+	WrapLines            *bool
+	ReviewWrapLines      func(Session, Review) *bool
+	Theme                ThemeSettings
+	OpenInbox            func(context.Context) error
+	AuthorizeRoot        func(string) (string, error)
+	AuthorizeScopedEdit  func(Session, string, []File) bool
+	ReviewPathsAllowed   func(Session, string, []File) bool
+	LookupCodexTitle     func(context.Context, Session) (string, error)
+	WatchQuestion        func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
+	AuthenticateNative   func(Session) bool
+	Check                func(context.Context, Session, Review) ([]Finding, error)
+	Baseline             func(Session, Review) error
+	Render               func(Session, Review, Delivery) (string, error)
+	HasLanguageServer    func(Session, Review, string) bool
+	NavigationLimited    func(Review) bool
+	Navigate             func(context.Context, Session, Review, Navigation) (any, error)
+	ReadSource           func(context.Context, Session, Review, string, string) (string, error)
+	Logger               *slog.Logger
+	Tracer               trace.Tracer
 }
 
 type Navigation struct {
@@ -293,7 +293,10 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 	key := tokenDigest(data.Agent + "\x00" + data.NativeID + "\x00" + root)
 	var session Session
 	visibleChange := false
-	err = s.db.Update(func(tx *bolt.Tx) error {
+	err = s.write(ctx, func(tx *bolt.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		id, found := get[string](tx, sessionKeys, key)
 		if found == nil {
 			session, err = get[Session](tx, sessions, id)

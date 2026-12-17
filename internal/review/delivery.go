@@ -551,8 +551,9 @@ func failureKind(err error) string {
 		return "render"
 	case errors.As(err, &syntax), errors.As(err, &typed):
 		return "decode"
-	case errors.Is(err, bolterrors.ErrDatabaseNotOpen), errors.Is(err, bolterrors.ErrTimeout),
-		errors.Is(err, bolterrors.ErrTxClosed), errors.Is(err, bolterrors.ErrDatabaseReadOnly),
+	case errors.Is(err, bolterrors.ErrDatabaseNotOpen), errors.Is(err, bolterrors.ErrTimeout):
+		return "unavailable"
+	case errors.Is(err, bolterrors.ErrTxClosed), errors.Is(err, bolterrors.ErrDatabaseReadOnly),
 		errors.Is(err, bolterrors.ErrMaxSizeReached), errors.Is(err, bolterrors.ErrBucketNotFound):
 		return "storage"
 	default:

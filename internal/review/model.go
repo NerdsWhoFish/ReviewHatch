@@ -138,6 +138,8 @@ type Review struct {
 	Findings        []Finding        `json:"findings"`
 	Questions       []QuestionPrompt `json:"questions,omitempty"`
 	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
+	AnswerStatus    string           `json:"answerStatus,omitempty"`
+	Application     *Application     `json:"application,omitempty"`
 	Scope           string           `json:"scope,omitempty"`
 	PullRequest     *PullRequest     `json:"pullRequest,omitempty"`
 	LocalChange     *LocalChange     `json:"localChange,omitempty"`

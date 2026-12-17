@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
@@ -292,9 +293,10 @@ func (s *Service) AgentAPI() http.Handler {
 		var input struct {
 			Revision string `json:"revision"`
 			Applied  bool   `json:"applied"`
+			Application
 		}
 		if decode(w, r, &input) {
-			reply(w, nil, s.ReportApply(session, r.PathValue("id"), input.Revision, input.Applied))
+			reply(w, nil, s.reportApplication(r.Context(), session, r.PathValue("id"), input.Revision, input.Applied, input.Application))
 		}
 	}))
 	mux.HandleFunc("POST /agent/v1/reviews/{id}/annotations", s.agentOnly(func(w http.ResponseWriter, r *http.Request, session Session) {
@@ -339,6 +341,10 @@ func (s *Service) AgentAPI() http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if err := r.Context().Err(); err != nil {
+			reply(w, nil, err)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -407,12 +413,39 @@ func replyNavigation(w http.ResponseWriter, action string, result any, err error
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
+var (
+	errAnswerAwaitingConfirmation = errors.New("the answer was sent and Codex has not confirmed it yet")
+	errRequestChangesNeedsNote    = errors.New("request changes needs a reviewer comment or general note")
+)
+
+const retryAfterSeconds = "2"
+
+// unavailable reports errors a client should retry: the request was cut off
+// by graceful shutdown, or storage is closed or briefly locked.
+func unavailable(err error) bool {
+	switch failureKind(err) {
+	case "canceled", "timeout", "unavailable":
+		return true
+	}
+	return false
+}
+
 func reply(w http.ResponseWriter, value any, err error) {
 	w.Header().Set("Content-Type", "application/json")
+	if errors.Is(err, errAnswerAwaitingConfirmation) {
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(value)
+		return
+	}
 	if err != nil {
 		status, message := http.StatusInternalServerError, "ReviewHatch could not complete the request."
 		inputError, localInput := errors.AsType[LocalChangeInputError](err)
 		switch {
+		case unavailable(err):
+			status, message = http.StatusServiceUnavailable, "ReviewHatch is temporarily unavailable, for example while restarting. Retry the request."
+			w.Header().Set("Retry-After", retryAfterSeconds)
+		case errors.Is(err, errRequestChangesNeedsNote):
+			status, message = http.StatusBadRequest, "Request changes needs a comment or a general note so the agent knows what to change."
 		case errors.Is(err, ErrInvalid):
 			status, message = http.StatusBadRequest, ErrInvalid.Error()
 		case errors.Is(err, ErrForbidden):
@@ -427,6 +460,10 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusUnprocessableEntity, inputError.Error()
 		case errors.Is(err, errPRChanged), errors.Is(err, errPRRequestUsed), errors.Is(err, errPRStaleFeedback):
 			status, message = http.StatusConflict, err.Error()
+		case errors.Is(err, prsource.ErrRateLimited):
+			status, message = http.StatusTooManyRequests, prsource.ErrRateLimited.Error()
+		case errors.Is(err, prsource.ErrTimedOut):
+			status, message = http.StatusGatewayTimeout, prsource.ErrTimedOut.Error()
 		case errors.Is(err, errPRLoad):
 			status, message = http.StatusBadGateway, "GitHub pull request could not be loaded. Check repository access and try again."
 		case errors.Is(err, errNoteQueueFull):

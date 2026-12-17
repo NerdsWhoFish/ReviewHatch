@@ -178,9 +178,15 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.question.observe")
 	defer span.End()
 	span.SetAttributes(attribute.Bool("reviewhatch.question.async", key.Async))
+	// publish may run on a watcher goroutine; publishMu serializes it and the
+	// assignment below happens under q.mu, which guards the later read.
 	var record *questionRecord
+	var publishMu sync.Mutex
+	accepting := true
 	resolution, err := s.ops.WatchQuestion(ctx, session, key.NativeQuestionCall, func(prompts []QuestionPrompt) <-chan map[string]string {
-		if record != nil || !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
+		publishMu.Lock()
+		defer publishMu.Unlock()
+		if !accepting || record != nil || !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
 			return nil
 		}
 		now := time.Now().UTC()
@@ -200,6 +206,9 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 		s.notifyInbox(ctx)
 		return record.answers
 	})
+	publishMu.Lock()
+	accepting = false
+	publishMu.Unlock()
 
 	outcome := "unavailable"
 	q.mu.Lock()
@@ -237,6 +246,7 @@ func (s *Service) finishQuestionLocked(record *questionRecord, status, reason st
 	record.review.Reason = reason
 	record.review.UpdatedAt = time.Now().UTC()
 	record.review.Questions = nil
+	record.review.AnswerStatus = ""
 	select {
 	case <-record.answers:
 	default:
@@ -380,8 +390,10 @@ func (s *Service) answerQuestion(ctx context.Context, id string, input questionA
 		return Review{}, ErrInvalid
 	}
 	record.submitted = true
+	record.review.AnswerStatus = "awaiting_confirmation"
 	record.answers <- input.Answers
 	q.mu.Unlock()
+	s.changed()
 	receipt, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	select {
@@ -395,6 +407,20 @@ func (s *Service) answerQuestion(ctx context.Context, id string, input questionA
 			return item, nil
 		}
 	case <-receipt.Done():
+		if ctx.Err() == nil {
+			q.mu.Lock()
+			item := record.review
+			forwarded := record.forwarded
+			q.mu.Unlock()
+			if item.Status == Pending {
+				span.SetAttributes(attribute.String("reviewhatch.outcome", "awaiting_confirmation"))
+				return item, errAnswerAwaitingConfirmation
+			}
+			if item.Status == Resolved && forwarded {
+				span.SetAttributes(attribute.String("reviewhatch.outcome", "resolved"))
+				return item, nil
+			}
+		}
 	}
 	span.SetAttributes(attribute.String("reviewhatch.outcome", "unconfirmed"))
 	return Review{}, ErrConflict

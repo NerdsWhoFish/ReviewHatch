@@ -206,7 +206,9 @@ function ReviewGroup({ title, items, scope }: {
                 {item.check === 'failed' && item.reason && <span>{item.reason}</span>}
                 {item.status === 'pending' && item.detached && <span>Hook ended</span>}
               </span>
-              <span className="status-badge" data-status={item.status}>{statusTitle(item.status, item.check, item.kind)}</span>
+              <span className="status-badge" data-status={item.status}>
+                {item.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(item.status, item.check, item.kind)}
+              </span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}
             </a>
           </li>

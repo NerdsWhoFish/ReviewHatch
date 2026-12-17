@@ -258,6 +258,8 @@ Use HTTP over the configured Unix socket, normally `~/.config/reviewhatch/data/a
 
 Each file has a project-relative `path` and `before` and `after` contents. Use null for the absent side of a new or removed file. An edit submission waits for the verdict. Apply only if the original caller receives `released: true` for the returned `revision`, then report the result. Cancel a waiting request by closing its connection. Repeating a request ID observes its disposition without releasing the operation again. Changing its payload returns HTTP 409.
 
+When reporting file outcomes, include each reviewed path once. The Inbox shows when an edit lacks a confirmation, and a later report can still settle its outcome. An agent API request that reaches a broker during shutdown can receive HTTP 503 with `Retry-After` in seconds. Before the broker accepts connections, the Unix socket can be absent or refuse the connection.
+
 On repeat registration, omit `nativeTitle` if the host did not report its current title. Send an empty string when the host confirms the session has no native title. The initial `name` remains the fallback.
 
 Claim feedback in the originating session. A claim returns `id` and the rendered `text`. Acknowledge only after handing off the text to that session. Keep the acknowledgement ID for retries. A lost confirmation is shown as uncertain and requires reconciliation. An adapter without a wake capability can claim at its supported lifecycle callbacks.
