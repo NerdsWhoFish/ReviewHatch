@@ -111,6 +111,11 @@ func loadProject(directory string, base Project) (Project, error) {
 		base.Linters = *overlay.Linters
 	}
 	if overlay.LanguageServers != nil {
+		for _, profile := range *overlay.LanguageServers {
+			if profile.GoBuildCache != "" {
+				return Project{}, errors.New("goBuildCache belongs in the operator language server configuration")
+			}
+		}
 		base.LanguageServers = *overlay.LanguageServers
 	}
 	if overlay.Inbox.WrapLines != nil {

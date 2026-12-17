@@ -320,4 +320,11 @@ func TestSanitizeNavigationOmitsOutsideLocations(t *testing.T) {
 		!strings.Contains(string(result), "defined in pkg/main.go and ~/go/pkg/mod/x.go via pkg/main.go") {
 		t.Fatalf("hover scrub = %s, %v", result, err)
 	}
+
+	replacement := filepath.Join(home, "fixture.go")
+	raw, _ = json.Marshal(map[string]any{"changes": map[string]any{inside: []map[string]string{{"newText": replacement}}}})
+	result, _, err = sanitizeNavigation(tree, raw)
+	if err != nil || !strings.Contains(string(result), replacement) {
+		t.Fatalf("replacement text changed: %s, %v", result, err)
+	}
 }

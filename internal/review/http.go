@@ -386,6 +386,9 @@ func replyNavigation(w http.ResponseWriter, action string, result any, err error
 	status := http.StatusUnprocessableEntity
 	var message string
 	switch {
+	case errors.Is(err, reviewtools.ErrNavigationBusy):
+		w.Header().Set("Retry-After", "2")
+		status, message = http.StatusServiceUnavailable, "Language servers are busy with other reviews. Retry in a moment."
 	case errors.Is(err, context.DeadlineExceeded):
 		status, message = http.StatusGatewayTimeout, "The language server reached its configured time limit. Retry or increase the profile timeout."
 	case errors.Is(err, context.Canceled):

@@ -50,11 +50,16 @@ func TestTrustedProjectConfig(t *testing.T) {
 }
 
 func TestProjectCannotChooseGoBuildCache(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, ProjectConfigName), []byte("linters: [{goBuildCache: /operator/cache}]\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadProject(root, Project{DefaultMode: "blocking"}); err == nil {
-		t.Fatal("project selected an operator build cache")
+	for _, section := range []string{"linters", "language_servers"} {
+		t.Run(section, func(t *testing.T) {
+			root := t.TempDir()
+			data := []byte(section + ": [{goBuildCache: /operator/cache}]\n")
+			if err := os.WriteFile(filepath.Join(root, ProjectConfigName), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadProject(root, Project{DefaultMode: "blocking"}); err == nil {
+				t.Fatal("project selected an operator build cache")
+			}
+		})
 	}
 }

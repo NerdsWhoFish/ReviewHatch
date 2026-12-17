@@ -179,7 +179,7 @@ Set `goModuleCache` on a Go linter or language-server profile to use an existing
 Keep the Go toolchain directory and its `bin` directory in `runtimePaths` so the tool can find Go and its standard library.
 The sandbox serves cached modules with network access disabled.
 
-For Go 1.24 or newer, set `goBuildCache` on a Go linter profile in the operator configuration to use an existing, trusted Go build cache. On the broker host, `go env GOCACHE` prints its path. The lint sandbox reads existing artifacts directly and stores new artifacts privately for that invocation. A missing or empty seed falls back to the ordinary sandbox cache.
+For Go 1.24 or newer, set `goBuildCache` on a Go linter or language-server profile in the operator configuration to use an existing, trusted Go build cache. On the broker host, `go env GOCACHE` prints its path. The sandbox reads existing artifacts directly and stores new artifacts in private scratch for the invocation or language-server session. A missing or empty seed falls back to the ordinary sandbox cache.
 
 To check OpenTofu formatting, use `tofu fmt -check -no-color` with `scope: files`, `format: paths`, and `findingExitCodes: [3]`.
 The paths format reads one unformatted filename per line.

@@ -108,6 +108,7 @@ func (n *Navigator) dispatch(
 	// The deadline starts once this request owns the session, so waiting
 	// behind other reviews does not shorten a cold start.
 	ctx, cancel := boundedContext(parent, profile.TimeoutSeconds)
+	defer cancel()
 	type reply struct {
 		result NavigationResult
 		err    error
@@ -117,7 +118,6 @@ func (n *Navigator) dispatch(
 	// waiting immediately. Its bounded exchange can finish so a healthy server
 	// keeps its workspace state.
 	go func() {
-		defer cancel()
 		defer n.release(workspace, session)
 		discard := time.AfterFunc(toolTimeout(profile.TimeoutSeconds)+n.grace, session.cancel)
 		err := session.start(ctx, workspace, profile)
@@ -262,7 +262,7 @@ func (s *languageSession) start(ctx context.Context, workspace languageWorkspace
 	}()
 	tracer := trace.SpanFromContext(ctx).TracerProvider().Tracer(telemetryScope)
 	_, span := tracer.Start(ctx, "review.lsp.start")
-	s.client, s.stop, err = openLanguageServer(s.ctx, s.cancel, workspace.tree, workspace.root, profile)
+	s.client, s.stop, err = openLanguageServer(trace.ContextWithSpan(s.ctx, span), s.cancel, workspace.tree, workspace.root, profile)
 	endPhase(span, err)
 	if err != nil {
 		return err

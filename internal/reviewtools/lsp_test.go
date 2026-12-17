@@ -286,6 +286,9 @@ func TestLSPFixtureProcess(t *testing.T) {
 	if variant == "lsp-fixture-broken" {
 		os.Exit(1)
 	}
+	if variant == "lsp-fixture-cache" && !verifyLSPFixtureCache() {
+		os.Exit(1)
+	}
 	if variant == "lsp-fixture-timeout" {
 		time.Sleep(5 * time.Second)
 		os.Exit(1)

@@ -119,3 +119,37 @@ func TestGoBuildCacheSeedIsReadOnlyInLint(t *testing.T) {
 		t.Fatalf("lint modified the seed: %q, %v", body, err)
 	}
 }
+
+func TestGoBuildCacheSeedIsReadOnlyInLanguageServer(t *testing.T) {
+	needToolSandbox(t)
+	snapshot := fixtureSnapshot(t)
+	seed := t.TempDir()
+	writeFixture(t, seed, "README", goCacheReadme)
+	writeFixture(t, seed, "fixture", "trusted")
+	navigator := fixtureNavigator(t, "lsp-fixture-cache", 20)
+	profiles := append([]LSPProfile(nil), navigator.profiles...)
+	profiles[0].GoBuildCache = seed
+	_, err := navigator.NavigateProject(t.Context(), snapshot, NavigationRequest{Path: "main.go", Side: "after", Action: "capabilities"}, "", profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(seed, "fixture")); err != nil || string(body) != "trusted" {
+		t.Fatalf("language server modified the seed: %q, %v", body, err)
+	}
+}
+
+func verifyLSPFixtureCache() bool {
+	seed, scratch := os.Getenv(goBuildCacheSeed), os.Getenv("GOCACHE")
+	if seed == "" || scratch == "" || os.Getenv("GOCACHEPROG") == "" {
+		return false
+	}
+	fixture := filepath.Join(seed, "fixture")
+	body, err := os.ReadFile(fixture)
+	if err != nil || string(body) != "trusted" {
+		return false
+	}
+	if err := os.WriteFile(fixture, []byte("changed"), 0600); err == nil {
+		return false
+	}
+	return os.WriteFile(filepath.Join(scratch, "fixture"), []byte("scratch"), 0600) == nil
+}

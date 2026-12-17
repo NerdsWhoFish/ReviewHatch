@@ -35,6 +35,7 @@ type LSPProfile struct {
 	Files                 []string       `yaml:"files"`
 	RuntimePaths          []string       `yaml:"runtimePaths"`
 	GoModuleCache         string         `yaml:"goModuleCache"`
+	GoBuildCache          string         `yaml:"goBuildCache"`
 	RootMarkers           []string       `yaml:"rootMarkers"`
 	TimeoutSeconds        int            `yaml:"timeoutSeconds"`
 	Disabled              bool           `yaml:"disabled"`
@@ -76,6 +77,9 @@ func ValidateProfiles(lints []LintProfile, servers []LSPProfile) error {
 		}
 		if !p.Disabled && p.GoModuleCache != "" && !absolutePath(p.GoModuleCache) {
 			return fmt.Errorf("languageServers[%d]: goModuleCache must be an absolute directory", index)
+		}
+		if !p.Disabled && p.GoBuildCache != "" && !absolutePath(p.GoBuildCache) {
+			return fmt.Errorf("languageServers[%d]: goBuildCache must be an absolute directory", index)
 		}
 	}
 	return nil

@@ -298,7 +298,10 @@ type lspClient struct {
 }
 
 func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, root string, profile LSPProfile) (*lspClient, func(), error) {
-	command, cleanup, err := newIsolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache})
+	command, cleanup, err := newIsolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, goCaches{
+		modules: profile.GoModuleCache,
+		build:   profile.GoBuildCache,
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -635,6 +638,10 @@ func (f *navigationFilter) clean(value any, depth int) (any, error) {
 		delete(item, "data")
 		for key, child := range item {
 			switch key {
+			case "newText":
+				// Replacement text belongs to the frozen source preview.
+				// Redacting paths in it would change the edit being previewed.
+				continue
 			case "uri", "targetUri", "oldUri", "newUri":
 				file, err := f.location(child)
 				if err != nil {
@@ -669,7 +676,7 @@ func (f *navigationFilter) clean(value any, depth int) (any, error) {
 	case []any:
 		kept := item[:0]
 		for _, child := range item {
-			if f.outsideLocation(child) {
+			if depth == 0 && f.outsideLocation(child) {
 				f.omitted++
 				continue
 			}
