@@ -2,10 +2,15 @@ package config
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/gittest"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(gittest.Main(m))
+}
 
 func TestGlobalReviewScopes(t *testing.T) {
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -17,10 +22,7 @@ func TestGlobalReviewScopes(t *testing.T) {
 	if err := os.MkdirAll(sub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("git", "-C", root, "init", "-q")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, output)
-	}
+	gittest.Run(t, root, "init", "-q")
 	cfg := Config{}
 	if _, err := cfg.WorkingRoot(sub); err == nil {
 		t.Fatal("default configuration enrolled an unlisted Git worktree")

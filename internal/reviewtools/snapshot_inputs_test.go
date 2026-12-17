@@ -3,19 +3,20 @@ package reviewtools
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/gittest"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(gittest.Main(m))
+}
 
 func runSnapshotGit(t *testing.T, root string, args ...string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
-	}
+	gittest.Run(t, root, args...)
 }
 
 func makeLargeSnapshotInput(t *testing.T, root, name string) {
