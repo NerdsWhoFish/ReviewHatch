@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -22,10 +24,27 @@ const toolOutputLimit = 2 << 20
 
 var toolSlots = make(chan struct{}, 4)
 
+// toolSlotWait bounds the queue separately from each tool's own timeout.
+var toolSlotWait = 2 * time.Minute
+
+// toolFileSizeBlocks caps each file a tool writes at 1 GiB, in the 512-byte
+// blocks that POSIX sh uses for ulimit -f.
+const toolFileSizeBlocks = 1 << 21
+
 // Tool setup errors use fixed operator-facing text without local paths.
 type toolSetupError string
 
 func (e toolSetupError) Error() string { return string(e) }
+
+type toolSlotError struct{}
+
+func (toolSlotError) Error() string { return "timed out waiting for a free tool slot" }
+
+func (toolSlotError) CheckFailureKind() string { return "tool_slot" }
+
+func (toolSlotError) CheckMessage() string {
+	return "Required checks timed out waiting for a free tool slot. Other checks are using every slot; retry when they finish."
+}
 
 func boundedContext(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, toolTimeout(seconds))
@@ -43,21 +62,60 @@ type goCaches struct {
 	build   string
 }
 
-func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, caches goCaches) (*exec.Cmd, func(), error) {
+// acquireToolSlot waits for a shared tool slot under its own limit, so a busy
+// broker is not reported as a slow tool.
+func acquireToolSlot(ctx context.Context) (func(), error) {
+	started := time.Now()
+	wait, cancel := context.WithTimeout(ctx, toolSlotWait)
+	defer cancel()
+	var err error
 	select {
 	case toolSlots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
+		if err = wait.Err(); err != nil {
+			<-toolSlots
+			if ctx.Err() == nil {
+				err = toolSlotError{}
+			}
+		}
+	case <-wait.Done():
+		err = ctx.Err()
+		if err == nil {
+			err = toolSlotError{}
+		}
+	}
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.Int64("reviewhatch.tool.slot_wait_ms", time.Since(started).Milliseconds()),
+		attribute.Bool("reviewhatch.tool.slot_acquired", err == nil),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return func() { <-toolSlots }, nil
+}
+
+func isolatedCommand(ctx context.Context, source, cwd string, command, runtimePaths []string, caches goCaches) (*exec.Cmd, func(), error) {
+	release, err := acquireToolSlot(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	cmd, cleanup, err := newIsolatedCommand(ctx, source, cwd, command, runtimePaths, caches)
 	if err != nil {
-		<-toolSlots
+		release()
 		return nil, nil, err
 	}
 	return cmd, func() {
 		cleanup()
-		<-toolSlots
+		release()
 	}, nil
+}
+
+// sandboxGrants are the read-only paths, executable directories, and Go cache
+// settings a tool receives.
+type sandboxGrants struct {
+	readable    []string
+	bins        []string
+	moduleCache string
+	buildEnv    []string
 }
 
 // newIsolatedCommand grants read access to the frozen tree and named runtimes.
@@ -67,98 +125,26 @@ func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtim
 	if err != nil {
 		return nil, nil, toolSetupError("The configured executable is unavailable. Check the command setting on the broker host.")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, nil, errors.New("cannot determine the host home directory")
-	}
-	home, err = filepath.EvalSymlinks(home)
-	if err != nil {
-		return nil, nil, errors.New("cannot resolve the host home directory")
-	}
-	scratch, err := os.MkdirTemp("", "reviewhatch-tool-*")
+	home, err := resolvedHome()
 	if err != nil {
 		return nil, nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(scratch) }
-	resolvedScratch, err := filepath.EvalSymlinks(scratch)
+	scratch, removeScratch, err := newScratch()
 	if err != nil {
-		cleanup()
 		return nil, nil, err
 	}
-	scratch = resolvedScratch
-	readable := []string{source, scratch, executable, command[0]}
-	bins := []string{"/usr/bin", "/bin"}
-	for _, configured := range runtimePaths {
-		resolved, err := filepath.EvalSymlinks(configured)
-		if err != nil {
-			cleanup()
-			return nil, nil, toolSetupError("A configured runtime path is unavailable. Check runtimePaths on the broker host.")
-		}
-		if broadRuntime(configured, home) || broadRuntime(resolved, home) {
-			cleanup()
-			return nil, nil, toolSetupError("A configured runtime path is too broad. Use a specific tool path in runtimePaths.")
-		}
-		readable = append(readable, configured, resolved)
-		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
-			bins = append(bins, resolved)
-		} else {
-			bins = append(bins, filepath.Dir(resolved))
-		}
-	}
-	var moduleCache string
-	if caches.modules != "" {
-		moduleCache, err = filepath.EvalSymlinks(caches.modules)
-		if err != nil {
-			cleanup()
-			return nil, nil, toolSetupError("The configured Go module cache is unavailable. Check goModuleCache on the broker host.")
-		}
-		info, statErr := os.Stat(moduleCache)
-		if statErr != nil || !info.IsDir() || broadRuntime(caches.modules, home) || broadRuntime(moduleCache, home) {
-			cleanup()
-			return nil, nil, toolSetupError("The configured Go module cache must be a specific directory. Check goModuleCache.")
-		}
-		readable = append(readable, caches.modules, moduleCache)
-	}
-
-	buildEnv, buildPaths, err := sandboxGoBuildCache(caches.build, home, scratch)
+	grants, err := newSandboxGrants(ctx, source, scratch, home, runtimePaths, caches)
 	if err != nil {
-		cleanup()
+		removeScratch()
 		return nil, nil, err
 	}
-	if caches.build != "" {
-		trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.lint.go_build_cache.enabled", len(buildEnv) != 0))
-	}
-	readable = append(readable, buildPaths...)
-
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = darwinCommand(ctx, readable, scratch, executable, command[1:])
-	case "linux":
-		cmd, err = linuxCommand(ctx, readable, scratch, cwd, executable, command[1:])
-	default:
-		err = toolSetupError("This platform has no supported tool sandbox.")
-	}
+	grants.readable = append(grants.readable, executable, command[0])
+	cmd, err := sandboxedCommand(ctx, grants.readable, scratch, cwd, executable, command[1:])
 	if err != nil {
-		cleanup()
+		removeScratch()
 		return nil, nil, err
 	}
-	cmd.Env = []string{
-		"HOME=" + scratch,
-		"TMPDIR=" + scratch,
-		"TMP=" + scratch,
-		"TEMP=" + scratch,
-		"XDG_CACHE_HOME=" + scratch,
-		"PATH=" + strings.Join(bins, string(os.PathListSeparator)),
-		"LANG=C",
-		"GOTOOLCHAIN=local",
-		"GOPROXY=off",
-		"GOSUMDB=off",
-	}
-	if moduleCache != "" {
-		cmd.Env = append(cmd.Env, "GOMODCACHE="+moduleCache)
-	}
-	cmd.Env = append(cmd.Env, buildEnv...)
+	cmd.Env = toolEnvironment(scratch, grants)
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -169,24 +155,215 @@ func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtim
 		return err
 	}
 	cmd.WaitDelay = time.Second
-	return cmd, cleanup, nil
+	return cmd, removeScratch, nil
 }
 
+func resolvedHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", errors.New("cannot determine the host home directory")
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return "", errors.New("cannot resolve the host home directory")
+	}
+	return home, nil
+}
+
+func newScratch() (string, func(), error) {
+	scratch, err := os.MkdirTemp("", "reviewhatch-tool-*")
+	if err != nil {
+		return "", nil, err
+	}
+	remove := func() { _ = os.RemoveAll(scratch) }
+	resolved, err := filepath.EvalSymlinks(scratch)
+	if err != nil {
+		remove()
+		return "", nil, err
+	}
+	return resolved, remove, nil
+}
+
+func newSandboxGrants(ctx context.Context, source, scratch, home string, runtimePaths []string, caches goCaches) (sandboxGrants, error) {
+	grants := sandboxGrants{readable: []string{source, scratch}, bins: []string{"/usr/bin", "/bin"}}
+	// Snapshots of other reviews are siblings of this one.
+	storage := filepath.Dir(filepath.Dir(source))
+	for _, configured := range runtimePaths {
+		resolved, err := filepath.EvalSymlinks(configured)
+		if err != nil {
+			return grants, toolSetupError("A configured runtime path is unavailable. Check runtimePaths on the broker host.")
+		}
+		if unsafeRuntime(configured, resolved, home, storage) {
+			return grants, toolSetupError("A configured runtime path is too broad or sensitive. Use a specific tool path in runtimePaths.")
+		}
+		grants.readable = append(grants.readable, configured, resolved)
+		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
+			grants.bins = append(grants.bins, resolved)
+		} else {
+			grants.bins = append(grants.bins, filepath.Dir(resolved))
+		}
+	}
+	if caches.modules != "" {
+		moduleCache, err := filepath.EvalSymlinks(caches.modules)
+		if err != nil {
+			return grants, toolSetupError("The configured Go module cache is unavailable. Check goModuleCache on the broker host.")
+		}
+		info, statErr := os.Stat(moduleCache)
+		if statErr != nil || !info.IsDir() || unsafeRuntime(caches.modules, moduleCache, home, storage) {
+			return grants, toolSetupError("The configured Go module cache must be a specific directory. Check goModuleCache.")
+		}
+		grants.readable = append(grants.readable, caches.modules, moduleCache)
+		grants.moduleCache = moduleCache
+	}
+	buildEnv, buildPaths, err := sandboxGoBuildCache(caches.build, home, storage, scratch)
+	if err != nil {
+		return grants, err
+	}
+	if caches.build != "" {
+		trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.lint.go_build_cache.enabled", len(buildEnv) != 0))
+	}
+	grants.readable = append(grants.readable, buildPaths...)
+	grants.buildEnv = buildEnv
+	return grants, nil
+}
+
+func unsafeRuntime(configured, resolved, home, storage string) bool {
+	for _, name := range []string{configured, resolved} {
+		if broadRuntime(name, home) || beneath(name, storage) || beneath(storage, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolEnvironment(scratch string, grants sandboxGrants) []string {
+	env := []string{
+		"HOME=" + scratch,
+		"TMPDIR=" + scratch,
+		"TMP=" + scratch,
+		"TEMP=" + scratch,
+		"XDG_CACHE_HOME=" + scratch,
+		"PATH=" + strings.Join(grants.bins, string(os.PathListSeparator)),
+		"LANG=C",
+		"GOTOOLCHAIN=local",
+		"GOPROXY=off",
+		"GOSUMDB=off",
+	}
+	if grants.moduleCache != "" {
+		env = append(env, "GOMODCACHE="+grants.moduleCache)
+	}
+	return append(env, grants.buildEnv...)
+}
+
+var systemRoots = []string{
+	"/", "/opt", "/opt/homebrew", "/opt/homebrew/Cellar", "/opt/homebrew/opt",
+	"/usr", "/usr/local", "/tmp", "/var", "/private", "/private/tmp", "/private/var",
+	"/home", "/Users", "/root", "/etc", "/private/etc", "/run", "/var/run", "/private/var/run",
+	"/Volumes", "/Library", "/System", "/Applications", "/var/tmp", "/private/var/tmp",
+}
+
+// Other users' homes. The operator's own home is checked separately.
+var userRoots = []string{"/Users", "/home", "/root", "/var/root", "/private/var/root"}
+
+// Credential and personal data directories under the operator's home.
+var sensitiveHome = []string{
+	".ssh", ".aws", ".gnupg", ".config", ".kube", ".docker", ".azure", ".netrc", ".npmrc",
+	".git-credentials", ".password-store", ".terraform.d", ".codex", ".claude", ".claude.json",
+	".local/share/keyrings", "library",
+}
+
+// Tool caches under ~/Library are accepted one directory below these.
+var libraryCaches = []string{"library/caches", "library/developer"}
+
+// broadRuntime rejects read grants that would expose a whole home, another
+// user, credentials, removable volumes, or other reviews' snapshots and
+// scratch directories.
 func broadRuntime(directory, home string) bool {
-	if beneath(directory, home) {
+	if beneath(directory, home) || slices.Contains(systemRoots, directory) || reviewpath.Sensitive(directory) {
 		return true
 	}
-	switch directory {
-	case "/", "/opt", "/opt/homebrew", "/opt/homebrew/Cellar", "/opt/homebrew/opt",
-		"/usr", "/usr/local", "/tmp", "/var", "/private", "/private/tmp", "/private/var",
-		"/home", "/Users", "/root", "/etc", "/private/etc", "/run", "/var/run", "/private/var/run":
-		return true
-	default:
-		return false
+	if beneath(home, directory) {
+		return sensitiveHomePath(directory, home)
 	}
+	for _, users := range userRoots {
+		if beneath(users, directory) {
+			return true
+		}
+	}
+	if relative, err := filepath.Rel("/Volumes", directory); err == nil && filepath.IsLocal(relative) && !strings.Contains(relative, "/") {
+		return true
+	}
+	return reviewTemporary(directory)
 }
 
-func darwinCommand(ctx context.Context, readable []string, scratch, executable string, arguments []string) *exec.Cmd {
+func sensitiveHomePath(directory, home string) bool {
+	relative, err := filepath.Rel(home, directory)
+	if err != nil {
+		return true
+	}
+	relative = strings.ToLower(filepath.ToSlash(relative))
+	for _, cache := range libraryCaches {
+		if rest, ok := strings.CutPrefix(relative, cache+"/"); ok && rest != "" {
+			return false
+		}
+	}
+	for _, sensitive := range sensitiveHome {
+		if relative == sensitive || strings.HasPrefix(relative, sensitive+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewTemporary covers the temporary roots that hold other tools' scratch
+// space and temporary snapshots, and the per-user temporary areas of macOS.
+func reviewTemporary(directory string) bool {
+	temporary, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return true
+	}
+	for _, root := range []string{temporary, "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"} {
+		if beneath(directory, root) {
+			return true
+		}
+		relative, err := filepath.Rel(root, directory)
+		if err == nil && filepath.IsLocal(relative) && strings.HasPrefix(strings.ToLower(relative), "reviewhatch-") {
+			return true
+		}
+	}
+	for _, folders := range []string{"/private/var/folders", "/var/folders"} {
+		if beneath(folders, directory) && !beneath(temporary, directory) {
+			return true
+		}
+	}
+	return false
+}
+
+func sandboxedCommand(ctx context.Context, readable []string, scratch, cwd, executable string, arguments []string) (*exec.Cmd, error) {
+	var launcher []string
+	var err error
+	switch runtime.GOOS {
+	case "darwin":
+		launcher = darwinCommand(readable, scratch, executable, arguments)
+	case "linux":
+		launcher, err = linuxCommand(readable, scratch, cwd, executable, arguments)
+	default:
+		err = toolSetupError("This platform has no supported tool sandbox.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return withToolLimits(ctx, launcher), nil
+}
+
+// Every descendant inherits these limits. RLIMIT_NPROC counts all of the user's
+// processes and address-space limits break runtimes that reserve large ranges.
+func withToolLimits(ctx context.Context, launcher []string) *exec.Cmd {
+	script := fmt.Sprintf(`ulimit -c 0 && ulimit -f %d && exec "$@"`, toolFileSizeBlocks)
+	return exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", script, "reviewhatch-tool"}, launcher...)...)
+}
+
+func darwinCommand(readable []string, scratch, executable string, arguments []string) []string {
 	paths := append(readable, "/System", "/Library/Apple", "/usr/lib", "/usr/share", "/usr/bin", "/bin", "/dev/random", "/dev/urandom")
 	var policy strings.Builder
 	policy.WriteString("(version 1)\n(deny default)\n(allow process-exec process-fork sysctl-read)\n")
@@ -208,16 +385,17 @@ func darwinCommand(ctx context.Context, readable []string, scratch, executable s
 		}
 	}
 	fmt.Fprintf(&policy, "(allow file-write* (subpath %s))\n", strconv.Quote(scratch))
-	args := append([]string{"-p", policy.String(), executable}, arguments...)
-	return exec.CommandContext(ctx, "/usr/bin/sandbox-exec", args...)
+	return append([]string{"/usr/bin/sandbox-exec", "-p", policy.String(), executable}, arguments...)
 }
 
-func linuxCommand(ctx context.Context, readable []string, scratch, cwd, executable string, arguments []string) (*exec.Cmd, error) {
+// The new PID namespace from --unshare-all dies with Bubblewrap, so a tool that
+// calls setsid cannot outlive the timeout kill.
+func linuxCommand(readable []string, scratch, cwd, executable string, arguments []string) ([]string, error) {
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
 		return nil, toolSetupError("Bubblewrap is required for isolated tools on Linux. Check that it is installed and on the broker's PATH.")
 	}
-	args := []string{"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
+	args := []string{bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
 	readable = append([]string{"/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/bin", "/lib", "/lib64", "/etc/ld.so.cache"}, readable...)
 	mounted := make(map[string]bool)
 	for _, name := range readable {
@@ -227,7 +405,7 @@ func linuxCommand(ctx context.Context, readable []string, scratch, cwd, executab
 		}
 	}
 	args = append(args, "--bind", scratch, scratch, "--chdir", cwd, "--", executable)
-	return exec.CommandContext(ctx, bwrap, append(args, arguments...)...), nil
+	return append(args, arguments...), nil
 }
 
 type cappedOutput struct {

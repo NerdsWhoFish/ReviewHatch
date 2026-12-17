@@ -25,7 +25,7 @@ const (
 	goCacheReadme       = "This directory holds cached build artifacts from the Go build system.\n"
 )
 
-func sandboxGoBuildCache(configured, home, scratch string) (env, readable []string, err error) {
+func sandboxGoBuildCache(configured, home, storage, scratch string) (env, readable []string, err error) {
 	if configured == "" {
 		return nil, nil, nil
 	}
@@ -33,7 +33,7 @@ func sandboxGoBuildCache(configured, home, scratch string) (env, readable []stri
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil
 	}
-	if err != nil || broadRuntime(configured, home) || broadRuntime(seed, home) {
+	if err != nil || unsafeRuntime(configured, seed, home, storage) {
 		return nil, nil, toolSetupError("goBuildCache must name a specific trusted Go build cache.")
 	}
 	root, err := os.OpenRoot(seed)

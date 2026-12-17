@@ -129,6 +129,8 @@ PR navigation and linting use separately bounded source snapshots for the merge 
 
 Each binary path is absolute. Configure one profile per tool and give it the narrow runtime paths it needs. ReviewHatch runs tools against frozen revisions with a restricted network and filesystem. It blocks edits when a matching required lint profile cannot run. The macOS runner uses Sandbox, and the Linux runner requires Bubblewrap.
 
+Runtime and cache directories must point to specific tool installations or caches. Broad grants such as another user's home, credential directories, and the broker's snapshot storage are rejected. Tools inherit a 1 GiB limit per file and cannot generate core dumps. On Linux, Bubblewrap isolates tool processes in a PID namespace. On macOS, timeout cleanup stops the tool's process group, so configure tools that keep their child processes in that group.
+
 These profiles use Ruff to gate Python edits and gopls to navigate Go files. Use the binary and toolchain paths from the host that runs ReviewHatch.
 
 ```yaml

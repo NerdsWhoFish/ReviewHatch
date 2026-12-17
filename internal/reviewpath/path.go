@@ -11,16 +11,39 @@ import (
 
 // Excluded applies to both review-relative paths and their resolved roots.
 func Excluded(name string) bool {
-	for segment := range strings.SplitSeq(strings.ToLower(filepath.ToSlash(name)), "/") {
+	for segment := range segments(name) {
 		switch segment {
-		case ".git", ".hg", ".svn", "node_modules", ".venv", ".terraform", ".cache", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", ".env":
+		case ".hg", ".svn", "node_modules", ".venv", ".terraform", ".cache":
 			return true
 		}
-		if strings.HasPrefix(segment, ".env.") {
+		if sensitiveSegment(segment) {
 			return true
 		}
 	}
 	return false
+}
+
+// Sensitive reports paths that hold repository internals or credentials. Unlike
+// Excluded, it allows dependency and cache directories that tool runtimes use.
+func Sensitive(name string) bool {
+	for segment := range segments(name) {
+		if sensitiveSegment(segment) {
+			return true
+		}
+	}
+	return false
+}
+
+func segments(name string) func(func(string) bool) {
+	return strings.SplitSeq(strings.ToLower(filepath.ToSlash(name)), "/")
+}
+
+func sensitiveSegment(segment string) bool {
+	switch segment {
+	case ".git", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", ".env":
+		return true
+	}
+	return strings.HasPrefix(segment, ".env.")
 }
 
 func HasMultipleLinks(info fs.FileInfo) bool {
