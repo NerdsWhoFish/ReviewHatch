@@ -303,6 +303,10 @@ select, input, textarea {
   background: var(--paper);
 }
 .file-picker select { width: min(100%, 29rem); font-family: var(--mono); font-size: .82rem; }
+.pr-review-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: .65rem 1rem; margin-top: .65rem; }
+.pr-review-actions:empty { display: none; }
+.pr-review-actions .file-picker { display: grid; flex: 1 1 18rem; min-width: 0; gap: .3rem; }
+.pr-review-actions .file-picker select { width: 100%; }
 
 .diff-frame, .review-notes, .tool-panel { min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: .5rem; }
 .file-label { border-bottom: 1px solid var(--line); background: var(--raised); padding: .8rem .85rem; font-size: .8rem; font-weight: 680; overflow-wrap: anywhere; }

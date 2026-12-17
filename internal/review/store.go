@@ -35,6 +35,7 @@ var (
 	detachedApprovals = []byte("detached-approvals-v1")
 	prProgress        = []byte("pull-requests-v1")
 	prDiscussions     = []byte("pull-request-discussions-v2")
+	prInboxDismissals = []byte("pull-request-inbox-dismissals-v1")
 )
 
 func openStore(directory string) (*bolt.DB, error) {
@@ -58,7 +59,7 @@ func openStore(directory string) (*bolt.DB, error) {
 		return nil, fmt.Errorf("open private review database: %w", err)
 	}
 	if err := db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{sessions, reviews, requests, deliveries, credentials, sessionKeys, queuedNotes, prProgress, prDiscussions} {
+		for _, name := range [][]byte{sessions, reviews, requests, deliveries, credentials, sessionKeys, queuedNotes, prProgress, prDiscussions, prInboxDismissals} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}

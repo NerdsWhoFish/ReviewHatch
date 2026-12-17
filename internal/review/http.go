@@ -57,6 +57,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 	})
 	mux.HandleFunc("POST /api/reviews/{id}/answer", s.answerQuestionRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/dismiss", s.dismissQuestionRequest)
+	mux.HandleFunc("POST /api/reviews/{id}/dismiss-pr", s.dismissPRRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
 		var decision Decision
 		if !decode(w, r, &decision) {

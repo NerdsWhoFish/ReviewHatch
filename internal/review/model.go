@@ -126,6 +126,7 @@ type Summary struct {
 	Mode             string    `json:"mode"`
 	DeliveryStatus   string    `json:"deliveryStatus,omitempty"`
 	UpdatedAt        time.Time `json:"updatedAt"`
+	PRGroup          *PRGroup  `json:"prGroup,omitempty"`
 }
 
 type Review struct {
@@ -142,23 +143,24 @@ type Review struct {
 }
 
 type PullRequest struct {
-	URL              string `json:"url"`
-	Head             string `json:"head"`
-	MergeBase        string `json:"mergeBase"`
-	Path             string `json:"path"`
-	PreviousPath     string `json:"previousPath,omitempty"`
-	Limitation       string `json:"limitation,omitempty"`
-	DiscussionStatus string `json:"discussionStatus,omitempty"`
-	DiscussionOnly   bool   `json:"discussionOnly,omitempty"`
-	FeedbackAllowed  bool   `json:"feedbackAllowed,omitempty"`
-	ToolError        string `json:"toolError,omitempty"`
-	SnapshotKey      string `json:"snapshotKey"`
-	NavigationReady  bool   `json:"navigationReady,omitempty"`
-	Private          bool   `json:"private,omitempty"`
-	RepositoryID     int64  `json:"repositoryId"`
-	Number           int    `json:"number"`
-	Owner            string `json:"owner"`
-	Repo             string `json:"repo"`
+	URL               string `json:"url"`
+	Head              string `json:"head"`
+	MergeBase         string `json:"mergeBase"`
+	Path              string `json:"path"`
+	PreviousPath      string `json:"previousPath,omitempty"`
+	Limitation        string `json:"limitation,omitempty"`
+	DiscussionStatus  string `json:"discussionStatus,omitempty"`
+	DiscussionOnly    bool   `json:"discussionOnly,omitempty"`
+	FeedbackAllowed   bool   `json:"feedbackAllowed,omitempty"`
+	DismissalRevision string `json:"dismissalRevision,omitempty"`
+	ToolError         string `json:"toolError,omitempty"`
+	SnapshotKey       string `json:"snapshotKey"`
+	NavigationReady   bool   `json:"navigationReady,omitempty"`
+	Private           bool   `json:"private,omitempty"`
+	RepositoryID      int64  `json:"repositoryId"`
+	Number            int    `json:"number"`
+	Owner             string `json:"owner"`
+	Repo              string `json:"repo"`
 
 	PrivateHead *prsource.Ref `json:"privateHead,omitempty"`
 }

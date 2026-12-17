@@ -46,6 +46,7 @@ func threadMode(group []Session) string {
 type inboxMembership struct {
 	primary   string
 	directory string
+	thread    string
 }
 
 func (s *Service) inboxThreads(records []Session, tasks map[string][]Task) ([]Session, map[string]inboxMembership, map[string]bool) {
@@ -63,7 +64,7 @@ func (s *Service) inboxThreads(records []Session, tasks map[string][]Task) ([]Se
 		primary.Mode = threadMode(group)
 		primary.Hidden = true
 		for _, session := range group {
-			member := inboxMembership{primary: primary.ID}
+			member := inboxMembership{primary: primary.ID, thread: key}
 			if session.Root != primary.Root {
 				member.directory = session.Root
 			}

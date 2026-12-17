@@ -83,6 +83,7 @@ func (s *Service) Inbox() (Inbox, error) {
 	var withActivity map[string]bool
 	var membership map[string]inboxMembership
 	tasks := s.tasks.forInbox()
+	pullRequests := make(map[string][]prInboxItem)
 	project := func(item Summary) Summary {
 		if member, ok := membership[item.SessionID]; ok {
 			item.SessionID = member.primary
@@ -112,14 +113,29 @@ func (s *Service) Inbox() (Inbox, error) {
 			if item.Status == Linting || !s.prReviewAllowed(item.Review) {
 				return nil
 			}
+			pr := item.PullRequest
+			thread := membership[item.SessionID].thread
+			if pr != nil && (prInboxDismissed(tx, thread, pr) || item.Status == Dismissed) {
+				return nil
+			}
 			summary := project(inboxSummary(item.Review))
 			withActivity[summary.SessionID] = true
+			if pr != nil {
+				if !hidden[summary.SessionID] || activeInInbox(summary.Status) {
+					key := prInboxKey(thread, pullRequestKey(pr.RepositoryID, pr.Number))
+					pullRequests[key] = append(pullRequests[key], prInboxItem{summary, pr})
+				}
+				return nil
+			}
 			if activeInInbox(summary.Status) || (!hidden[summary.SessionID] && s.recentLimit > 0) {
 				view.Reviews = append(view.Reviews, summary)
 			}
 			return nil
 		})
 	})
+	for _, items := range pullRequests {
+		view.Reviews = append(view.Reviews, groupPRInboxItems(items))
+	}
 	for _, question := range s.questionSummaries() {
 		question = project(question)
 		if activeInInbox(question.Status) || (!hidden[question.SessionID] && s.recentLimit > 0) {

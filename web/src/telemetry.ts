@@ -8,6 +8,7 @@ type Operation =
   | 'session.close'
   | 'syntax.highlight'
   | 'navigation.inspect'
+  | 'review.pr.dismiss'
   | 'source.load'
 
 interface Settings {
@@ -20,7 +21,7 @@ const path = '/api/telemetry'
 const operations: Operation[] = [
   'app.render', 'inbox.load', 'review.load', 'review.decision',
   'session.mode', 'navigation.inspect', 'source.load',
-  'session.close', 'syntax.highlight', 'question.answer',
+  'session.close', 'syntax.highlight', 'question.answer', 'review.pr.dismiss',
 ]
 let telemetry: { captureError(error: unknown, operation?: string): void } | undefined
 
@@ -49,6 +50,10 @@ export function captureError(error: unknown, operation: Operation) {
 
 export function captureRequestError(url: string, error: unknown) {
   const pathname = url.split('?')[0]
+  if (pathname.endsWith('/dismiss-pr')) {
+    captureError(error, 'review.pr.dismiss')
+    return
+  }
   const operation: Operation = pathname === '/api/inbox' ? 'inbox.load'
     : pathname.endsWith('/answer') ? 'question.answer'
       : pathname.endsWith('/decision') ? 'review.decision'

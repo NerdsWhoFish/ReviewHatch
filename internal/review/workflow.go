@@ -314,7 +314,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 			return err
 		}
 		if item.PullRequest != nil {
-			prKey, err = decidePR(tx, &item, verdict)
+			prKey, err = s.decidePR(tx, &item, verdict)
 			return err
 		}
 		if item.Kind == LocalChangeKind {

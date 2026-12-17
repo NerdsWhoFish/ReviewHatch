@@ -36,7 +36,9 @@ Record a validated repository identity, PR number, revision, and per-file dispos
 
 Compare each file's old and new paths, status, modes, and exact content identities. Carry a completed file's decision forward only when that change is identical. Create normal Inbox items only for new, changed, or still-unreviewed files. A removed file leaves the active review set. A previous request for changes retains its disposition until the file changes. Same-session retries reuse existing items. When a new agent resumes unfinished work, supersede the previous unfinished items for that PR and route new decisions to the resuming session. Historical links, decisions, and annotations remain tied to the source revision. An attempt to decide a superseded item returns a conflict and keeps the draft recoverable.
 
-Use the normal Inbox rows and session grouping, with a title that identifies the PR and changed file. Keep the existing pending and recent activity behavior, badges, favicon, and sound. The agent command returns after import and never waits on individual decisions.
+Show one row per pull request in the requesting session's Inbox. Open the next pending file and let the reviewer switch files from the review. Keep per-file IDs, annotations, and decision handling. Count the row once for pending and recent activity and retain the favicon and sound. The agent command returns after import and never waits on individual decisions.
+
+Dismiss the entire PR locally. Record the dismissal and mark outstanding files dismissed in the same database transaction. Completed decisions and historical links remain available. A fresh import clears the dismissal and reopens unfinished work. Bind dismissal to the import generation so a stale browser cannot dismiss a newer import of the same head.
 
 ### Bring GitHub discussion into the existing notes UI
 

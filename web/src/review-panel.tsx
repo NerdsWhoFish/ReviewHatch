@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Annotation, Decision, FileDiff, Finding, Location, Review, ReviewSource, Side } from './review-api'
+import type { Annotation, Decision, FileDiff, Finding, Location, PRGroup, Review, ReviewSource, Side } from './review-api'
 import { errorMessage, githubSourceURL, post, request, reviewURL, statusTitle } from './review-api'
 import { fileSelections, hunksForDiff, lineCount, reviewDiff, selectedRow } from './diff'
 import type { Hunk, Line, LineSelection } from './diff'
@@ -418,7 +418,50 @@ function githubDiscussionNotice(status: NonNullable<Review['pullRequest']>['disc
   }
 }
 
-function GitHubDiscussion({ review, sessionLabel, backTo }: { review: Review; sessionLabel?: string; backTo: string }) {
+function PRReviewActions({ review, prGroup, onSelectPRFile, onDismissPR, onRefresh, disabled = false }: Pick<ReviewPanelProps,
+  'review' | 'prGroup' | 'onSelectPRFile' | 'onDismissPR' | 'onRefresh'> & { disabled?: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const revision = review.pullRequest?.dismissalRevision
+  const files = prGroup?.files ?? []
+
+  async function dismiss() {
+    if (busy || !revision) return
+    setError('')
+    setBusy(true)
+    try {
+      await post(reviewURL(review.id) + '/dismiss-pr', { revision })
+      onDismissPR()
+    } catch (cause) {
+      setError(errorMessage(cause))
+      onRefresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <>
+    <div className="pr-review-actions">
+      {files.length > 0 && <div className="file-picker">
+        <label htmlFor="pr-review-file">PR files <span>{prGroup?.pending} of {files.length} waiting</span></label>
+        <select id="pr-review-file" value={review.id} disabled={busy || disabled}
+          onChange={event => onSelectPRFile(event.target.value)}>
+          {prGroup?.discussionId && <option value={prGroup.discussionId}>GitHub discussion</option>}
+          {files.map(file => <option key={file.id} value={file.id}>
+            {file.path} · {statusTitle(file.status, undefined, 'github-pr')}
+          </option>)}
+        </select>
+      </div>}
+      {revision && <button className="button button-outline" type="button" disabled={busy || disabled} onClick={() => void dismiss()}>
+        {busy ? 'Dismissing…' : 'Dismiss PR review'}
+      </button>}
+    </div>
+    {error && <p className="notice" role="alert">{error}</p>}
+  </>
+}
+
+function GitHubDiscussion(props: ReviewPanelProps) {
+  const { review, sessionLabel, backTo } = props
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
   const pr = review.pullRequest
@@ -433,7 +476,8 @@ function GitHubDiscussion({ review, sessionLabel, backTo }: { review: Review; se
           {pr && <span>Head <code title={pr.head}>{pr.head.slice(0, 12)}</code></span>}
           {url && <a className="review-github-link" href={url} target="_blank" rel="noreferrer">View pull request</a>}
         </div>
-        <h2 ref={title} tabIndex={-1}>{review.title}</h2>
+        <h2 ref={title} tabIndex={-1}>{props.prTitle ?? review.title}</h2>
+        <PRReviewActions {...props} />
       </header>
       <section className="review-notes review-discussion" aria-label="Imported GitHub comments">
         {notice && <p className="review-hint" role="status">{notice}</p>}
@@ -453,13 +497,18 @@ type ReviewPanelProps = {
   backTo: string
   onRefresh: () => void
   onComplete: (action: Decision) => void
+  prGroup?: PRGroup
+  prTitle?: string
+  onSelectPRFile: (id: string) => void
+  onDismissPR: () => void
 }
 
 export function ReviewPanel(props: ReviewPanelProps) {
   return props.review.pullRequest?.discussionOnly ? <GitHubDiscussion {...props} /> : <FileReviewPanel {...props} />
 }
 
-function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete, wrapLines, onWrapLinesChange }: ReviewPanelProps) {
+function FileReviewPanel(props: ReviewPanelProps) {
+  const { review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete, wrapLines, onWrapLinesChange } = props
   const storageKey = `reviewhatch:draft:${JSON.stringify([review.id, review.revision])}`
   const [draft, setDraft] = useState(() => readDraft(storageKey))
   const tree = useMemo(() => buildReviewFileTree(review.files ?? []), [review.files])
@@ -499,6 +548,8 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
   const editing = editor !== null
   const isPullRequest = review.kind === 'github-pr'
   const pullRequest = isPullRequest ? review.pullRequest : undefined
+  const showFileTree = !props.prGroup
+  const showFileNavigator = file && (showFileTree || navigationPaths.has(file.path))
   const pullRequestURL = githubSourceURL(pullRequest?.url)
   const pending = (review.kind === 'edit' || review.kind === 'local-change' || isPullRequest) && review.status === 'pending'
   const approveLabel = isPullRequest ? 'Mark reviewed'
@@ -859,14 +910,15 @@ function FileReviewPanel({ review, sessionLabel, sessionAgent, backTo, onRefresh
           {(file || review.kind === 'markdown') && <button className="text-button" type="button" aria-pressed={wrapLines}
             onClick={() => onWrapLinesChange(!wrapLines)}>Wrap lines</button>}
         </div>
-        <h2 ref={title} tabIndex={-1}>{review.title || 'Untitled review'}</h2>
+        <h2 ref={title} tabIndex={-1}>{props.prTitle ?? (review.title || 'Untitled review')}</h2>
         {review.reason && review.reason !== advisoryFailure && <p className="review-reason" role={pending && review.detached ? 'status' : undefined}>{review.reason}</p>}
+        {isPullRequest && <PRReviewActions {...props} disabled={busy !== null} />}
       </header>
 
-      <div className={desktop && file ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
-        {file && <div className="review-file-navigator">
-          {desktop ? <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
-          : !snapshot && <div className="file-picker review-file-picker">
+      <div className={desktop && showFileNavigator ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
+        {showFileNavigator && <div className="review-file-navigator">
+          {desktop ? showFileTree && <ReviewFileTree tree={tree} count={files.length} selectedPath={file.path} onSelect={next => selectFile(next, true)} />
+          : showFileTree && !snapshot && <div className="file-picker review-file-picker">
             <label htmlFor="review-file">Files changed <span>{files.length}</span></label>
             <select id="review-file" value={file.path} onChange={event => selectFile(event.target.value, false)}>
               {files.map(candidate => <option key={candidate.path}>{candidate.path}</option>)}

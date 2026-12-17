@@ -151,10 +151,24 @@ function App() {
   const current = selected?.status === 'linting' ? undefined : selected
   const reviewSession = current && allSessions.find(session => session.id === inboxSessionID(current.sessionId))
   const backTo = inboxLink(reviewSession?.id ?? activeSession?.id)
+  const prRow = current?.pullRequest && reviews.find(item =>
+    item.prGroup && (item.id === current.id || item.prGroup.discussionId === current.id
+      || item.prGroup.files.some(file => file.id === current.id))
+  )
+  const prGroup = prRow?.prGroup
 
   function completeReview(session: string, action: Decision, kind: Review['kind']) {
-    const approval = kind === 'github-pr' ? 'File marked reviewed.' : 'Approval submitted.'
-    const message = action === 'approve' ? approval
+    if (kind === 'github-pr') {
+      if (action === 'approve' || action === 'request_changes') {
+        const files = prGroup?.files ?? []
+        const index = files.findIndex(file => file.id === current?.id)
+        const next = files.slice(index + 1).find(file => file.status === 'pending')
+          ?? files.find(file => file.id !== current?.id && file.status === 'pending')
+        if (next) window.location.hash = inboxLink(session, next.id)
+      }
+      return
+    }
+    const message = action === 'approve' ? 'Approval submitted.'
       : action === 'request_changes' ? 'Changes requested.' : 'Feedback submitted.'
     returnToSession(session, message)
   }
@@ -199,7 +213,13 @@ function App() {
           {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
             wrapLines={wrapLines ?? current.wrapLines ?? inbox?.data?.wrapLines ?? true} onWrapLinesChange={setWrapLines}
             sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} sessionAgent={reviewSession?.agent} backTo={backTo}
-            onRefresh={reload} onComplete={action => completeReview(inboxSessionID(current.sessionId), action, current.kind)} />}
+            prGroup={prGroup} prTitle={prRow?.title}
+            onSelectPRFile={id => { window.location.hash = inboxLink(inboxSessionID(current.sessionId), id) }}
+            onRefresh={reload} onComplete={action => completeReview(inboxSessionID(current.sessionId), action, current.kind)}
+            onDismissPR={() => {
+              reload()
+              returnToSession(inboxSessionID(current.sessionId), 'Pull request review dismissed.')
+            }} />}
           {reviewID && !current && !review?.error && <div className="empty-review">
             <a className="back-link" href={backTo}>← Inbox</a>
             <p role="status">{selected ? 'No review available yet.' : 'Opening review…'}</p>

@@ -53,6 +53,13 @@ export interface Item {
   reason?: string
   deliveryStatus?: string
   updatedAt: string
+  prGroup?: PRGroup
+}
+
+export interface PRGroup {
+  pending: number
+  files: { id: string; path: string; status: Status }[]
+  discussionId?: string
 }
 
 export interface InboxData {
@@ -117,6 +124,7 @@ export interface Review extends Item {
     discussionStatus?: 'loading' | 'ready' | 'stale' | 'unavailable'
     discussionOnly?: boolean
     feedbackAllowed?: boolean
+    dismissalRevision?: string
     toolError?: string
   }
   navigationPaths?: string[]

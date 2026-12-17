@@ -223,6 +223,9 @@ func (s *Service) openPR(ctx context.Context, session Session, key string, reque
 		if err := put(tx, prProgress, key, state); err != nil {
 			return err
 		}
+		if err := tx.Bucket(prInboxDismissals).Delete([]byte(prInboxKey(s.sessionThreadKey(owner), key))); err != nil {
+			return err
+		}
 		return put(tx, requests, prReceiptKey(owner.ID, requestID), prReceipt{
 			Ref: requestRef, Source: prSource(revision), Response: result,
 		})
@@ -313,7 +316,7 @@ func (state prState) allowsFeedback(item Review) bool {
 		(state.SessionID == "" || state.SessionID == item.SessionID)
 }
 
-func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error) {
+func (s *Service) decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error) {
 	pr := item.PullRequest
 	key := pullRequestKey(pr.RepositoryID, pr.Number)
 	state, err := get[prState](tx, prProgress, key)
@@ -321,7 +324,14 @@ func decidePR(tx *bolt.Tx, item *storedReview, decision Decision) (string, error
 		return "", err
 	}
 	entry := state.Files[pr.Path]
-	if entry.ID != item.ID || item.Status == Stale {
+	if entry.ID != item.ID || item.Status == Stale || item.Status == Dismissed {
+		return "", ErrConflict
+	}
+	owner, err := get[Session](tx, sessions, item.SessionID)
+	if err != nil {
+		return "", err
+	}
+	if prInboxDismissed(tx, s.sessionThreadKey(owner), pr) {
 		return "", ErrConflict
 	}
 	switch decision.Action {

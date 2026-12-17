@@ -128,15 +128,23 @@ func (s *Service) refreshPRDiscussion(ctx context.Context, key string, state prS
 	}
 }
 
-func showPRDetails(tx *bolt.Tx, item *Review) error {
+func (s *Service) showPRDetails(tx *bolt.Tx, item *Review) error {
 	pr := item.PullRequest
-	if !pr.DiscussionOnly {
-		key := pullRequestKey(pr.RepositoryID, pr.Number)
-		state, err := get[prState](tx, prProgress, key)
-		if err != nil && !errors.Is(err, errMissing) {
-			return err
-		}
+	key := pullRequestKey(pr.RepositoryID, pr.Number)
+	state, err := get[prState](tx, prProgress, key)
+	if err != nil && !errors.Is(err, errMissing) {
+		return err
+	}
+	owner, err := get[Session](tx, sessions, item.SessionID)
+	if err != nil {
+		return err
+	}
+	if !prInboxDismissed(tx, s.sessionThreadKey(owner), pr) {
 		pr.FeedbackAllowed = state.allowsFeedback(*item)
+		if state.ownsInboxReview(*item) {
+			// A fresh import rotates this token even when the head is unchanged.
+			pr.DismissalRevision = state.Discussion
+		}
 	}
 	discussion, err := get[prDiscussion](tx, prDiscussions, pr.SnapshotKey)
 	if errors.Is(err, errMissing) {

@@ -393,7 +393,7 @@ func (s *Service) Review(id string) (Review, error) {
 		var err error
 		item, err = s.visibleReview(tx, id)
 		if err == nil && item.PullRequest != nil {
-			return showPRDetails(tx, &item.Review)
+			return s.showPRDetails(tx, &item.Review)
 		}
 		return err
 	})

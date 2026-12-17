@@ -8,13 +8,13 @@ ReviewHatch lets a human and an agent review GitHub pull request changes togethe
 
 ### Requirement: Open an existing GitHub pull request for review
 
-ReviewHatch SHALL let an authenticated agent open an existing GitHub.com pull request for review using the existing agent submission CLI. It SHALL add each file that needs review as a normal item in the originating session's Inbox. The response SHALL identify the revision and new or reused file review IDs without waiting for human review.
+ReviewHatch SHALL let an authenticated agent open an existing GitHub.com pull request for review using the existing agent submission CLI. The originating session's Inbox SHALL show one entry for the pull request. The response SHALL identify the revision and new or reused file review IDs without waiting for human review.
 
 #### Scenario: Review a coworker's pull request
 
 - **WHEN** a reviewer asks their agent to review a coworker's existing GitHub PR with three changed files
-- **THEN** the existing Inbox shows three normal, independently reviewable items in the requesting agent's session
-- **AND** every item identifies its file and originating agent session
+- **THEN** the existing Inbox shows one pull request entry with three files in the requesting agent's session
+- **AND** the reviewer can switch between files and decide on each one independently
 - **AND** a retry of the same import returns the same file items and preserves their reviews
 
 #### Scenario: GitHub returns an incomplete manifest
@@ -22,6 +22,12 @@ ReviewHatch SHALL let an authenticated agent open an existing GitHub.com pull re
 - **WHEN** permission, rate limits, or upstream truncation prevent ReviewHatch from establishing the full changed-file manifest
 - **THEN** ReviewHatch reports the reason and leaves previously published review items intact
 - **AND** the Inbox exposes no partial import
+
+#### Scenario: Dismiss and later reopen a pull request review
+
+- **WHEN** the reviewer dismisses the pull request from ReviewHatch
+- **THEN** the entry disappears and its pending file reviews are dismissed without generating feedback or changing GitHub
+- **AND** a fresh import brings back unfinished files and retains completed decisions for identical changes
 
 ### Requirement: Revision-specific file review
 
@@ -36,7 +42,7 @@ Each file item SHALL represent the exact before and after sides of a PR revision
 #### Scenario: Import a changed pull request
 
 - **WHEN** the agent refreshes a PR after its head or merge base changes
-- **THEN** newly changed or unreviewed files appear as normal Inbox items at the new revision
+- **THEN** newly changed or unreviewed files appear in the pull request's Inbox entry at the new revision
 - **AND** completed decisions for identical file changes carry forward without another review item
 - **AND** old links, decisions, and annotations remain readable against their original revisions
 - **AND** an attempted new decision on an old revision conflicts without discarding the reviewer's draft

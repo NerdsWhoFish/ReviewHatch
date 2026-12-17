@@ -191,7 +191,10 @@ function ReviewGroup({ title, items, scope }: {
               <span className="queue-label">
                 <strong>{item.title || 'Untitled review'}</strong>
                 <span>{item.subagent && <>Subagent {item.subagent} <span aria-hidden="true">·</span> </>}
-                  {itemKinds[item.kind].label}</span>
+                  {itemKinds[item.kind].label}
+                  {item.prGroup && (item.prGroup.files.length
+                    ? ` · ${item.prGroup.files.length} ${item.prGroup.files.length === 1 ? 'file' : 'files'}${item.prGroup.pending ? ` · ${item.prGroup.pending} waiting` : ''}`
+                    : ' · GitHub discussion')}</span>
                 {item.workingDirectory && <span className="queue-working-directory">
                   Different working directory <code>{item.workingDirectory}</code>
                 </span>}
