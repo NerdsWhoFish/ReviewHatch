@@ -157,20 +157,8 @@ func appVersion() string {
 }
 
 func reviewOperations(cfg config.Config) (review.Operations, func()) {
-	navigator := reviewtools.NewNavigator(cfg.LanguageServers)
-	snapshotPath := func(item review.Review) string {
-		if item.PullRequest != nil {
-			return prSnapshotDirectory(cfg, item.PullRequest.SnapshotKey)
-		}
-		return filepath.Join(cfg.DataDir, "snapshots", item.ID)
-	}
+	runtime := reviewRuntime{cfg: cfg, navigator: reviewtools.NewNavigator(cfg.LanguageServers)}
 	theme := cfg.Inbox.SelectedTheme()
-	projectForReview := func(session review.Session, item review.Review) string {
-		if item.PullRequest != nil {
-			return ""
-		}
-		return session.Root
-	}
 	return review.Operations{
 		DefaultMode:         cfg.Agent.DefaultMode,
 		ProjectDefaultMode:  func(root string) string { return cfg.Project(root).DefaultMode },
@@ -183,145 +171,188 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		Theme:              review.ThemeSettings{Base: theme.Base, Colors: theme.Colors},
 		AuthorizeRoot:      cfg.AuthorizedRoot,
 		AuthenticateNative: func(session review.Session) bool { return authenticatedNativeHook(cfg, session) },
-		LoadLocalChange: func(ctx context.Context, session review.Session, base string) (review.LocalChangeSet, error) {
-			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
-				return review.LocalChangeSet{}, review.ErrForbidden
-			}
-			change, err := reviewtools.CollectLocalChange(ctx, session.Root, base)
-			if err != nil {
-				return review.LocalChangeSet{}, review.LocalChangeInputError(err.Error())
-			}
-			result := review.LocalChangeSet{Base: change.Base, MergeBase: change.MergeBase, Notes: change.Notes, Committed: change.Committed}
-			for _, file := range change.Files {
-				result.Files = append(result.Files, review.File(file))
-			}
-			return result, nil
-		},
+		LoadLocalChange:    runtime.loadLocalChange,
 		AuthorizeScopedEdit: func(session review.Session, scope string, files []review.File) bool {
 			return authenticatedNativeHook(cfg, session) && authorizedScopedFiles(cfg, scope, files)
 		},
-		ReviewPathsAllowed: func(session review.Session, scope string, files []review.File) bool {
-			root, err := reviewScopeRoot(session.Root, scope)
-			if err != nil {
-				return false
-			}
-			for _, file := range files {
-				if allowedReviewPath(cfg, filepath.Join(root, file.Path)) != nil {
-					return false
-				}
-			}
-			return true
-		},
-		Check: func(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
-			revision, err := toRevision(cfg, session, item)
-			if err != nil {
-				return nil, reviewtools.CheckFailure("workspace authorization", err)
-			}
-			project := cfg.Project(session.Root)
-			if _, err := reviewtools.CaptureForReview(ctx, snapshotPath(item), revision, project.LanguageServers); err != nil {
-				return nil, reviewtools.CheckFailure("review snapshot", err)
-			}
-			var findings []reviewtools.Finding
-			if revision.FilesOnly {
-				findings, err = lintScopedEdit(ctx, cfg, session.Root, revision)
-				if err != nil {
-					err = reviewtools.CheckFailure("lint workspace preparation", err)
-				}
-			} else {
-				findings, err = reviewtools.LintScopedProject(ctx, revision, project.Linters)
-			}
-			results := make([]review.Finding, 0, len(findings))
-			for _, finding := range findings {
-				results = append(results, review.Finding(finding))
-			}
-			return results, err
-		},
-		Baseline: func(session review.Session, item review.Review) error {
-			revision, err := toRevision(cfg, session, item)
-			if err != nil {
-				return err
-			}
-			return reviewtools.CheckBaseline(revision)
-		},
+		ReviewPathsAllowed: runtime.reviewPathsAllowed,
+		Check:              runtime.check,
+		Baseline:           runtime.baseline,
 		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
 		},
-		HasLanguageServer: func(session review.Session, item review.Review, path string) bool {
-			if item.LocalChange != nil && reviewtools.IsBinaryLocalChange(item.LocalChange.Notes[path]) {
-				return false
-			}
-			return reviewtools.HasLanguageServer(cfg.Project(projectForReview(session, item)).LanguageServers, path)
-		},
-		AnalyzeLocalChange: func(ctx context.Context, session review.Session, item review.Review, report func(review.AdvisoryToolsResult)) {
-			project := cfg.Project(session.Root)
-			usesTools := slices.ContainsFunc(item.Files, func(file review.File) bool {
-				return !reviewtools.IsBinaryLocalChange(item.LocalChange.Notes[file.Path]) &&
-					(reviewtools.HasLanguageServer(project.LanguageServers, file.Path) ||
-						reviewtools.HasLinter(project.Linters, file.Path))
-			})
-			if !usesTools || ctx.Err() != nil {
-				return
-			}
-			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
-				report(review.AdvisoryToolsResult{Reason: "The local project is unavailable for lint and code navigation."})
-				return
-			}
-			change := reviewtools.LocalChange{MergeBase: item.LocalChange.MergeBase, Notes: item.LocalChange.Notes}
-			paths := make([]string, 0, len(item.Files))
-			for _, file := range item.Files {
-				change.Files = append(change.Files, reviewtools.File(file))
-				paths = append(paths, file.Path)
-			}
-			directory := snapshotPath(item)
-			snapshot, err := reviewtools.OpenSnapshot(directory)
-			if err != nil {
-				snapshot, err = reviewtools.CaptureLocalChangeSnapshot(ctx, directory, session.Root, change)
-			}
-			if err != nil {
-				report(review.AdvisoryToolsResult{Reason: "The local snapshot is unavailable for lint and code navigation."})
-				return
-			}
-			report(review.AdvisoryToolsResult{NavigationReady: true})
-			byPath, reasons := runAdvisoryLinters(ctx, snapshot, project.Linters, paths)
-			findings := byPath[""]
-			for _, path := range paths {
-				findings = append(findings, byPath[path]...)
-			}
-			report(review.AdvisoryToolsResult{NavigationReady: true, Findings: findings, Reason: strings.Join(reasons, " ")})
-		},
-		NavigationLimited: func(item review.Review) bool {
-			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
-			return err == nil && snapshot.NavigationLimited()
-		},
-		Navigate: func(ctx context.Context, session review.Session, item review.Review, input review.Navigation) (any, error) {
-			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
-				return nil, review.ErrForbidden
-			}
-			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
-			if err != nil {
-				return nil, review.ErrNotFound
-			}
-			project := projectForReview(session, item)
-			return navigator.NavigateProject(ctx, snapshot, reviewtools.NavigationRequest{
-				Path: prSnapshotPath(item, input.Side, input.Path), Side: input.Side, Line: input.Line, Column: input.Column,
-				Action: input.Action, NewName: input.NewName,
-			}, project, cfg.Project(project).LanguageServers)
-		},
-		ReadSource: func(_ context.Context, session review.Session, item review.Review, side, path string) (string, error) {
-			if _, err := cfg.AuthorizedRoot(session.Root); err != nil {
-				return "", review.ErrForbidden
-			}
-			snapshot, err := reviewtools.OpenSnapshot(snapshotPath(item))
-			if err != nil {
-				return "", review.ErrNotFound
-			}
-			source, err := snapshot.ReadFile(side, prSnapshotPath(item, side, path))
-			if err != nil {
-				return "", review.ErrNotFound
-			}
-			return string(source), nil
-		},
-	}, navigator.Close
+		HasLanguageServer:  runtime.hasLanguageServer,
+		AnalyzeLocalChange: runtime.analyzeLocalChange,
+		NavigationLimited:  runtime.navigationLimited,
+		Navigate:           runtime.navigate,
+		ReadSource:         runtime.readSource,
+	}, runtime.navigator.Close
+}
+
+type reviewRuntime struct {
+	cfg       config.Config
+	navigator *reviewtools.Navigator
+}
+
+func (r reviewRuntime) snapshotPath(item review.Review) string {
+	if item.PullRequest != nil {
+		return prSnapshotDirectory(r.cfg, item.PullRequest.SnapshotKey)
+	}
+	return filepath.Join(r.cfg.DataDir, "snapshots", item.ID)
+}
+
+// Pull request reviews use operator settings, never a local project's.
+func projectForReview(session review.Session, item review.Review) string {
+	if item.PullRequest != nil {
+		return ""
+	}
+	return session.Root
+}
+
+func (r reviewRuntime) loadLocalChange(ctx context.Context, session review.Session, base string) (review.LocalChangeSet, error) {
+	if _, err := r.cfg.AuthorizedRoot(session.Root); err != nil {
+		return review.LocalChangeSet{}, review.ErrForbidden
+	}
+	change, err := reviewtools.CollectLocalChange(ctx, session.Root, base)
+	if err != nil {
+		return review.LocalChangeSet{}, review.LocalChangeInputError(err.Error())
+	}
+	result := review.LocalChangeSet{Base: change.Base, MergeBase: change.MergeBase, Notes: change.Notes, Committed: change.Committed}
+	for _, file := range change.Files {
+		result.Files = append(result.Files, review.File(file))
+	}
+	return result, nil
+}
+
+func (r reviewRuntime) reviewPathsAllowed(session review.Session, scope string, files []review.File) bool {
+	root, err := reviewScopeRoot(session.Root, scope)
+	if err != nil {
+		return false
+	}
+	for _, file := range files {
+		if allowedReviewPath(r.cfg, filepath.Join(root, file.Path)) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (r reviewRuntime) check(ctx context.Context, session review.Session, item review.Review) ([]review.Finding, error) {
+	revision, err := toRevision(r.cfg, session, item)
+	if err != nil {
+		return nil, reviewtools.CheckFailure("workspace authorization", err)
+	}
+	project := r.cfg.Project(session.Root)
+	if _, err := reviewtools.CaptureForReview(ctx, r.snapshotPath(item), revision, project.LanguageServers); err != nil {
+		return nil, reviewtools.CheckFailure("review snapshot", err)
+	}
+	var findings []reviewtools.Finding
+	if revision.FilesOnly {
+		findings, err = lintScopedEdit(ctx, r.cfg, session.Root, revision)
+		if err != nil {
+			err = reviewtools.CheckFailure("lint workspace preparation", err)
+		}
+	} else {
+		findings, err = reviewtools.LintScopedProject(ctx, revision, project.Linters)
+	}
+	results := make([]review.Finding, 0, len(findings))
+	for _, finding := range findings {
+		results = append(results, review.Finding(finding))
+	}
+	return results, err
+}
+
+func (r reviewRuntime) baseline(session review.Session, item review.Review) error {
+	revision, err := toRevision(r.cfg, session, item)
+	if err != nil {
+		return err
+	}
+	return reviewtools.CheckBaseline(revision)
+}
+
+func (r reviewRuntime) hasLanguageServer(session review.Session, item review.Review, path string) bool {
+	if item.LocalChange != nil && reviewtools.IsBinaryLocalChange(item.LocalChange.Notes[path]) {
+		return false
+	}
+	return reviewtools.HasLanguageServer(r.cfg.Project(projectForReview(session, item)).LanguageServers, path)
+}
+
+func (r reviewRuntime) analyzeLocalChange(ctx context.Context, session review.Session, item review.Review, report func(review.AdvisoryToolsResult)) {
+	project := r.cfg.Project(session.Root)
+	usesTools := slices.ContainsFunc(item.Files, func(file review.File) bool {
+		return !reviewtools.IsBinaryLocalChange(item.LocalChange.Notes[file.Path]) &&
+			(reviewtools.HasLanguageServer(project.LanguageServers, file.Path) ||
+				reviewtools.HasLinter(project.Linters, file.Path))
+	})
+	if !usesTools || ctx.Err() != nil {
+		return
+	}
+	if _, err := r.cfg.AuthorizedRoot(session.Root); err != nil {
+		report(review.AdvisoryToolsResult{Reason: "The local project is unavailable for lint and code navigation."})
+		return
+	}
+	change := reviewtools.LocalChange{MergeBase: item.LocalChange.MergeBase, Notes: item.LocalChange.Notes}
+	paths := make([]string, 0, len(item.Files))
+	for _, file := range item.Files {
+		change.Files = append(change.Files, reviewtools.File(file))
+		paths = append(paths, file.Path)
+	}
+	directory := r.snapshotPath(item)
+	snapshot, err := reviewtools.OpenSnapshot(directory)
+	if err != nil {
+		snapshot, err = reviewtools.CaptureLocalChangeSnapshot(ctx, directory, session.Root, change)
+	}
+	if err != nil {
+		report(review.AdvisoryToolsResult{Reason: "The local snapshot is unavailable for lint and code navigation."})
+		return
+	}
+	report(review.AdvisoryToolsResult{NavigationReady: true})
+	byPath, reasons := runAdvisoryLinters(ctx, snapshot, project.Linters, paths)
+	findings := byPath[""]
+	for _, path := range paths {
+		findings = append(findings, byPath[path]...)
+	}
+	report(review.AdvisoryToolsResult{NavigationReady: true, Findings: findings, Reason: strings.Join(reasons, " ")})
+}
+
+func (r reviewRuntime) navigationLimited(item review.Review) bool {
+	snapshot, err := reviewtools.OpenSnapshot(r.snapshotPath(item))
+	return err == nil && snapshot.NavigationLimited()
+}
+
+func (r reviewRuntime) authorizedSnapshot(session review.Session, item review.Review) (*reviewtools.Snapshot, error) {
+	if _, err := r.cfg.AuthorizedRoot(session.Root); err != nil {
+		return nil, review.ErrForbidden
+	}
+	snapshot, err := reviewtools.OpenSnapshot(r.snapshotPath(item))
+	if err != nil {
+		return nil, review.ErrNotFound
+	}
+	return snapshot, nil
+}
+
+func (r reviewRuntime) navigate(ctx context.Context, session review.Session, item review.Review, input review.Navigation) (any, error) {
+	snapshot, err := r.authorizedSnapshot(session, item)
+	if err != nil {
+		return nil, err
+	}
+	project := projectForReview(session, item)
+	return r.navigator.NavigateProject(ctx, snapshot, reviewtools.NavigationRequest{
+		Path: prSnapshotPath(item, input.Side, input.Path), Side: input.Side, Line: input.Line, Column: input.Column,
+		Action: input.Action, NewName: input.NewName,
+	}, project, r.cfg.Project(project).LanguageServers)
+}
+
+func (r reviewRuntime) readSource(_ context.Context, session review.Session, item review.Review, side, path string) (string, error) {
+	snapshot, err := r.authorizedSnapshot(session, item)
+	if err != nil {
+		return "", err
+	}
+	source, err := snapshot.ReadFile(side, prSnapshotPath(item, side, path))
+	if err != nil {
+		return "", review.ErrNotFound
+	}
+	return string(source), nil
 }
 
 func toRevision(cfg config.Config, session review.Session, item review.Review) (reviewtools.Revision, error) {
