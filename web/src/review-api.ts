@@ -132,6 +132,7 @@ export interface Review extends Item {
   wrapLines?: boolean
   markdown?: string
   questions?: AgentQuestion[]
+  answerStatus?: 'awaiting_confirmation'
   questionReplies?: QuestionReply[]
   annotations: Annotation[]
   findings: Finding[]

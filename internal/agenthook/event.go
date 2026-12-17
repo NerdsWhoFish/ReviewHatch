@@ -87,6 +87,10 @@ func (event Event) IsNativeTaskUpdate() bool {
 	return event.Host == Codex && event.Name == PostToolUse && event.ToolName == "update_plan"
 }
 
+func (event Event) IsClaudeQuestion() bool {
+	return event.Host == Claude && event.Name == PreToolUse && event.ToolName == "AskUserQuestion"
+}
+
 // EditKey stays stable between the pre- and post-tool hooks.
 func (event Event) EditKey() string {
 	if !event.IsEdit() || event.SessionID == "" || event.ToolUseID == "" {
@@ -160,8 +164,9 @@ func (event Event) CanDeliver() bool {
 }
 
 type Response struct {
-	Deny     bool
-	Feedback string
+	Deny                bool
+	Feedback            string
+	ClaudeQuestionInput json.RawMessage
 }
 
 type hookOutput struct {
@@ -171,10 +176,11 @@ type hookOutput struct {
 }
 
 type specificOutput struct {
-	EventName                string `json:"hookEventName"`
-	PermissionDecision       string `json:"permissionDecision,omitempty"`
-	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
-	AdditionalContext        string `json:"additionalContext,omitempty"`
+	EventName                string          `json:"hookEventName"`
+	PermissionDecision       string          `json:"permissionDecision,omitempty"`
+	PermissionDecisionReason string          `json:"permissionDecisionReason,omitempty"`
+	AdditionalContext        string          `json:"additionalContext,omitempty"`
+	UpdatedInput             json.RawMessage `json:"updatedInput,omitempty"`
 }
 
 func Respond(w io.Writer, event Event, response Response) error {
@@ -186,6 +192,13 @@ func Respond(w io.Writer, event Event, response Response) error {
 		}
 		output.Specific = &specificOutput{
 			EventName: event.Name, PermissionDecision: "deny", PermissionDecisionReason: response.Feedback,
+		}
+	case len(response.ClaudeQuestionInput) != 0:
+		if !event.IsClaudeQuestion() {
+			return errors.New("only a Claude question hook can return revised question input")
+		}
+		output.Specific = &specificOutput{
+			EventName: event.Name, PermissionDecision: "allow", UpdatedInput: response.ClaudeQuestionInput,
 		}
 	case response.Feedback == "":
 	case !event.CanDeliver():

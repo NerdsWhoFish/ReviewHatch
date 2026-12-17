@@ -86,6 +86,9 @@ func brokerFailure(stage string, err error) hookFailure {
 }
 
 func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (hookResponse, error) {
+	if event.IsClaudeQuestion() {
+		return relayClaudeQuestion(ctx, cfg, event), nil
+	}
 	if event.Name != agenthook.SessionEnd && !event.IsEdit() && !event.CanDeliver() {
 		return hookResponse{}, nil
 	}

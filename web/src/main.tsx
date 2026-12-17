@@ -149,9 +149,9 @@ function App() {
             <StatusNotice error={review.error} onRetry={reload} />
           </div>}
           {current?.kind === 'question' && <QuestionReview key={current.id} review={current}
-            sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} backTo={backTo}
+            sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} sessionAgent={reviewSession?.agent} backTo={backTo}
             onRefresh={reload} onComplete={action => returnToSession(inboxSessionID(current.sessionId),
-              action === 'dismiss' ? 'Question dismissed.' : 'Question resolved in Codex.')} />}
+              action === 'dismiss' ? 'Question removed from the Inbox.' : 'Answer sent to the agent.')} />}
           {current && current.kind !== 'question' && <ReviewPanel key={JSON.stringify([current.id, current.revision])} review={current}
             wrapLines={wrapLines ?? current.wrapLines ?? inbox?.data?.wrapLines ?? true} onWrapLinesChange={setWrapLines}
             sessionLabel={formatSessionLabel(labels.get(inboxSessionID(current.sessionId)))} sessionAgent={reviewSession?.agent} backTo={backTo}

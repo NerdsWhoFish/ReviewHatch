@@ -143,7 +143,7 @@ func (s *Service) questionObserverRequest(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) observeQuestion(session Session, call NativeQuestionCall) error {
-	if s.questions == nil || session.Agent != "codex" {
+	if s.ops.WatchQuestion == nil || session.Agent != "codex" {
 		return ErrForbidden
 	}
 	if !validLabel(call.TurnID, 180) || !validLabel(call.ToolUseID, 180) {
@@ -180,25 +180,23 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 	span.SetAttributes(attribute.Bool("reviewhatch.question.async", key.Async))
 	var record *questionRecord
 	resolution, err := s.ops.WatchQuestion(ctx, session, key.NativeQuestionCall, func(prompts []QuestionPrompt) <-chan map[string]string {
-		if record != nil || !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
+		if !validQuestionPrompts(prompts) || s.reopenQuestionSession(ctx, session) != nil {
 			return nil
 		}
-		now := time.Now().UTC()
 		q.mu.Lock()
-		q.prune(now, true)
-		record = &questionRecord{
-			review: Review{Summary: Summary{
-				ID: rand.Text(), SessionID: session.ID, Revision: rand.Text(), Title: "Codex question",
-				Kind: "question", Status: Pending, Mode: session.Mode, UpdatedAt: now,
-			}, Questions: prompts},
-			watch: key, cancel: cancel,
-			answers: make(chan map[string]string, 1), done: make(chan struct{}),
+		if record != nil || !q.watches[key] {
+			q.mu.Unlock()
+			return nil
 		}
-		q.records[record.review.ID] = record
+		record = q.addRecord(session, key, cancel, "Codex question", prompts)
+		created := record
 		q.mu.Unlock()
+		if created == nil {
+			return nil
+		}
 		s.changed()
 		s.notifyInbox(ctx)
-		return record.answers
+		return created.answers
 	})
 
 	outcome := "unavailable"
@@ -211,14 +209,7 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 		if resolution.Resolved && err == nil {
 			outcome = "resolved"
 			status, reason = Resolved, "The native question was resolved."
-			record.forwarded = record.submitted && validQuestionAnswers(record.review.Questions, resolution.Forwarded)
-			if record.forwarded && s.recentLimit > 0 {
-				for _, prompt := range record.review.Questions {
-					record.review.QuestionReplies = append(record.review.QuestionReplies, QuestionReply{
-						ID: prompt.ID, Header: prompt.Header, Question: prompt.Question, Answer: resolution.Forwarded[prompt.ID],
-					})
-				}
-			}
+			s.recordQuestionReplies(record, resolution.Forwarded)
 			span.SetAttributes(attribute.Bool("reviewhatch.question.forwarded", record.forwarded))
 		}
 		s.finishQuestionLocked(record, status, reason)
@@ -229,6 +220,36 @@ func (s *Service) watchQuestion(session Session, key questionWatch) {
 	span.SetAttributes(attribute.String("reviewhatch.outcome", outcome))
 	if finished {
 		s.changed()
+	}
+}
+
+func (q *liveQuestions) addRecord(session Session, key questionWatch, cancel context.CancelFunc, title string, prompts []QuestionPrompt) *questionRecord {
+	now := time.Now().UTC()
+	q.prune(now, true)
+	if len(q.records) >= maxQuestionRecords {
+		return nil
+	}
+	record := &questionRecord{
+		review: Review{Summary: Summary{
+			ID: rand.Text(), SessionID: session.ID, Revision: rand.Text(), Title: title,
+			Kind: "question", Status: Pending, Mode: session.Mode, UpdatedAt: now,
+		}, Questions: prompts},
+		watch: key, cancel: cancel,
+		answers: make(chan map[string]string, 1), done: make(chan struct{}),
+	}
+	q.records[record.review.ID] = record
+	return record
+}
+
+func (s *Service) recordQuestionReplies(record *questionRecord, answers map[string]string) {
+	record.forwarded = record.submitted && validQuestionAnswers(record.review.Questions, answers)
+	if !record.forwarded || s.recentLimit == 0 {
+		return
+	}
+	for _, prompt := range record.review.Questions {
+		record.review.QuestionReplies = append(record.review.QuestionReplies, QuestionReply{
+			ID: prompt.ID, Header: prompt.Header, Question: prompt.Question, Answer: answers[prompt.ID],
+		})
 	}
 }
 

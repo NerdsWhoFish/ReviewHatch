@@ -130,9 +130,7 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if ops.WatchQuestion != nil {
-		s.questions = newLiveQuestions()
-	}
+	s.questions = newLiveQuestions()
 	s.reviewContext, s.reviewCancel = context.WithCancel(context.Background())
 	s.prAnalyzing = make(map[string]bool)
 	s.changeAnalyzing = make(map[string]bool)

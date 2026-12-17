@@ -58,9 +58,10 @@ function QuestionReplies({ replies }: { replies: QuestionReply[] }) {
   )
 }
 
-export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComplete }: {
+export function QuestionReview({ review, sessionLabel, sessionAgent, backTo, onRefresh, onComplete }: {
   review: Review
   sessionLabel?: string
+  sessionAgent?: string
   backTo: string
   onRefresh: () => void
   onComplete: (action: 'answer' | 'dismiss') => void
@@ -68,24 +69,32 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
   const [answers, setAnswers] = useState(new Map<string, Answer>())
   const [busy, setBusy] = useState<'answer' | 'dismiss' | null>(null)
   const [error, setError] = useState('')
+  const [submitted, setSubmitted] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const questions = review.questions ?? []
   const replies = review.questionReplies ?? []
   const ready = questions.length > 0 && questions.every(question => Boolean(answers.get(question.id)?.value.trim()))
   const pending = review.status === 'pending'
+  const awaitingAnswer = pending && (submitted || review.answerStatus === 'awaiting_confirmation')
+  const useTerminal = sessionAgent === 'claude'
 
   useEffect(() => { heading.current?.focus({ preventScroll: true }) }, [])
 
   async function submit(event: React.SubmitEvent) {
     event.preventDefault()
-    if (!ready || busy || !pending) return
+    if (!ready || busy || !pending || awaitingAnswer) return
     setBusy('answer')
     setError('')
     try {
-      await post(reviewURL(review.id) + '/answer', {
+      const result = await post<Review>(reviewURL(review.id) + '/answer', {
         revision: review.revision,
         answers: Object.fromEntries(questions.map(question => [question.id, answers.get(question.id)?.value.trim()])),
       })
+      if (result?.answerStatus === 'awaiting_confirmation') {
+        setSubmitted(true)
+        onRefresh()
+        return
+      }
       onRefresh()
       onComplete('answer')
     } catch (cause) {
@@ -97,7 +106,7 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
   }
 
   async function dismiss() {
-    if (busy || !pending) return
+    if (busy || !pending || awaitingAnswer) return
     setBusy('dismiss')
     setError('')
     try {
@@ -123,7 +132,7 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
         <h2 ref={heading} tabIndex={-1}>{review.title || 'Agent question'}</h2>
       </header>
       {error && <p className="notice" role="alert">{error}</p>}
-      {pending ? (
+      {awaitingAnswer ? <p className="notice" role="status">Answers sent. Waiting for confirmation from the agent.</p> : pending ? (
         <form className="question-form" onSubmit={submit}>
           {questions.map(question => (
             <QuestionField key={question.id} question={question} answer={answers.get(question.id)}
@@ -134,12 +143,12 @@ export function QuestionReview({ review, sessionLabel, backTo, onRefresh, onComp
               {busy === 'answer' ? 'Sending…' : 'Send answers'}
             </button>
             <button className="button button-outline" type="button" disabled={busy !== null} onClick={() => void dismiss()}>
-              {busy === 'dismiss' ? 'Dismissing…' : 'Dismiss question'}
+              {busy === 'dismiss' ? 'Closing…' : useTerminal ? 'Answer in terminal' : 'Dismiss question'}
             </button>
           </div>
         </form>
       ) : replies.length > 0 ? <QuestionReplies replies={replies} /> : (
-        <p className="review-reason">{review.reason || 'This question is no longer waiting for an answer in Codex.'}</p>
+        <p className="review-reason">{review.reason || 'This question is no longer waiting for an answer.'}</p>
       )}
     </article>
   )
