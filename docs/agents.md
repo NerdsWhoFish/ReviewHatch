@@ -107,7 +107,9 @@ ReviewHatch uses the `session_title` field when Claude sends it through `Session
 
 ## Leave time for a blocking review
 
-The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing installation, set `"timeout": 86400` on that hook in the agent host settings and reload the hook configuration. In Codex, review any updated trust entry with `/hooks`. Keep `"onFailure": "block"` and leave the other hook timeouts short. The timeout belongs to the agent host. A closed client or restarted broker can still end a waiting hook. [Codex command hooks](https://learn.chatgpt.com/docs/hooks) · [Claude Code hook timeouts](https://code.claude.com/docs/en/hooks#timeouts)
+The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing installation, set `"timeout": 86400` on that hook in the agent host settings and reload the hook configuration. In Codex, review any updated trust entry with `/hooks`. Keep `"onFailure": "block"` and leave the other hook timeouts short. The timeout belongs to the agent host. A closed client or restarted broker can still end a waiting hook.
+
+While the broker restarts, hooks retry for about 30 seconds and honor its `Retry-After` header. If the broker stays unreachable, an edit is denied with a message that ReviewHatch is restarting or unreachable, so the agent retries the tool call instead of treating it as a configuration error. Hook calls other than the held edit review give up after 4 seconds without a reply. [Codex command hooks](https://learn.chatgpt.com/docs/hooks) · [Claude Code hook timeouts](https://code.claude.com/docs/en/hooks#timeouts)
 
 In a pending edit review, save a note and choose **Send to agent** to ask a question. The edit stays pending and the waiting tool invocation ends without applying it, so the agent can respond. A later approval of that review sends feedback to the agent. The agent submits a fresh edit to apply the change.
 

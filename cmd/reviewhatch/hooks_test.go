@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/agenthook"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
@@ -23,6 +24,7 @@ func TestNativeEditDenialReportsStageWithoutContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
+	shortRetryWindow(t, 500*time.Millisecond)
 	const private = "private-fixture-text"
 	const socket = "sockets/agent.sock"
 	listener, err := server.ListenUnix(socket)
@@ -55,7 +57,7 @@ func TestNativeEditDenialReportsStageWithoutContent(t *testing.T) {
 	}{
 		{"preview", private, socket, dir, "patch needs canonical begin and end markers"},
 		{"broker", valid, socket, dir, "review submission failed. The broker returned HTTP 409"},
-		{"socket", valid, private + ".sock", dir, "session registration failed. Check that the Inbox is running"},
+		{"socket", valid, private + ".sock", dir, "session registration failed. ReviewHatch is restarting or unreachable"},
 		{"missing template", private, socket, "", "patch needs canonical begin and end markers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -69,6 +69,10 @@ func (e hookFailure) Error() string { return string(e) }
 
 func brokerFailure(stage string, err error) hookFailure {
 	prefix := "ReviewHatch " + stage + " failed. "
+	if _, ok := errors.AsType[agentUnavailable](err); ok {
+		return hookFailure(prefix + "ReviewHatch is restarting or unreachable. Retry the tool call in a few seconds. " +
+			"If this continues, check that the Inbox is running and the agent socket matches the hook configuration.")
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return hookFailure(prefix + "The hook ended before the broker replied. Check the Inbox for a pending review.")
 	}
@@ -175,7 +179,7 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 		edit.Files = append(edit.Files, review.File(file))
 	}
 	var verdict review.Verdict
-	err := response.client.send(ctx, "reviews", edit, &verdict)
+	err := response.client.held().send(ctx, "reviews", edit, &verdict)
 	if err != nil {
 		return response, brokerFailure("review submission", err)
 	}
@@ -377,24 +381,38 @@ func waitClaudeFeedback(ctx context.Context, cfg config.Config, event agenthook.
 	if err := registerHook(ctx, client, event, root); err != nil {
 		return err
 	}
+	pause := rewakeMinPause
 	for ctx.Err() == nil {
+		started := time.Now()
+		poll, cancel := context.WithTimeout(ctx, rewakePollSeconds*time.Second+agentCallTimeout)
 		var feedback review.Feedback
-		err := client.send(ctx, "feedback/claim", map[string]int{"waitSeconds": 25}, &feedback)
-		if errors.Is(err, agentStatus(http.StatusNotFound)) {
-			continue
-		}
+		err := client.held().send(poll, "feedback/claim", map[string]int{"waitSeconds": rewakePollSeconds}, &feedback)
+		cancel()
 		if err == nil {
 			return emitRewake(ctx, client, output, feedback)
 		}
-		timer := time.NewTimer(3 * time.Second)
+		// Only a poll the broker actually held open proves the loop is not spinning.
+		if errors.Is(err, agentStatus(http.StatusNotFound)) && time.Since(started) >= rewakeMinPoll {
+			pause = rewakeMinPause
+			continue
+		}
+		timer := time.NewTimer(pause)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
 		}
+		pause = min(2*pause, rewakeMaxPause)
 	}
 	return nil
 }
+
+const (
+	rewakePollSeconds = 25
+	rewakeMinPoll     = 5 * time.Second
+	rewakeMinPause    = time.Second
+	rewakeMaxPause    = time.Minute
+)
 
 func emitRewake(ctx context.Context, client agentClient, output io.Writer, feedback review.Feedback) error {
 	if !validRecordID(feedback.ID) {

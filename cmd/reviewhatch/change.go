@@ -35,7 +35,7 @@ func agentReviewChangeCommand() *urfavecli.Command {
 				review.LocalChangeStatus
 				URL string `json:"url,omitempty"`
 			}
-			if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, "local-changes", input, &result); err != nil {
+			if err := newAgentClient(cfg.Agent.Socket, token).held().withDetails().send(ctx, "local-changes", input, &result); err != nil {
 				return err
 			}
 			if cfg.Listen.Port != "0" {

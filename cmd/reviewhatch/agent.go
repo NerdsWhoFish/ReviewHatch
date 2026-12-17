@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -21,11 +23,22 @@ import (
 	urfavecli "github.com/urfave/cli/v3"
 )
 
-const maxAgentJSON = 24 << 20
+const (
+	maxAgentJSON = 24 << 20
+
+	// Bounds non-held calls so a hung broker cannot stall the agent.
+	agentCallTimeout = 4 * time.Second
+	maxRetryPause    = 4 * time.Second
+)
+
+// Hooks wait out a broker restart instead of failing the turn.
+var agentRetryWindow = 30 * time.Second
 
 type agentClient struct {
-	http  *http.Client
-	token string
+	http    *http.Client
+	token   string
+	timeout time.Duration
+	details bool
 }
 
 type agentStatus int
@@ -34,9 +47,15 @@ func (code agentStatus) Error() string {
 	return fmt.Sprintf("agent interface returned HTTP %d", code)
 }
 
+// The broker stayed unreachable or restarting for the whole retry window.
+type agentUnavailable struct{ last error }
+
+func (e agentUnavailable) Error() string { return "agent interface unavailable: " + e.last.Error() }
+func (e agentUnavailable) Unwrap() error { return e.last }
+
 func newAgentClient(path, token string) agentClient {
 	dialer := &net.Dialer{Timeout: time.Second}
-	return agentClient{token: token, http: &http.Client{
+	return agentClient{token: token, timeout: agentCallTimeout, http: &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dialer.DialContext(ctx, "unix", path)
@@ -52,39 +71,82 @@ func (client agentClient) send(ctx context.Context, path string, input, output a
 	if err != nil {
 		return err
 	}
+	deadline := time.Now().Add(agentRetryWindow)
+	backoff := 250 * time.Millisecond
+	for {
+		requested, err := client.attempt(ctx, path, body, output)
+		if err == nil || !retryableAgentError(err) {
+			return err
+		}
+		pause := max(backoff, requested)
+		if time.Now().Add(pause).After(deadline) {
+			return agentUnavailable{err}
+		}
+		timer := time.NewTimer(pause)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return agentUnavailable{err}
+		}
+		backoff = min(2*backoff, maxRetryPause)
+	}
+}
+
+func (client agentClient) attempt(ctx context.Context, path string, body []byte, output any) (time.Duration, error) {
+	if client.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, client.timeout)
+		defer cancel()
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://reviewhatch/agent/v1/"+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	result, err := client.http.Do(request)
 	if err != nil {
-		return fmt.Errorf("connect to the local agent interface: %w", err)
+		return 0, fmt.Errorf("connect to the local agent interface: %w", err)
 	}
 	defer func() { _ = result.Body.Close() }()
 	if result.StatusCode != http.StatusOK {
-		status := agentStatus(result.StatusCode)
-		showDetails := path == "local-changes"
-		if input, ok := input.(json.RawMessage); ok && path == "reviews" {
-			var proposal struct{ Kind string }
-			if json.Unmarshal(input, &proposal) == nil && proposal.Kind == "github-pr" {
-				showDetails = true
-			}
-		}
-		if showDetails {
-			var detail struct{ Error string }
-			decoder := json.NewDecoder(io.LimitReader(result.Body, 2048))
-			if decoder.Decode(&detail) == nil && detail.Error != "" && strings.IndexFunc(detail.Error, unicode.IsControl) < 0 {
-				return fmt.Errorf("%w: %s", status, detail.Error)
-			}
-		}
-		return status
+		return retryAfter(result.Header.Get("Retry-After")), client.statusError(result)
 	}
 	if output == nil {
-		return nil
+		return 0, nil
 	}
-	return json.NewDecoder(io.LimitReader(result.Body, maxAgentJSON)).Decode(output)
+	return 0, json.NewDecoder(io.LimitReader(result.Body, maxAgentJSON)).Decode(output)
+}
+
+func (client agentClient) statusError(result *http.Response) error {
+	status := agentStatus(result.StatusCode)
+	if !client.details {
+		return status
+	}
+	var detail struct{ Error string }
+	decoder := json.NewDecoder(io.LimitReader(result.Body, 2048))
+	if decoder.Decode(&detail) == nil && detail.Error != "" && strings.IndexFunc(detail.Error, unicode.IsControl) < 0 {
+		return fmt.Errorf("%w: %s", status, detail.Error)
+	}
+	return status
+}
+
+// Retry only when the broker cannot have acted on the request or said it is
+// starting or stopping. Brokers before 503 support answer 500 during a restart.
+func retryableAgentError(err error) bool {
+	if errors.Is(err, agentStatus(http.StatusServiceUnavailable)) || errors.Is(err, agentStatus(http.StatusInternalServerError)) {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
+}
+
+func retryAfter(header string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return min(time.Duration(seconds)*time.Second, maxRetryPause)
 }
 
 func agentCommands() *urfavecli.Command {
@@ -228,6 +290,18 @@ func agentModeCommand() *urfavecli.Command {
 	}
 }
 
+// held lets a request wait for a human decision without a client deadline.
+func (client agentClient) held() agentClient {
+	client.timeout = 0
+	return client
+}
+
+// withDetails surfaces the broker's error text to a person running the CLI.
+func (client agentClient) withDetails() agentClient {
+	client.details = true
+	return client
+}
+
 func agentRequest(name, usage, path string, hasID bool) *urfavecli.Command {
 	return &urfavecli.Command{
 		Name: name, Usage: usage,
@@ -249,8 +323,16 @@ func agentRequest(name, usage, path string, hasID bool) *urfavecli.Command {
 			if err != nil || len(body) > maxAgentJSON || !json.Valid(body) {
 				return errors.New("expected bounded JSON on standard input")
 			}
+			client := newAgentClient(cfg.Agent.Socket, token)
+			if route == "reviews" {
+				client = client.held()
+				var proposal struct{ Kind string }
+				if json.Unmarshal(body, &proposal) == nil && proposal.Kind == "github-pr" {
+					client = client.withDetails()
+				}
+			}
 			var result json.RawMessage
-			if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, route, json.RawMessage(body), &result); err != nil {
+			if err := client.send(ctx, route, json.RawMessage(body), &result); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.Root().Writer, string(result))
