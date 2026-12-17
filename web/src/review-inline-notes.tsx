@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import type { Annotation, Comment, Location } from './review-api'
 import { githubSourceURL } from './review-api'
@@ -18,16 +18,30 @@ export interface Editor {
   pickingEnd?: boolean
 }
 
+// Rows see where the editor is, not its text, so typing skips them.
+export type EditorAnchor = Omit<Editor, 'body'>
+
 export interface NoteActions {
   drafts: readonly Draft[]
-  editor: Editor | null
+  editor: EditorAnchor | null
   canComment: boolean
+  // A decision is being sent; notes added now would not be part of it.
+  locked: boolean
   sessionAgent?: string
   add: (location: Location, extend?: boolean) => void
   select: (location: Location, endLine?: number) => void
   edit: (draft: Draft) => void
   remove: (id: string) => void
-  form: (alternate?: Location) => ReactNode
+}
+
+type EditorProps = Parameters<typeof CommentEditor>[0]
+export type ActiveEditor = Omit<EditorProps, 'alternate'>
+
+export const ActiveEditorContext = createContext<ActiveEditor | null>(null)
+
+export function ActiveCommentEditor({ alternate }: { alternate?: Location }) {
+  const editor = useContext(ActiveEditorContext)
+  return editor && <CommentEditor {...editor} alternate={alternate} />
 }
 
 export function anchorText(comment: Comment): string {
@@ -99,8 +113,8 @@ export function DraftNote({ draft, notes }: { draft: Draft; notes: NoteActions }
   return (
     <AnnotationCard note={{ ...draft, author: 'human' }} draft select={notes.select}>
       {notes.canComment && <div className="draft-controls">
-        <button type="button" className="text-button" onClick={() => notes.edit(draft)}>Edit</button>
-        <button type="button" className="text-button" onClick={() => notes.remove(draft.id)}>Remove</button>
+        <button type="button" className="text-button" disabled={notes.locked} onClick={() => notes.edit(draft)}>Edit</button>
+        <button type="button" className="text-button" disabled={notes.locked} onClick={() => notes.remove(draft.id)}>Remove</button>
       </div>}
     </AnnotationCard>
   )
@@ -108,7 +122,7 @@ export function DraftNote({ draft, notes }: { draft: Draft; notes: NoteActions }
 
 export function InlineNotes({ notes, annotations, before, after }: {
   notes: NoteActions
-  annotations: Annotation[]
+  annotations: readonly Annotation[]
   before?: Location
   after?: Location
 }) {
@@ -126,7 +140,7 @@ export function InlineNotes({ notes, annotations, before, after }: {
     <div className="inline-notes">
       <PostedNotes annotations={posted} sessionAgent={notes.sessionAgent} select={notes.select} />
       {drafts.map(note => <DraftNote key={note.id} draft={note} notes={notes} />)}
-      {editing && notes.form(notes.editor?.target?.side === 'old' ? after : before)}
+      {editing && <ActiveCommentEditor alternate={notes.editor?.target?.side === 'old' ? after : before} />}
     </div>
   )
 }

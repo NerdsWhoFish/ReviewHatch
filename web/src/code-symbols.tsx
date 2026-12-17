@@ -29,7 +29,7 @@ export function CodeSymbols({ text, tokens, changes, onInspect }: {
   for (const { start, end } of symbols) {
     if (start > offset) parts.push(<span key={offset}>{fragment(offset, start)}</span>)
     const name = text.slice(start, end)
-    parts.push(<button key={start} type="button" className="code-symbol" aria-haspopup="dialog"
+    parts.push(<button key={start} type="button" className="code-symbol" aria-haspopup="dialog" tabIndex={-1}
       aria-label={'Inspect ' + name} onClick={event => {
         const selection = window.getSelection()
         const container = event.currentTarget.closest('code')
