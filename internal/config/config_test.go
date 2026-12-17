@@ -101,6 +101,26 @@ language_servers:
 	}
 }
 
+func TestRemoteOriginMatchesBrowserForm(t *testing.T) {
+	t.Setenv("REVIEWHATCH_PORT", "")
+	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "")
+	for configured, want := range map[string]string{
+		"https://Review.LAN/":        "https://review.lan",
+		"HTTPS://review.lan:443":     "https://review.lan",
+		"https://review.lan:8443":    "https://review.lan:8443",
+		"https://[FD00::1]:443/":     "https://[fd00::1]",
+		"https://[fd00::1]:8443":     "https://[fd00::1]:8443",
+		"https://remote-agents.lan/": "https://remote-agents.lan",
+	} {
+		path := filepath.Join(t.TempDir(), fileName)
+		writeConfig(t, path, "remote:\n  origin: "+configured+"\n")
+		cfg, err := Load(path)
+		if err != nil || cfg.Remote.Origin != want {
+			t.Errorf("%s: got %q, want %q (%v)", configured, cfg.Remote.Origin, want, err)
+		}
+	}
+}
+
 func TestLoadRejectsInvalidConfigWithoutEchoingValues(t *testing.T) {
 	t.Setenv("REVIEWHATCH_PORT", "")
 	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "")

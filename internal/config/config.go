@@ -270,7 +270,17 @@ func (cfg *Config) validateRemote() error {
 	if !validURL(cfg.Remote.Origin, true) {
 		return errors.New("remote.origin: expected an HTTPS origin without credentials, path, query, or fragment")
 	}
-	cfg.Remote.Origin = strings.TrimSuffix(cfg.Remote.Origin, "/")
+	// Browsers send a lowercase host and omit the default port in Host and
+	// Origin, so compare against that canonical form.
+	parsed, _ := url.Parse(cfg.Remote.Origin)
+	host := strings.ToLower(parsed.Host)
+	if port := parsed.Port(); port == "443" {
+		host = strings.ToLower(parsed.Hostname())
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+	}
+	cfg.Remote.Origin = "https://" + host
 	if !absolutePath(cfg.Remote.Socket) || cfg.Remote.Socket == cfg.Agent.Socket {
 		return errors.New("remote.socket: expected an absolute path distinct from agent.socket")
 	}

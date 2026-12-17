@@ -26,7 +26,7 @@ remote:
   socket: /absolute/private/reviewhatch/browser.sock
 ```
 
-Use the exact browser origin, including any nondefault port. Run the proxy with access to the private socket directory and keep the agent socket private. The proxy must authenticate every request, preserve the browser Host and Origin, and overwrite `X-ReviewHatch-User` with the authenticated identity. ReviewHatch checks that identity header on the private browser socket and requires the configured Origin on browser writes.
+Use the exact browser origin, including any nondefault port. ReviewHatch lowercases the host and drops an explicit `:443` to match what browsers send. Run the proxy with access to the private socket directory and keep the agent socket private. The proxy must authenticate every request, preserve the browser Host and Origin, and overwrite `X-ReviewHatch-User` with the authenticated identity. ReviewHatch checks that identity header on the private browser socket and requires the configured Origin on browser writes.
 
 This Caddy example uses its internal certificate authority and HTTP Basic authentication over TLS. Use a trusted certificate for your environment and supply a real hashed password through the proxy configuration or secret store. Devices must trust the CA used for the HTTPS endpoint.
 
