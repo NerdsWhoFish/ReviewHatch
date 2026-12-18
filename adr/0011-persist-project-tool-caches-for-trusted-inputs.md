@@ -24,7 +24,7 @@ The directory holds `GOLANGCI_LINT_CACHE` and a Go build cache with `GOFLAGS=-tr
 
 This replaces the seed for runs that receive a project cache. [ADR 0006](0006-read-trusted-go-build-cache-for-lint.md) still applies to runs that keep a private cache.
 
-Language servers for edit and local-change reviews get a separate project cache, keyed in the same way, holding `GOPLSCACHE` and a Go build cache. The before side always qualifies, because it was live when it was captured. The after side qualifies when every changed path matches the profile's `files`. Pull request reviews keep private caches. gopls lists packages without compiling project code, so its build cache works without `-trimpath`. With `-trimpath`, its first load took twice as long. A configured `goBuildCache` seed still serves reads in front of the project cache.
+Language servers for edit and local-change reviews get a separate project cache, keyed in the same way, holding `GOPLSCACHE` and a Go build cache. The before side always qualifies, because it was live when it was captured. The after side qualifies when every changed path matches the profile's `files`. Pull request reviews keep private caches. gopls lists packages without compiling project code, so its build cache works without `-trimpath`. With `-trimpath`, its first load took twice as long. A configured `goBuildCache` seed still serves reads in front of the project cache. gopls first collects garbage five minutes after it starts, and most review sessions end before then. So ReviewHatch applies gopls's own rule once a day: files unused for five days are removed.
 
 Lint snapshots also skip the unused before tree and remove their files in the background.
 
