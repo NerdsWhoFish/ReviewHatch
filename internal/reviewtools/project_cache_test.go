@@ -235,6 +235,58 @@ func TestTrimGoBuildCacheDropsEntriesUnusedForFiveDays(t *testing.T) {
 	}
 }
 
+func TestTrimGoplsCacheDropsFilesUnusedForFiveDays(t *testing.T) {
+	directory := t.TempDir()
+	outside := t.TempDir()
+	now := time.Now()
+	old := now.Add(-6 * 24 * time.Hour)
+	write := func(base, name string, modified time.Time) string {
+		t.Helper()
+		path := filepath.Join(base, name)
+		writeFixture(t, base, name, "x")
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	stale := []string{write(directory, "gopls/v0.25.0/ab/stale", old), write(directory, "gopls/v0.25.0/index/cd/stale", old)}
+	kept := []string{
+		write(directory, "gopls/v0.25.0/ab/recent", now.Add(-4*24*time.Hour)),
+		write(directory, "notes", old),
+		write(outside, "target", old),
+	}
+	if err := os.Symlink(filepath.Join(outside, "target"), filepath.Join(directory, "gopls/v0.25.0/ab/link")); err != nil {
+		t.Fatal(err)
+	}
+	trimGoplsCache(directory, now)
+	for _, path := range stale {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("a file unused for six days survived: %s", path)
+		}
+	}
+	for _, path := range append(kept, filepath.Join(directory, "gopls/v0.25.0/ab/link")) {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("trim removed %s", path)
+		}
+	}
+
+	again := write(directory, "gopls/v0.25.0/ef/stale", old)
+	trimGoplsCache(directory, now.Add(time.Hour))
+	if _, err := os.Stat(again); err != nil {
+		t.Fatal("the cache was trimmed twice within a day")
+	}
+	trimGoplsCache(directory, now.Add(25*time.Hour))
+	if _, err := os.Stat(again); !os.IsNotExist(err) {
+		t.Fatal("the cache was not trimmed a day later")
+	}
+
+	missing := filepath.Join(t.TempDir(), "gopls")
+	trimGoplsCache(missing, now)
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("trim created a cache for a tool that never ran")
+	}
+}
+
 func TestLintSnapshotLeavesBeforeTreeEmpty(t *testing.T) {
 	root := t.TempDir()
 	runSnapshotGit(t, root, "init", "-q")
