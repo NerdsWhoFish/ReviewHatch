@@ -19,6 +19,33 @@ func TestInputDigestIgnoresLayoutButNotContent(t *testing.T) {
 	}
 }
 
+func TestTurnLintRunsAtStopAndAfterEditBatches(t *testing.T) {
+	batch := func(tools ...string) Event {
+		event := Event{Host: Claude, Name: PostToolBatch}
+		for _, tool := range tools {
+			event.ToolCalls = append(event.ToolCalls, struct {
+				ToolName string `json:"tool_name"`
+			}{tool})
+		}
+		return event
+	}
+	for _, tc := range []struct {
+		name  string
+		event Event
+		want  bool
+	}{
+		{"claude stop", Event{Host: Claude, Name: Stop}, true},
+		{"codex stop", Event{Host: Codex, Name: Stop}, true},
+		{"batch with an edit", batch("Read", "Edit"), true},
+		{"batch without edits", batch("Read", "Bash"), false},
+		{"edit pre-tool", Event{Host: Claude, Name: PreToolUse, ToolName: "Edit"}, false},
+	} {
+		if got := tc.event.ChecksTurnLint(); got != tc.want {
+			t.Errorf("%s: ChecksTurnLint() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestNativeIdentity(t *testing.T) {
 	input := `{"session_id":"thread-1","turn_id":"turn-2","tool_use_id":"call-3","cwd":"/tmp/project","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"a patch"}}`
 	pre, err := Decode(Codex, strings.NewReader(input))

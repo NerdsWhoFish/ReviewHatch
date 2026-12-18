@@ -32,7 +32,7 @@ Merge the shown entries into the trusted project's `.codex/hooks.json`. Review a
       {"matcher": "^update_plan$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 5}]}
     ],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex"}]}]
+    "Stop": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook codex", "timeout": 660}]}]
   }
 }
 ```
@@ -95,9 +95,10 @@ Merge these entries into the trusted project's `.claude/settings.json`. Use Clau
     }],
     "PostToolUse": [{"matcher": "^(Edit|Write|MultiEdit|NotebookEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
     "PostToolUseFailure": [{"matcher": "^(Edit|Write|MultiEdit|NotebookEdit)$", "hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
+    "PostToolBatch": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 660}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"}]}],
     "Stop": [{"hooks": [
-      {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude"},
+      {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook claude", "timeout": 660},
       {"type": "command", "command": "/absolute/path/to/reviewhatch agent hook --rewake claude", "asyncRewake": true, "timeout": 86400}
     ]}]
   }
@@ -112,23 +113,9 @@ The separate `AskUserQuestion` hook holds supported Claude Code questions in the
 
 ## Lint non-blocking turns
 
-To opt in for a trusted project, add `--turn-lint` before the host name in the edit `PreToolUse` and synchronous `Stop` commands. Keep the edit `PostToolUse` and `PostToolUseFailure` hooks for the host installed, and give the synchronous `Stop` hook a timeout of 660 seconds. Keep the asynchronous Claude rewake command separate.
+Required lint for native edits in non-blocking sessions runs at the end of the turn, so a refactor can pass through states that do not compile yet. The hook entries above enable it. Give the synchronous `Stop` hook a 660-second timeout, because a shorter host timeout ends the check before it reports. Keep the edit `PostToolUse` and `PostToolUseFailure` hooks installed. In Claude Code, the `PostToolBatch` hook reports findings after each batch of parallel calls as guidance.
 
-With Claude Code, set this additional batch hook to get mid-turn findings after parallel calls finish.
-
-```json
-{
-  "hooks": {
-    "PostToolBatch": [{"hooks": [{
-      "type": "command",
-      "command": "/absolute/path/to/reviewhatch agent hook --turn-lint claude",
-      "timeout": 660
-    }]}]
-  }
-}
-```
-
-Blocking reviews still check each proposal before approval. Non-blocking edits accumulate paths until a clean Stop check. If a required check fails, the agent gets the findings and continues the turn. A user interrupt leaves the pending paths for a later turn. Claude Code also caps consecutive Stop continuations. [Turn lint design](../adr/0010-lint-non-blocking-edits-at-turn-boundaries.md) · [Claude Code Stop hooks](https://code.claude.com/docs/en/hooks#stop)
+Blocking reviews still check each proposal before approval, and custom adapters keep per-proposal checks. Non-blocking edits accumulate paths until a clean Stop check. If a required check fails, the agent gets the findings and continues the turn. A Stop hook that cannot reach the broker or runs outside a trusted directory lets the turn end, and the pending paths wait for the next Stop. A user interrupt also leaves them for a later turn. Claude Code caps consecutive Stop continuations. The `--turn-lint` flag from v1.12.0 is still accepted and has no effect. [Turn lint design](../adr/0010-lint-non-blocking-edits-at-turn-boundaries.md) · [Claude Code Stop hooks](https://code.claude.com/docs/en/hooks#stop)
 
 ## Leave time for a blocking review
 

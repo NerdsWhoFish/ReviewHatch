@@ -35,7 +35,7 @@ func previewEdit(cfg config.Config, event agenthook.Event, root string) ([]agent
 func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse, prepared []agenthook.File, scope string) (hookResponse, error) {
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
-		DeferLint: event.TurnLint,
+		DeferLint: true,
 		NoteKey:   event.PatchNoteKey(scope, prepared),
 		Subagent:  subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
 		Files:     make([]review.File, 0, len(prepared))}

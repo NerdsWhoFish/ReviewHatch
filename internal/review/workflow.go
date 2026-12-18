@@ -22,9 +22,8 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
 	}
-	if proposal.DeferLint && (proposal.Kind != "edit" || !s.mayDeferLint(session)) {
-		return Verdict{}, ErrForbidden
-	}
+	// Hooks always ask; a proposal that may not defer keeps its own required check.
+	proposal.DeferLint = proposal.DeferLint && proposal.Kind == "edit" && s.mayDeferLint(session)
 	if proposal.NoteKey != "" && !s.canQueueNotes(session) {
 		return Verdict{}, ErrForbidden
 	}

@@ -30,7 +30,6 @@ const (
 )
 
 type Event struct {
-	TurnLint       bool            `json:"-"`
 	Host           Host            `json:"-"`
 	Name           string          `json:"hook_event_name"`
 	SessionID      string          `json:"session_id"`
@@ -97,9 +96,6 @@ func (event Event) IsClaudeQuestion() bool {
 }
 
 func (event Event) ChecksTurnLint() bool {
-	if !event.TurnLint {
-		return false
-	}
 	if event.Name == Stop {
 		return true
 	}
