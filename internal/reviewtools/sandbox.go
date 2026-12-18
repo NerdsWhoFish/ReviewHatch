@@ -99,9 +99,9 @@ func acquireToolSlot(ctx context.Context) (func(), error) {
 // sandboxGrants are the read-only paths, executable directories, and Go cache
 // settings a tool receives.
 type sandboxGrants struct {
-	readable    []string
-	writable    []string
-	bins        []string
+	readable     []string
+	writable     []string
+	bins         []string
 	moduleCache  string
 	projectCache string
 	buildEnv     []string
