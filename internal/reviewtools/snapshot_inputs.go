@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -89,36 +90,62 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 			}
 		}
 	}
+	var mu sync.Mutex
 	count, size := len(changes), 0
-	for _, name := range names {
-		if err := inputs.ctx.Err(); err != nil {
-			if inputs.navigation {
-				incomplete = true
-				break
-			}
-			return 0, err
-		}
-		data, omission, err := readSnapshotInput(root, name, inputs.isRequired(name), inputs.explicit[name], count, budget-size, inputs.check)
+	copyInput := func(name string) error {
+		required := inputs.isRequired(name)
+		mu.Lock()
+		files, remaining := count, budget-size
+		mu.Unlock()
+		data, omission, err := readSnapshotInput(root, name, required, inputs.explicit[name], files, remaining, inputs.check)
 		if err != nil {
-			return 0, err
+			return err
+		}
+		mu.Lock()
+		// Other copies may have used the budget since this read began.
+		if omission == "" && (count >= maxSourceFiles || size+len(data) > budget) {
+			if required {
+				mu.Unlock()
+				return &inputLimitError{file: name, limit: "project size or file-count", check: inputs.check}
+			}
+			omission = OmittedOversized
 		}
 		if omission != "" {
 			incomplete = true
 			if omission != inputAbsent {
 				omitted[omission] = true
 			}
-			continue
-		}
-		if inputs.afterOnly {
-			err = writeSource(after, name, data)
-		} else {
-			err = copyUnchanged(before, after, name, data)
-		}
-		if err != nil {
-			return 0, err
+			mu.Unlock()
+			return nil
 		}
 		count++
 		size += len(data)
+		mu.Unlock()
+		if inputs.afterOnly {
+			return writeSource(after, name, data)
+		}
+		return copyUnchanged(before, after, name, data)
+	}
+	// Required inputs claim the budget before optional ones.
+	boundary := len(names)
+	for index, name := range names {
+		if !inputs.isRequired(name) {
+			boundary = index
+			break
+		}
+	}
+	for _, phase := range [][]string{names[:boundary], names[boundary:]} {
+		stopped, err := copyConcurrently(inputs.ctx, phase, copyInput)
+		if err != nil {
+			return 0, err
+		}
+		if stopped != nil {
+			if !inputs.navigation {
+				return 0, stopped
+			}
+			incomplete = true
+			break
+		}
 	}
 	if inputs.navigation && incomplete {
 		if err := os.WriteFile(filepath.Join(stage, incompleteNavigation), nil, 0600); err != nil {
@@ -126,6 +153,46 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 		}
 	}
 	return size, recordOmissions(inputs.ctx, stage, omitted)
+}
+
+// Each file costs several syscalls, so a large project needs concurrent copies
+// to fit the navigation capture deadline.
+const snapshotCopyWorkers = 8
+
+// copyConcurrently returns the context error that stopped dispatch early, or
+// the first copy failure.
+func copyConcurrently(ctx context.Context, names []string, copyInput func(string) error) (stopped, failure error) {
+	var mu sync.Mutex
+	work := make(chan string)
+	var workers sync.WaitGroup
+	for range snapshotCopyWorkers {
+		workers.Go(func() {
+			for name := range work {
+				if err := copyInput(name); err != nil {
+					mu.Lock()
+					if failure == nil {
+						failure = err
+					}
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	for _, name := range names {
+		if stopped = ctx.Err(); stopped != nil {
+			break
+		}
+		mu.Lock()
+		failed := failure != nil
+		mu.Unlock()
+		if failed {
+			break
+		}
+		work <- name
+	}
+	close(work)
+	workers.Wait()
+	return stopped, failure
 }
 
 func recordOmissions(ctx context.Context, stage string, omitted map[InputOmission]bool) error {
