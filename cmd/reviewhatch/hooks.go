@@ -31,10 +31,6 @@ func runHook(ctx context.Context, cfg config.Config, event agenthook.Event, outp
 				response.Feedback = message
 			}
 		}
-		if event.Name == agenthook.Stop && event.TurnLint {
-			response.ContinueTurn = true
-			response.Feedback = message
-		}
 	}
 	if err := agenthook.Respond(output, event, response.Response); err != nil {
 		return err
@@ -92,9 +88,6 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 	}
 	root, err := trustedWorkingRoot(cfg, event.CWD)
 	if err != nil {
-		if checkTurn && event.Name == agenthook.Stop {
-			return hookResponse{}, hookFailure("ReviewHatch could not finish turn lint from this directory. Return to a trusted workspace and retry.")
-		}
 		if !event.IsEdit() {
 			return hookResponse{}, nil
 		}

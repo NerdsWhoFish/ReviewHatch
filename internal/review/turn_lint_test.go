@@ -110,7 +110,42 @@ func TestTurnLintChecksThreadWorkspacesAfterApplyAndRestart(t *testing.T) {
 	}
 }
 
-func TestTurnLintOptInKeepsBlockingProposalChecks(t *testing.T) {
+func TestDeferralRequestFromCustomAdapterKeepsItsOwnCheck(t *testing.T) {
+	checked := false
+	ops := Operations{
+		DefaultMode: NonBlocking, AuthorizeRoot: filepath.Abs,
+		Check: func(context.Context, Session, Review) ([]Finding, error) {
+			checked = true
+			return []Finding{{Blocking: true, Path: "one.go", Message: "fixture linter finding"}}, nil
+		},
+		CaptureDeferredEdit: func(context.Context, Session, Review) error {
+			t.Error("a custom adapter deferred its check")
+			return nil
+		},
+		CheckTurn: func(context.Context, Session, map[string][]string) ([]Finding, error) { return nil, nil },
+	}
+	s, err := OpenService(filepath.Join(t.TempDir(), "data"), ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	token := strings.Repeat("c", 32)
+	if _, err := s.Register(token, Registration{Agent: "adapter", Name: "Adapter", NativeID: "adapter-thread", Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Agent(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := testProposal()
+	p.DeferLint = true
+	verdict, err := s.Submit(t.Context(), session, p)
+	if err != nil || !checked || verdict.Released || verdict.Status != Denied {
+		t.Fatalf("custom adapter skipped its required check: %+v, checked=%v, %v", verdict, checked, err)
+	}
+}
+
+func TestTurnLintKeepsBlockingProposalChecks(t *testing.T) {
 	ops := Operations{
 		DefaultMode: Blocking, AuthorizeRoot: filepath.Abs, AuthenticateNative: func(Session) bool { return true },
 		Check: func(context.Context, Session, Review) ([]Finding, error) {
