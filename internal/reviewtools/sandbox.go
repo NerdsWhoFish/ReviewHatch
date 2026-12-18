@@ -60,7 +60,9 @@ func toolTimeout(seconds int) time.Duration {
 type goCaches struct {
 	modules string
 	build   string
-	lint    string
+	// project is a persistent per-project cache directory, or "" for scratch.
+	project  string
+	trimpath bool
 }
 
 // acquireToolSlot waits for a shared tool slot under its own limit, so a busy
@@ -100,9 +102,9 @@ type sandboxGrants struct {
 	readable    []string
 	writable    []string
 	bins        []string
-	moduleCache string
-	lintCache   string
-	buildEnv    []string
+	moduleCache  string
+	projectCache string
+	buildEnv     []string
 }
 
 // newIsolatedCommand grants read access to the frozen tree and named runtimes.
@@ -173,10 +175,10 @@ func newScratch() (string, func(), error) {
 
 func newSandboxGrants(ctx context.Context, source, scratch, home string, runtimePaths []string, caches goCaches) (sandboxGrants, error) {
 	grants := sandboxGrants{readable: []string{source, scratch}, writable: []string{scratch}, bins: []string{"/usr/bin", "/bin"}}
-	if caches.lint != "" {
-		grants.readable = append(grants.readable, caches.lint)
-		grants.writable = append(grants.writable, caches.lint)
-		grants.lintCache = caches.lint
+	if caches.project != "" {
+		grants.readable = append(grants.readable, caches.project)
+		grants.writable = append(grants.writable, caches.project)
+		grants.projectCache = caches.project
 	}
 	// Snapshots of other reviews are siblings of this one.
 	storage := filepath.Dir(filepath.Dir(source))
@@ -207,7 +209,7 @@ func newSandboxGrants(ctx context.Context, source, scratch, home string, runtime
 		grants.readable = append(grants.readable, caches.modules, moduleCache)
 		grants.moduleCache = moduleCache
 	}
-	buildEnv, buildPaths, err := sandboxGoBuildCache(caches.build, caches.lint, home, storage, scratch)
+	buildEnv, buildPaths, err := sandboxGoBuildCache(caches, home, storage, scratch)
 	if err != nil {
 		return grants, err
 	}
@@ -244,9 +246,10 @@ func toolEnvironment(scratch string, grants sandboxGrants) []string {
 	if grants.moduleCache != "" {
 		env = append(env, "GOMODCACHE="+grants.moduleCache)
 	}
-	if grants.lintCache != "" {
+	if grants.projectCache != "" {
 		// golangci-lint ignores XDG_CACHE_HOME on macOS.
-		env = append(env, "GOLANGCI_LINT_CACHE="+filepath.Join(grants.lintCache, "golangci-lint"))
+		env = append(env, "GOLANGCI_LINT_CACHE="+filepath.Join(grants.projectCache, "golangci-lint"),
+			"GOPLSCACHE="+filepath.Join(grants.projectCache, "gopls"))
 	}
 	return append(env, grants.buildEnv...)
 }

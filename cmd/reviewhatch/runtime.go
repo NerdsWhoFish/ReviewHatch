@@ -395,10 +395,15 @@ func (r reviewRuntime) navigate(ctx context.Context, session review.Session, ite
 		return nil, err
 	}
 	project := projectForReview(session, item)
-	return r.navigator.NavigateProject(ctx, snapshot, reviewtools.NavigationRequest{
+	request := reviewtools.NavigationRequest{
 		Path: prSnapshotPath(item, input.Side, input.Path), Side: input.Side, Line: input.Line, Column: input.Column,
 		Action: input.Action, NewName: input.NewName,
-	}, project, r.cfg.Project(project).LanguageServers)
+	}
+	// Pull request code is another author's, so its caches stay private.
+	if item.PullRequest == nil {
+		request.ToolCache = filepath.Join(r.cfg.DataDir, "tool-cache")
+	}
+	return r.navigator.NavigateProject(ctx, snapshot, request, project, r.cfg.Project(project).LanguageServers)
 }
 
 func (r reviewRuntime) readSource(_ context.Context, session review.Session, item review.Review, side, path string) (string, error) {

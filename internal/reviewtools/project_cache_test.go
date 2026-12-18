@@ -1,6 +1,7 @@
 package reviewtools
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -89,20 +90,103 @@ func TestLintCachePersistsOnlyForLiveOrSourceOnlyInputs(t *testing.T) {
 	}
 }
 
-func TestPruneLintCachesDropsIdleProjectsDaily(t *testing.T) {
+// lspFixtureCacheState runs inside the fixture language server. It reports what
+// the server sees in its project cache and leaves a marker for the next one.
+func lspFixtureCacheState() string {
+	cache := os.Getenv("GOPLSCACHE")
+	if cache == "" {
+		return "private"
+	}
+	if os.Getenv("GOFLAGS") != "" || os.Getenv("GOCACHE") != filepath.Join(filepath.Dir(cache), "go-build") {
+		return "unexpected build cache"
+	}
+	marker := filepath.Join(cache, "seen")
+	if _, err := os.Stat(marker); err == nil {
+		return "seen"
+	}
+	if os.MkdirAll(cache, 0700) != nil || os.WriteFile(marker, nil, 0600) != nil {
+		return "unwritable"
+	}
+	return "fresh"
+}
+
+func TestNavigatorUsesProjectCacheOnlyForTrustedSides(t *testing.T) {
+	needToolSandbox(t)
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.test/nav\n")
+	writeFixture(t, root, "main.go", "package nav\n")
+	capture := func(files ...File) *Snapshot {
+		t.Helper()
+		snapshot, err := Capture(Revision{Root: root, Files: files})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = snapshot.Close() })
+		return snapshot
+	}
+	edit := File{Path: "main.go", Before: new("package nav\n"), After: new("package nav // edited\n")}
+	source := capture(edit)
+	config := capture(edit, File{Path: "go.mod", Before: new("module example.test/nav\n"), After: new("module example.test/nav\n\ngo 1.27\n")})
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := []LSPProfile{{
+		Name: "fixture", Files: []string{"**/*.go"}, LanguageID: "go",
+		Command: []string{executable, "-test.run=^TestLSPFixtureProcess$", "--", "lsp-fixture-env"},
+	}}
+	navigator := NewNavigator(nil)
+	t.Cleanup(navigator.Close)
+	cache := filepath.Join(t.TempDir(), "tool-cache")
+	hover := func(snapshot *Snapshot, side, project, toolCache string) string {
+		t.Helper()
+		result, err := navigator.NavigateProject(t.Context(), snapshot, NavigationRequest{
+			Path: "main.go", Side: side, Action: "hover", Line: 1, Column: 1, ToolCache: toolCache,
+		}, project, profiles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Contents string }
+		if err := json.Unmarshal(result.Result, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Contents
+	}
+
+	if got := hover(source, "after", root, cache); got != "fresh" {
+		t.Fatalf("source-only proposal: %s", got)
+	}
+	if got := hover(source, "before", root, cache); got != "seen" {
+		t.Fatalf("a new server for the live side did not reuse the project cache: %s", got)
+	}
+	if got := hover(config, "after", root, cache); got != "private" {
+		t.Fatalf("a pending non-source change reached the shared cache: %s", got)
+	}
+	if got := hover(config, "before", root, cache); got != "seen" {
+		t.Fatalf("the live side of a config proposal did not reuse the cache: %s", got)
+	}
+	if got := hover(source, "after", "", cache); got != "private" {
+		t.Fatalf("a review without a project used the shared cache: %s", got)
+	}
+	if got := hover(config, "before", root, ""); got != "private" {
+		t.Fatalf("a request without a tool cache used one: %s", got)
+	}
+}
+
+func TestPruneProjectCachesDropsIdleProjectsDaily(t *testing.T) {
 	base := t.TempDir()
 	now := time.Now()
-	idle, active := filepath.Join(base, "idle"), filepath.Join(base, "active")
+	idle, active := filepath.Join(base, lintCacheKind, "idle"), filepath.Join(base, lspCacheKind, "active")
 	for _, directory := range []string{idle, active} {
-		if err := os.Mkdir(directory, 0700); err != nil {
+		if err := os.MkdirAll(directory, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := os.Chtimes(idle, now.Add(-15*24*time.Hour), now.Add(-15*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	lastLintCachePrune.Store(0)
-	pruneLintCaches(base, now)
+	lastProjectCachePrune.Store(0)
+	pruneProjectCaches(base, now)
 	if _, err := os.Stat(idle); !os.IsNotExist(err) {
 		t.Fatal("an idle project cache survived pruning")
 	}
@@ -112,7 +196,7 @@ func TestPruneLintCachesDropsIdleProjectsDaily(t *testing.T) {
 	if err := os.Chtimes(active, now.Add(-15*24*time.Hour), now.Add(-15*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	pruneLintCaches(base, now.Add(time.Hour))
+	pruneProjectCaches(base, now.Add(time.Hour))
 	if _, err := os.Stat(active); err != nil {
 		t.Fatal("pruning ran again within a day")
 	}

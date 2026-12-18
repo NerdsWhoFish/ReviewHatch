@@ -343,6 +343,9 @@ func TestLSPFixtureProcess(t *testing.T) {
 				time.Sleep(1500 * time.Millisecond)
 			}
 			result = map[string]string{"contents": document.Text, "instance": instance}
+			if variant == "lsp-fixture-env" {
+				result = map[string]string{"contents": lspFixtureCacheState(), "instance": instance}
+			}
 		case "textDocument/rename":
 			write(map[string]any{"id": 99, "method": "workspace/applyEdit", "params": map[string]any{}})
 			reply, err := readMessage(input)
