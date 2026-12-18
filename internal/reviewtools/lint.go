@@ -235,7 +235,7 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 	}
 	prepareStart := time.Now()
 	command := lintCommand(profile, files)
-	cmd, cleanup, err := newIsolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache, lint: lintCache})
+	cmd, cleanup, err := newIsolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache, project: lintCache, trimpath: true})
 	span.SetAttributes(attribute.Int64("reviewhatch.lint.prepare_ms", time.Since(prepareStart).Milliseconds()),
 		attribute.Bool("reviewhatch.lint.shared_cache", lintCache != ""))
 	if err != nil {

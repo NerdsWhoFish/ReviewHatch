@@ -1,11 +1,11 @@
-# Persist project lint caches for trusted inputs
+# Persist project tool caches for trusted inputs
 
 - **Status** Accepted
 - **Date** 2026-12-18
 
 ## Context and problem statement
 
-Every required check ran with a fresh `HOME`, so golangci-lint started with an empty analysis cache and Go started with an empty build cache. The read-only seed from [ADR 0006](0006-read-trusted-go-build-cache-for-lint.md) only helped with dependencies. Go action IDs include the package directory, and each review snapshot has a new directory, so packages from the project itself never hit the seed. On a large Go service, one edit to `server/resolvers/stack` took about 4.9 seconds to snapshot and 26.5 seconds to lint, and a second edit took just as long. Run directly with warm caches, the same check took about 2 seconds.
+Every required check ran with a fresh `HOME`, so golangci-lint started with an empty analysis cache and Go started with an empty build cache. The read-only seed from [ADR 0006](0006-read-trusted-go-build-cache-for-lint.md) only helped with dependencies. Go action IDs include the package directory, and each review snapshot has a new directory, so packages from the project itself never hit the seed. On a large Go service, one edit to `server/resolvers/stack` took about 4.9 seconds to snapshot and 26.5 seconds to lint, and a second edit took just as long. Run directly with warm caches, the same check took about 2 seconds. Language servers had the same problem. Each review revision started gopls with an empty build cache and an empty gopls file cache, so the first hover on every revision took 12 to 13 seconds.
 
 A cache that persists between runs must not let one run change what a later run reports. A sandboxed tool can write anything to a writable cache. Source files alone cannot make golangci-lint run code. Configuration can: `.golangci.yml` can load a Go plugin, and that plugin then runs inside the sandbox. Without the change below, a proposal the reviewer later rejects could leave cache entries behind that hide findings in later runs.
 
@@ -24,11 +24,14 @@ The directory holds `GOLANGCI_LINT_CACHE` and a Go build cache with `GOFLAGS=-tr
 
 This replaces the seed for runs that receive a project cache. [ADR 0006](0006-read-trusted-go-build-cache-for-lint.md) still applies to runs that keep a private cache.
 
+Language servers for edit and local-change reviews get a separate project cache, keyed in the same way, holding `GOPLSCACHE` and a Go build cache. The before side always qualifies, because it was live when it was captured. The after side qualifies when every changed path matches the profile's `files`. Pull request reviews keep private caches. gopls lists packages without compiling project code, so its build cache works without `-trimpath`. With `-trimpath`, its first load took twice as long. A configured `goBuildCache` seed still serves reads in front of the project cache.
+
 Lint snapshots also skip the unused before tree and remove their files in the background.
 
 ### Consequences
 
-- On the measured service, a warm edit check takes about 8 seconds instead of 27. The remaining time is the snapshot and golangci-lint analyzing the changed package.
+- On the measured service, a warm edit check takes about 8 seconds instead of 27. Most of the remaining time is golangci-lint analyzing the changed package.
+- The first hover on a new revision takes 6 to 8 seconds instead of 12 to 13.
 - The first run for a project builds the cache from nothing and can take longer than a seeded run did.
 - A Go build cache for a large project can take several gigabytes of disk.
 - A pending change limited to source files can still write entries for that project and profile. For golangci-lint, source files cannot load plugins. A profile whose `files` globs include files its tool executes, such as `eslint.config.js`, must list those files in `configFiles`.

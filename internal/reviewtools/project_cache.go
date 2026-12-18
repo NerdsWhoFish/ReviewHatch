@@ -13,54 +13,63 @@ import (
 	"time"
 )
 
-// A project cache nobody has linted for this long is dropped. The tool trims
-// its own unused entries after five days.
-const lintCacheIdle = 14 * 24 * time.Hour
+// A project cache unused for this long is dropped. The tools trim their own
+// unused entries sooner.
+const projectCacheIdle = 14 * 24 * time.Hour
 
 // Go refreshes an entry's mtime at most hourly, hence the extra hour.
 const goCacheUnused = 5*24*time.Hour + time.Hour
 
-var lastLintCachePrune atomic.Int64
+var lastProjectCachePrune atomic.Int64
+
+// Each kind keeps separate project caches. See ADR 0011.
+const (
+	lintCacheKind = "lint"
+	lspCacheKind  = "lsp"
+)
 
 // lintCacheFor returns the persistent cache directory a profile may write for
-// this revision, or "" when the run keeps a private cache. See ADR 0011.
+// this revision, or "" when the run keeps a private cache.
 func lintCacheFor(project Revision, profile LintProfile, now time.Time) (string, error) {
 	if project.ToolCache == "" || !sharedLintCacheAllowed(project, profile) {
 		return "", nil
 	}
-	root, err := filepath.EvalSymlinks(project.Root)
+	return projectCache(project.ToolCache, lintCacheKind, project.Root, profile.Name, profile.Command, profile.RuntimePaths, now)
+}
+
+func projectCache(toolCache, kind, root, profile string, command, runtimePaths []string, now time.Time) (string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return "", err
 	}
-	identity, err := json.Marshal([]any{root, profile.Name, profile.Command, profile.RuntimePaths})
+	identity, err := json.Marshal([]any{resolved, profile, command, runtimePaths})
 	if err != nil {
 		return "", err
 	}
 	digest := sha256.Sum256(identity)
-	base := filepath.Join(project.ToolCache, "lint")
-	if err := os.MkdirAll(base, 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(toolCache, kind), 0700); err != nil {
 		return "", err
 	}
-	base, err = filepath.EvalSymlinks(base)
+	toolCache, err = filepath.EvalSymlinks(toolCache)
 	if err != nil {
 		return "", err
 	}
-	directory := filepath.Join(base, hex.EncodeToString(digest[:16]))
+	directory := filepath.Join(toolCache, kind, hex.EncodeToString(digest[:16]))
 	if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
 	if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
-		return "", errors.New("lint cache is not a directory")
+		return "", errors.New("project cache is not a directory")
 	}
 	if err := os.Chtimes(directory, now, now); err != nil {
 		return "", err
 	}
-	pruneLintCaches(base, now)
+	pruneProjectCaches(toolCache, now)
 	trimGoBuildCache(filepath.Join(directory, "go-build"), now)
 	return directory, nil
 }
 
-// cmd/go skips its own trim for go list, the only Go command lint tools run,
+// cmd/go skips its own trim for go list, the only Go command these tools run,
 // so this applies the same rule: entries unused for five days go.
 func trimGoBuildCache(directory string, now time.Time) {
 	marker := filepath.Join(directory, "reviewhatch-trim")
@@ -107,19 +116,41 @@ func sharedLintCacheAllowed(project Revision, profile LintProfile) bool {
 	return true
 }
 
-func pruneLintCaches(base string, now time.Time) {
-	last := lastLintCachePrune.Load()
-	if now.UnixNano()-last < int64(24*time.Hour) || !lastLintCachePrune.CompareAndSwap(last, now.UnixNano()) {
-		return
+// The before side was live when captured. A language server does not run
+// project code, but a profile's tool might, so pending non-source changes stay
+// private as they do for lint.
+func navigationCacheAllowed(snapshot *Snapshot, side string, profile LSPProfile) bool {
+	if side == "before" {
+		return true
 	}
-	entries, err := os.ReadDir(base)
+	changed, err := snapshot.changedPaths()
 	if err != nil {
+		return false
+	}
+	for _, name := range changed {
+		if !matches(profile.Files, name) {
+			return false
+		}
+	}
+	return true
+}
+
+func pruneProjectCaches(toolCache string, now time.Time) {
+	last := lastProjectCachePrune.Load()
+	if now.UnixNano()-last < int64(24*time.Hour) || !lastProjectCachePrune.CompareAndSwap(last, now.UnixNano()) {
 		return
 	}
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err == nil && entry.IsDir() && now.Sub(info.ModTime()) > lintCacheIdle {
-			_ = os.RemoveAll(filepath.Join(base, entry.Name()))
+	for _, kind := range []string{lintCacheKind, lspCacheKind} {
+		base := filepath.Join(toolCache, kind)
+		entries, err := os.ReadDir(base)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err == nil && entry.IsDir() && now.Sub(info.ModTime()) > projectCacheIdle {
+				_ = os.RemoveAll(filepath.Join(base, entry.Name()))
+			}
 		}
 	}
 }

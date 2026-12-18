@@ -40,7 +40,7 @@ type Navigator struct {
 }
 
 type languageWorkspace struct {
-	tree, root, profile, project string
+	tree, root, profile, project, cache string
 }
 
 type languageSession struct {
@@ -262,7 +262,7 @@ func (s *languageSession) start(ctx context.Context, workspace languageWorkspace
 	}()
 	tracer := trace.SpanFromContext(ctx).TracerProvider().Tracer(telemetryScope)
 	_, span := tracer.Start(ctx, "review.lsp.start")
-	s.client, s.stop, err = openLanguageServer(trace.ContextWithSpan(s.ctx, span), s.cancel, workspace.tree, workspace.root, profile)
+	s.client, s.stop, err = openLanguageServer(trace.ContextWithSpan(s.ctx, span), s.cancel, workspace.tree, workspace.root, workspace.cache, profile)
 	endPhase(span, err)
 	if err != nil {
 		return err

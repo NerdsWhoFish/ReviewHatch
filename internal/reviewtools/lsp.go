@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -34,6 +35,8 @@ type NavigationRequest struct {
 	Column  int    `json:"column"`
 	Action  string `json:"action"`
 	NewName string `json:"newName,omitempty"`
+	// ToolCache holds persistent per-project caches; empty keeps them private.
+	ToolCache string `json:"-"`
 }
 
 type NavigationResult struct {
@@ -108,6 +111,10 @@ func (n *Navigator) NavigateProject(parent context.Context, snapshot *Snapshot, 
 
 	workspace := languageWorkspace{
 		tree: tree, root: projectRoot(tree, request.Path, profile.RootMarkers), profile: profile.Name, project: project,
+	}
+	if request.ToolCache != "" && project != "" && navigationCacheAllowed(snapshot, request.Side, *profile) {
+		// A cache that cannot be prepared only costs speed.
+		workspace.cache, _ = projectCache(request.ToolCache, lspCacheKind, project, profile.Name, profile.Command, profile.RuntimePaths, time.Now())
 	}
 	action := request.Action
 	if !slices.ContainsFunc(lspActions, func(known lspAction) bool { return known.name == action }) {
@@ -297,10 +304,11 @@ type lspClient struct {
 	resolveCodeActions bool
 }
 
-func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, root string, profile LSPProfile) (*lspClient, func(), error) {
+func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, root, cache string, profile LSPProfile) (*lspClient, func(), error) {
 	command, cleanup, err := newIsolatedCommand(ctx, tree, root, profile.Command, profile.RuntimePaths, goCaches{
 		modules: profile.GoModuleCache,
 		build:   profile.GoBuildCache,
+		project: cache,
 	})
 	if err != nil {
 		return nil, nil, err

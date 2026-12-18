@@ -25,16 +25,40 @@ const (
 	goCacheReadme       = "This directory holds cached build artifacts from the Go build system.\n"
 )
 
-func sandboxGoBuildCache(configured, persistent, home, storage, scratch string) (env, readable []string, err error) {
-	if persistent != "" {
-		local := filepath.Join(persistent, "go-build")
+func sandboxGoBuildCache(caches goCaches, home, storage, scratch string) (env, readable []string, err error) {
+	local := filepath.Join(scratch, "go-build")
+	if caches.project != "" {
+		local = filepath.Join(caches.project, "go-build")
 		if err := os.MkdirAll(local, 0700); err != nil {
 			return nil, nil, toolSetupError("Could not create the project Go build cache.")
 		}
-		// Without -trimpath, action IDs embed each snapshot's directory and
-		// never hit. The operator seed is keyed without it, so it is skipped.
-		return []string{"GOCACHE=" + local, "GOFLAGS=-trimpath"}, nil, nil
+		if caches.trimpath {
+			// Without -trimpath, compile action IDs embed each snapshot's
+			// directory and never hit. The seed is keyed without it.
+			return []string{"GOCACHE=" + local, "GOFLAGS=-trimpath"}, nil, nil
+		}
 	}
+	seed, readable, err := seedGoBuildCache(caches.build, home, storage)
+	if err != nil {
+		return nil, nil, err
+	}
+	if seed == nil {
+		if caches.project != "" {
+			return []string{"GOCACHE=" + local}, nil, nil
+		}
+		return nil, nil, nil
+	}
+	if caches.project == "" {
+		if err := os.Mkdir(local, 0700); err != nil {
+			return nil, nil, toolSetupError("Could not create the private Go build cache.")
+		}
+	}
+	return append([]string{"GOCACHE=" + local}, seed...), readable, nil
+}
+
+// seedGoBuildCache returns the GOCACHEPROG settings that read a trusted
+// operator cache, or nil when none is usable.
+func seedGoBuildCache(configured, home, storage string) (env, readable []string, err error) {
 	if configured == "" {
 		return nil, nil, nil
 	}
@@ -69,12 +93,7 @@ func sandboxGoBuildCache(configured, persistent, home, storage, scratch string) 
 			return nil, nil, toolSetupError("The ReviewHatch executable path cannot be quoted for Go.")
 		}
 	}
-	local := filepath.Join(scratch, "go-build")
-	if err := os.Mkdir(local, 0700); err != nil {
-		return nil, nil, toolSetupError("Could not create the private Go build cache.")
-	}
 	return []string{
-		"GOCACHE=" + local,
 		"GOCACHEPROG=" + quote + helper + quote + " " + GoBuildCacheCommand,
 		goBuildCacheSeed + "=" + seed,
 	}, []string{seed, helper}, nil
