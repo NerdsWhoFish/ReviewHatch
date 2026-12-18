@@ -4,18 +4,18 @@ import { applyTheme, watchPendingReviews } from '../src/appearance.ts'
 
 test('only newly pending review IDs trigger a chime', () => {
   const observe = watchPendingReviews()
-  const old = { id: 'existing', status: 'pending' }
-  const fresh = { id: 'new', status: 'pending' }
-  assert.equal(observe(undefined), false)
-  assert.equal(observe([old]), false)
-  assert.equal(observe([old, { ...fresh, status: 'linting' }]), false)
-  assert.equal(observe([old, fresh]), true)
-  assert.equal(observe([old, fresh]), false)
-  assert.equal(observe(undefined), false)
-  assert.equal(observe([fresh]), false)
-  assert.equal(observe([]), false)
-  assert.equal(observe([old, fresh]), false)
-  assert.equal(observe([fresh, { id: 'another', status: 'pending' }]), true)
+  const old = { id: 'existing', status: 'pending' } as const
+  const fresh = { id: 'new', status: 'pending' } as const
+  assert.equal(observe(undefined), undefined)
+  assert.equal(observe([old]), undefined)
+  assert.equal(observe([old, { ...fresh, status: 'linting' }]), undefined)
+  assert.equal(observe([old, fresh]), 'new')
+  assert.equal(observe([old, fresh]), undefined)
+  assert.equal(observe(undefined), undefined)
+  assert.equal(observe([fresh]), undefined)
+  assert.equal(observe([]), undefined)
+  assert.equal(observe([old, fresh]), undefined)
+  assert.equal(observe([fresh, { id: 'another', status: 'pending' }]), 'another')
 })
 
 test('switching themes removes old overrides and ignores unsupported colors', () => {

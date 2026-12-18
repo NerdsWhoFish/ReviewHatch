@@ -1,3 +1,5 @@
+import type { Item } from './review-api'
+
 const themeColors = {
   background: '--background',
   foreground: '--ink',
@@ -40,16 +42,17 @@ export function applyTheme(root: HTMLElement, theme: ThemeSettings) {
 
 export function watchPendingReviews() {
   let seen: Set<string> | undefined
-  return (reviews: readonly { id: string; status: string }[] | undefined) => {
-    if (!reviews) return false
-    const waiting = reviews.filter(review => review.status === 'pending')
+  return (reviews: readonly Pick<Item, 'id' | 'status' | 'prGroup'>[] | undefined) => {
+    if (!reviews) return
+    const waiting = reviews.flatMap(review => review.prGroup?.files ?? [review])
+      .filter(review => review.status === 'pending')
     if (!seen) {
       seen = new Set(waiting.map(review => review.id))
-      return false
+      return
     }
-    let fresh = false
+    let fresh: string | undefined
     for (const { id } of waiting) {
-      if (!seen.has(id)) fresh = true
+      if (!seen.has(id)) fresh ??= id
       seen.add(id)
     }
     return fresh

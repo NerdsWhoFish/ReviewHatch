@@ -9,6 +9,7 @@ import { QuestionReview } from './question-review'
 import { applyTheme } from './appearance'
 import { useReviewSound } from './review-sound'
 import { useReviewFavicon } from './review-favicon'
+import { ReviewNotifications } from './review-notifications'
 import { captureError, startTelemetry } from './telemetry'
 import { watchLiveUpdates } from './live-updates'
 import type { ConnectionState } from './live-updates'
@@ -128,9 +129,12 @@ function App() {
     <>
       <header className="topbar">
         <h1><a href={inboxLink()}><span className="brand-mark" aria-hidden="true" />ReviewHatch</a></h1>
-        <p className="connection-state" data-state={connection} role="status">
-          {connection === 'live' ? 'Live' : connection === 'reconnecting' ? 'Reconnecting' : 'Connecting'}
-        </p>
+        <div className="topbar-controls">
+          <ReviewNotifications reviews={inbox?.data?.reviews} />
+          <p className="connection-state" data-state={connection} role="status">
+            {connection === 'live' ? 'Live' : connection === 'reconnecting' ? 'Reconnecting' : 'Connecting'}
+          </p>
+        </div>
       </header>
       <div className="workspace">
         <PanelBoundary label="Agent sessions">

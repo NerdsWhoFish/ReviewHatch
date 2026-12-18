@@ -126,6 +126,11 @@ h1, h2, h3, p { margin: 0; }
 .connection-state { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .76rem; }
 .connection-state::before { content: ''; width: .4rem; height: .4rem; border-radius: 50%; background: var(--warm); }
 .connection-state[data-state='live']::before { background: var(--accent); }
+.topbar-controls { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; min-width: 0; }
+.notification-setting { min-width: 0; }
+.notification-toggle { font-size: .76rem; }
+.notification-toggle[aria-pressed='true'] { background: var(--selected); border-color: var(--accent); }
+.notification-status { color: var(--muted); font-size: .76rem; max-width: 18rem; }
 
 .workspace {
   display: grid;
@@ -442,6 +447,7 @@ button.line-number:hover, .inspect-line:hover { color: var(--ink); background: v
 }
 
 @media (max-width: 37.5rem) {
+  .topbar { flex-wrap: wrap; gap: .25rem .5rem; padding-inline: .6rem; }
   .queue-header { display: grid; grid-template-columns: minmax(0, 1fr); }
   .queue-item { grid-template-columns: 1.6rem minmax(0, 1fr) max-content; gap: .25rem .55rem; padding: .62rem .68rem; }
   .queue-group h3 { padding-inline: .68rem; }

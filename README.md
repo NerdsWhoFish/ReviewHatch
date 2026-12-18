@@ -38,6 +38,8 @@ If you review changes to ReviewHatch itself, point the hooks at a stable install
 
 One agent host serves one Inbox on loopback by default. To open it from a phone or another computer, configure direct HTTP on a trusted LAN or use an authenticated HTTPS reverse proxy. Desktop and phone browsers receive live updates over the same event stream. [Remote access](docs/remote-access.md)
 
+Select **Notifications** in the Inbox header and allow notifications in your browser. When the open Inbox is out of focus, a supported desktop browser can show a generic alert for new reviews or questions. Click the alert to focus the Inbox. The preference is saved in that browser for the Inbox address. Notifications require a secure address such as loopback HTTP or HTTPS. Plain HTTP over the LAN still supports live updates. Keep the Inbox open to receive alerts. Mobile browsers may require a different notification mechanism.
+
 Linters and language servers run with time and output limits and restricted filesystem and network access. Their temporary files share the host's available disk space. ReviewHatch sets no aggregate quota on that scratch storage.
 
 You can configure the history length, review chime, macOS auto-open behavior, and theme in YAML. Choose Dracula, Alucard, ReviewHatch green, or a custom palette. The server reads YAML at startup and reads editable Markdown prompt templates at feedback delivery. [Settings and prompt variables](docs/configuration.md)

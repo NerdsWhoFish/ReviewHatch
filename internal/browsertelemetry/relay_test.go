@@ -51,7 +51,7 @@ func TestRelayReconstructsPayloadAndHeaders(t *testing.T) {
 		"meta":{"user":{"email":"private"},"page":{"url":"private"},"session":{"id":"private","attributes":{"sampled":true}}},
 		"events":[{"name":"page_load","timestamp":"private"},{"name":"private"}],
 		"exceptions":[{"type":"TypeError","value":"private","stacktrace":{"frames":[{"filename":"private"}]},
-			"context":{"operation":"review.load","extra":"private"}}],
+			"context":{"operation":"inbox.notification","extra":"private"}}],
 		"measurements":[{"type":"web-vitals","values":{"lcp":35,"LCP":100,"REG":111,"FCP":58,"cls":-1}}],
 		"logs":[{"message":"private"}],"traces":{"private":"private"}
 	}`
@@ -87,7 +87,7 @@ func TestRelayReconstructsPayloadAndHeaders(t *testing.T) {
 		if clean.Meta["sdk"]["version"] == "" || clean.Meta["app"]["name"] != "reviewhatch" ||
 			len(clean.Events) != 1 || clean.Events[0].Name != "page_load" ||
 			len(clean.Exceptions) != 1 || clean.Exceptions[0].Value != "TypeError" ||
-			clean.Exceptions[0].Context["operation"] != "review.load" ||
+			clean.Exceptions[0].Context["operation"] != "inbox.notification" ||
 			len(clean.Measurements) != 1 || len(clean.Measurements[0].Values) != 2 ||
 			clean.Measurements[0].Values["lcp"] != 35 || clean.Measurements[0].Values["fcp"] != 58 {
 			t.Fatalf("unexpected metrics and events: %s", packet.body)

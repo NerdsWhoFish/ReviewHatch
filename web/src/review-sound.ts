@@ -42,9 +42,7 @@ export function useReviewSound(enabled: boolean, reviews: readonly Item[] | unde
   }, [enabled])
 
   useEffect(() => {
-    const fresh = observe(reviews?.flatMap(item => item.prGroup
-      ? item.prGroup.files.map(({ id, status }) => ({ id, status }))
-      : [{ id: item.id, status: item.status }]))
+    const fresh = observe(reviews)
     if (fresh && enabled && audio.current?.state === 'running') ding(audio.current)
   }, [enabled, observe, reviews])
 

@@ -1,6 +1,7 @@
 type Operation =
   | 'app.render'
   | 'inbox.load'
+  | 'inbox.notification'
   | 'review.load'
   | 'review.decision'
   | 'question.answer'
@@ -19,7 +20,7 @@ interface Settings {
 
 const path = '/api/telemetry'
 const operations: Operation[] = [
-  'app.render', 'inbox.load', 'review.load', 'review.decision',
+  'app.render', 'inbox.load', 'inbox.notification', 'review.load', 'review.decision',
   'session.mode', 'navigation.inspect', 'source.load',
   'session.close', 'syntax.highlight', 'question.answer', 'review.pr.dismiss',
 ]
