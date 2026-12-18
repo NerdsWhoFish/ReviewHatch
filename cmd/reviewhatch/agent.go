@@ -155,8 +155,6 @@ func agentCommands() *urfavecli.Command {
 			Name: "hook", Usage: "Handle a native codex or claude event from standard input", ArgsUsage: "HOST",
 			Flags: []urfavecli.Flag{
 				&urfavecli.BoolFlag{Name: "rewake", Usage: "Wait for feedback from an asyncRewake Claude hook"},
-				// No-op kept so v1.12.0 hook commands still parse.
-				&urfavecli.BoolFlag{Name: "turn-lint", Hidden: true},
 			},
 			Action: func(ctx context.Context, cmd *urfavecli.Command) error {
 				if cmd.Args().Len() != 1 {
