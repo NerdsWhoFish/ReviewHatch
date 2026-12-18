@@ -74,17 +74,19 @@ func (e *incompleteInputsError) CheckFailureKind() string {
 
 func (e *incompleteInputsError) CheckMessage() string {
 	causes := make([]string, 0, len(e.reasons))
+	remedy := "Replace links with regular files, ignore unneeded files in Git, or narrow the check's root markers."
 	for _, reason := range e.reasons {
 		switch reason {
 		case OmittedLinked:
 			causes = append(causes, "symbolic or hard links")
 		case OmittedOversized:
 			causes = append(causes, "files over the snapshot limits")
+			remedy = "Declare the check's required inputs in contextFiles, ignore unneeded files in Git, " +
+				"replace links with regular files, or narrow the check's root markers."
 		default:
 			causes = append(causes, "files it could not read")
 		}
 	}
-	return fmt.Sprintf("Required check %s cannot run on a partial project. The snapshot left out %s. "+
-		"Replace links with regular files, ignore unneeded files in Git, or narrow the check's root markers.",
-		e.check, strings.Join(causes, " and "))
+	return fmt.Sprintf("Required check %s cannot run on a partial project. The snapshot left out %s. %s",
+		e.check, strings.Join(causes, " and "), remedy)
 }
