@@ -123,7 +123,7 @@ func TestRunLintExitCodesAndFormats(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			profile := test.profile
 			profile.Name = "fixture"
-			findings, err := runLint(t.Context(), root, root, nil, profile)
+			findings, err := runLint(t.Context(), root, root, nil, profile, "")
 			var failure *checkFailure
 			switch {
 			case test.kind == "" && err != nil:
@@ -150,7 +150,7 @@ func TestLintSlotWaitIsSeparateFromToolTimeout(t *testing.T) {
 			<-toolSlots
 		}
 	}()
-	if _, err := runLint(t.Context(), root, root, nil, profile); err != nil {
+	if _, err := runLint(t.Context(), root, root, nil, profile, ""); err != nil {
 		t.Fatalf("lint that waited for a slot then ran within its timeout failed: %v", err)
 	}
 }

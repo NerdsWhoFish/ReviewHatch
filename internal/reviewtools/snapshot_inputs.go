@@ -28,6 +28,8 @@ type snapshotInputs struct {
 	navigation  bool
 	incomplete  bool
 	check       string
+	// afterOnly leaves the before tree empty; lint reads only the proposal.
+	afterOnly bool
 }
 
 type inputLimitError struct {
@@ -107,7 +109,12 @@ func copyInputs(stage string, root *os.Root, before, after string, changes map[s
 			}
 			continue
 		}
-		if err := copyUnchanged(before, after, name, data); err != nil {
+		if inputs.afterOnly {
+			err = writeSource(after, name, data)
+		} else {
+			err = copyUnchanged(before, after, name, data)
+		}
+		if err != nil {
 			return 0, err
 		}
 		count++

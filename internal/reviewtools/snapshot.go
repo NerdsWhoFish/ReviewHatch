@@ -37,12 +37,15 @@ type Revision struct {
 	Files     []File `json:"files"`
 	FilesOnly bool   `json:"filesOnly,omitempty"`
 	LiveLint  bool   `json:"-"`
+	// ToolCache holds persistent per-project lint caches; empty keeps them private.
+	ToolCache string `json:"-"`
 }
 
 // Snapshot references immutable before and after trees on the agent host.
 type Snapshot struct {
 	directory string
 	temporary bool
+	lintCache string
 }
 
 // Capture freezes an approved project for lint and navigation.
@@ -407,7 +410,7 @@ func populate(stage string, root *os.Root, changes map[string]File, filesOnly bo
 			directory string
 			text      *string
 		}{{before, change.Before}, {after, change.After}} {
-			if item.text == nil {
+			if item.text == nil || (inputs != nil && inputs.afterOnly && item.directory == before) {
 				continue
 			}
 			size += len(*item.text)

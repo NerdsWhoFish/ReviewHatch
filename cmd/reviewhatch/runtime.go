@@ -421,7 +421,8 @@ func toRevision(cfg config.Config, session review.Session, item review.Review) (
 	if err != nil || (item.Scope != "" && !authorizedScopedFiles(cfg, item.Scope, item.Files)) {
 		return reviewtools.Revision{}, review.ErrForbidden
 	}
-	revision := reviewtools.Revision{Root: root, FilesOnly: item.Scope != "", Files: make([]reviewtools.File, 0, len(item.Files))}
+	revision := reviewtools.Revision{Root: root, FilesOnly: item.Scope != "", ToolCache: filepath.Join(cfg.DataDir, "tool-cache"),
+		Files: make([]reviewtools.File, 0, len(item.Files))}
 	for _, file := range item.Files {
 		revision.Files = append(revision.Files, reviewtools.File(file))
 	}

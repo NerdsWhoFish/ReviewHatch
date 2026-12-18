@@ -113,7 +113,7 @@ func Lint(ctx context.Context, snapshot *Snapshot, profiles []LintProfile) ([]Fi
 				size = 1
 			}
 			for batch := range slices.Chunk(files, size) {
-				results, err := runLint(ctx, tree, root, batch, profile)
+				results, err := runLint(ctx, tree, root, batch, profile, snapshot.lintCache)
 				if err != nil {
 					return findings, err
 				}
@@ -202,7 +202,7 @@ func projectRoot(tree, file string, markers []string) string {
 	}
 }
 
-func runLint(parent context.Context, tree, root string, files []string, profile LintProfile) ([]Finding, error) {
+func runLint(parent context.Context, tree, root string, files []string, profile LintProfile, lintCache string) ([]Finding, error) {
 	timeout := toolTimeout(profile.TimeoutSeconds)
 	tracer := trace.SpanFromContext(parent).TracerProvider().Tracer(telemetryScope)
 	spanCtx, span := tracer.Start(parent, "review.lint.run", trace.WithAttributes(
@@ -235,8 +235,9 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 	}
 	prepareStart := time.Now()
 	command := lintCommand(profile, files)
-	cmd, cleanup, err := newIsolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache})
-	span.SetAttributes(attribute.Int64("reviewhatch.lint.prepare_ms", time.Since(prepareStart).Milliseconds()))
+	cmd, cleanup, err := newIsolatedCommand(ctx, tree, root, command, profile.RuntimePaths, goCaches{modules: profile.GoModuleCache, build: profile.GoBuildCache, lint: lintCache})
+	span.SetAttributes(attribute.Int64("reviewhatch.lint.prepare_ms", time.Since(prepareStart).Milliseconds()),
+		attribute.Bool("reviewhatch.lint.shared_cache", lintCache != ""))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextFailure()

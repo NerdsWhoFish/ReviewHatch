@@ -60,6 +60,7 @@ func toolTimeout(seconds int) time.Duration {
 type goCaches struct {
 	modules string
 	build   string
+	lint    string
 }
 
 // acquireToolSlot waits for a shared tool slot under its own limit, so a busy
@@ -97,8 +98,10 @@ func acquireToolSlot(ctx context.Context) (func(), error) {
 // settings a tool receives.
 type sandboxGrants struct {
 	readable    []string
+	writable    []string
 	bins        []string
 	moduleCache string
+	lintCache   string
 	buildEnv    []string
 }
 
@@ -123,7 +126,7 @@ func newIsolatedCommand(ctx context.Context, source, cwd string, command, runtim
 		return nil, nil, err
 	}
 	grants.readable = append(grants.readable, executable, command[0])
-	cmd, err := sandboxedCommand(ctx, grants.readable, scratch, cwd, executable, command[1:])
+	cmd, err := sandboxedCommand(ctx, grants.readable, grants.writable, cwd, executable, command[1:])
 	if err != nil {
 		removeScratch()
 		return nil, nil, err
@@ -169,7 +172,12 @@ func newScratch() (string, func(), error) {
 }
 
 func newSandboxGrants(ctx context.Context, source, scratch, home string, runtimePaths []string, caches goCaches) (sandboxGrants, error) {
-	grants := sandboxGrants{readable: []string{source, scratch}, bins: []string{"/usr/bin", "/bin"}}
+	grants := sandboxGrants{readable: []string{source, scratch}, writable: []string{scratch}, bins: []string{"/usr/bin", "/bin"}}
+	if caches.lint != "" {
+		grants.readable = append(grants.readable, caches.lint)
+		grants.writable = append(grants.writable, caches.lint)
+		grants.lintCache = caches.lint
+	}
 	// Snapshots of other reviews are siblings of this one.
 	storage := filepath.Dir(filepath.Dir(source))
 	for _, configured := range runtimePaths {
@@ -199,7 +207,7 @@ func newSandboxGrants(ctx context.Context, source, scratch, home string, runtime
 		grants.readable = append(grants.readable, caches.modules, moduleCache)
 		grants.moduleCache = moduleCache
 	}
-	buildEnv, buildPaths, err := sandboxGoBuildCache(caches.build, home, storage, scratch)
+	buildEnv, buildPaths, err := sandboxGoBuildCache(caches.build, caches.lint, home, storage, scratch)
 	if err != nil {
 		return grants, err
 	}
@@ -235,6 +243,10 @@ func toolEnvironment(scratch string, grants sandboxGrants) []string {
 	}
 	if grants.moduleCache != "" {
 		env = append(env, "GOMODCACHE="+grants.moduleCache)
+	}
+	if grants.lintCache != "" {
+		// golangci-lint ignores XDG_CACHE_HOME on macOS.
+		env = append(env, "GOLANGCI_LINT_CACHE="+filepath.Join(grants.lintCache, "golangci-lint"))
 	}
 	return append(env, grants.buildEnv...)
 }
@@ -323,14 +335,14 @@ func reviewTemporary(directory string) bool {
 	return false
 }
 
-func sandboxedCommand(ctx context.Context, readable []string, scratch, cwd, executable string, arguments []string) (*exec.Cmd, error) {
+func sandboxedCommand(ctx context.Context, readable, writable []string, cwd, executable string, arguments []string) (*exec.Cmd, error) {
 	var launcher []string
 	var err error
 	switch runtime.GOOS {
 	case "darwin":
-		launcher = darwinCommand(readable, scratch, executable, arguments)
+		launcher = darwinCommand(readable, writable, executable, arguments)
 	case "linux":
-		launcher, err = linuxCommand(readable, scratch, cwd, executable, arguments)
+		launcher, err = linuxCommand(readable, writable, cwd, executable, arguments)
 	default:
 		err = toolSetupError("This platform has no supported tool sandbox.")
 	}
@@ -347,7 +359,7 @@ func withToolLimits(ctx context.Context, launcher []string) *exec.Cmd {
 	return exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", script, "reviewhatch-tool"}, launcher...)...)
 }
 
-func darwinCommand(readable []string, scratch, executable string, arguments []string) []string {
+func darwinCommand(readable, writable []string, executable string, arguments []string) []string {
 	paths := append(readable, "/System", "/Library/Apple", "/usr/lib", "/usr/share", "/usr/bin", "/bin", "/dev/random", "/dev/urandom")
 	var policy strings.Builder
 	policy.WriteString("(version 1)\n(deny default)\n(allow process-exec process-fork sysctl-read)\n")
@@ -368,13 +380,15 @@ func darwinCommand(readable []string, scratch, executable string, arguments []st
 			fmt.Fprintf(&policy, "(allow file-read-metadata (literal %s))\n", strconv.Quote(parent))
 		}
 	}
-	fmt.Fprintf(&policy, "(allow file-write* (subpath %s))\n", strconv.Quote(scratch))
+	for _, name := range writable {
+		fmt.Fprintf(&policy, "(allow file-write* (subpath %s))\n", strconv.Quote(name))
+	}
 	return append([]string{"/usr/bin/sandbox-exec", "-p", policy.String(), executable}, arguments...)
 }
 
 // The new PID namespace from --unshare-all dies with Bubblewrap, so a tool that
 // calls setsid cannot outlive the timeout kill.
-func linuxCommand(readable []string, scratch, cwd, executable string, arguments []string) ([]string, error) {
+func linuxCommand(readable, writable []string, cwd, executable string, arguments []string) ([]string, error) {
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
 		return nil, toolSetupError("Bubblewrap is required for isolated tools on Linux. Check that it is installed and on the broker's PATH.")
@@ -388,7 +402,10 @@ func linuxCommand(readable []string, scratch, cwd, executable string, arguments 
 			mounted[name] = true
 		}
 	}
-	args = append(args, "--bind", scratch, scratch, "--chdir", cwd, "--", executable)
+	for _, name := range writable {
+		args = append(args, "--bind", name, name)
+	}
+	args = append(args, "--chdir", cwd, "--", executable)
 	return append(args, arguments...), nil
 }
 
