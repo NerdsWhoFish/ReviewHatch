@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -18,6 +19,10 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
 )
 
+// Claude records a session's generated title only in its transcript and
+// re-appends it as the transcript grows, so the tail holds the latest one.
+const transcriptTitleWindow = 1 << 20
+
 func registerHook(ctx context.Context, client agentClient, event agenthook.Event, root string) error {
 	kind := string(event.Host)
 	capabilities := []string{"edit", "annotations", "active_feedback"}
@@ -33,11 +38,23 @@ func registerHook(ctx context.Context, client agentClient, event agenthook.Event
 }
 
 func claudeTitle(event agenthook.Event) *string {
-	if event.Host != agenthook.Claude || (event.Name != agenthook.SessionStart && event.Name != agenthook.UserPromptSubmit) {
+	if event.Host != agenthook.Claude {
 		return nil
 	}
 	var title *string
-	if json.Unmarshal(event.SessionTitle, &title) != nil || title == nil {
+	switch event.Name {
+	case agenthook.SessionStart, agenthook.UserPromptSubmit:
+		// Claude sends session_title only for a name the user chose.
+		if len(event.SessionTitle) > 0 && json.Unmarshal(event.SessionTitle, &title) != nil {
+			return nil
+		}
+		if title == nil {
+			title = transcriptTitle(event.TranscriptPath, event.SessionID)
+		}
+	case agenthook.Stop:
+		title = transcriptTitle(event.TranscriptPath, event.SessionID)
+	}
+	if title == nil {
 		return nil
 	}
 	if *title == "" {
@@ -48,6 +65,52 @@ func claudeTitle(event agenthook.Event) *string {
 		return nil
 	}
 	return &name
+}
+
+// transcriptTitle prefers a user's rename over the generated title.
+func transcriptTitle(path, session string) *string {
+	if !filepath.IsAbs(path) {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	offset := max(0, info.Size()-transcriptTitleWindow)
+	data := make([]byte, info.Size()-offset)
+	if _, err := file.ReadAt(data, offset); err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	var custom, generated *string
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if !bytes.Contains(line, []byte(`-title"`)) {
+			continue
+		}
+		var record struct {
+			Type        string `json:"type"`
+			SessionID   string `json:"sessionId"`
+			CustomTitle string `json:"customTitle"`
+			AITitle     string `json:"aiTitle"`
+		}
+		if json.Unmarshal(line, &record) != nil || (record.SessionID != "" && record.SessionID != session) {
+			continue
+		}
+		switch record.Type {
+		case "custom-title":
+			custom = &record.CustomTitle
+		case "ai-title":
+			generated = &record.AITitle
+		}
+	}
+	if custom != nil && *custom != "" {
+		return custom
+	}
+	return generated
 }
 
 func trustedWorkingRoot(cfg config.Config, cwd string) (string, error) {

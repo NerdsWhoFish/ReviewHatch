@@ -35,6 +35,7 @@ type Event struct {
 	SessionID      string          `json:"session_id"`
 	Source         string          `json:"source"`
 	SessionTitle   json.RawMessage `json:"session_title"`
+	TranscriptPath string          `json:"transcript_path"`
 	AgentID        json.RawMessage `json:"agent_id"`
 	AgentType      json.RawMessage `json:"agent_type"`
 	TurnID         string          `json:"turn_id"`
