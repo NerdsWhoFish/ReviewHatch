@@ -45,7 +45,7 @@ func TestProjectLintSnapshotRecordsOmittedInputs(t *testing.T) {
 	if !errors.As(failure, &kind) || kind.CheckFailureKind() != "incomplete_snapshot" || !errors.As(failure, &message) {
 		t.Fatalf("an incomplete snapshot did not fail the check closed: %v", failure)
 	}
-	for _, want := range []string{"vet", "symbolic or hard links", "over the snapshot limits"} {
+	for _, want := range []string{"vet", "symbolic or hard links", "over the snapshot limits", "contextFiles"} {
 		if !strings.Contains(message.CheckMessage(), want) {
 			t.Fatalf("message %q lacks %q", message.CheckMessage(), want)
 		}
