@@ -25,7 +25,16 @@ const (
 	goCacheReadme       = "This directory holds cached build artifacts from the Go build system.\n"
 )
 
-func sandboxGoBuildCache(configured, home, storage, scratch string) (env, readable []string, err error) {
+func sandboxGoBuildCache(configured, persistent, home, storage, scratch string) (env, readable []string, err error) {
+	if persistent != "" {
+		local := filepath.Join(persistent, "go-build")
+		if err := os.MkdirAll(local, 0700); err != nil {
+			return nil, nil, toolSetupError("Could not create the project Go build cache.")
+		}
+		// Without -trimpath, action IDs embed each snapshot's directory and
+		// never hit. The operator seed is keyed without it, so it is skipped.
+		return []string{"GOCACHE=" + local, "GOFLAGS=-trimpath"}, nil, nil
+	}
 	if configured == "" {
 		return nil, nil, nil
 	}

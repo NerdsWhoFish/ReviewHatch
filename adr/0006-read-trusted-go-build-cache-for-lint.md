@@ -16,7 +16,7 @@ Required Go checks use frozen source and a fresh writable sandbox. A read-only m
 
 ## Decision outcome
 
-Allow the operator to configure a trusted Go build cache on a lint profile. Go reads hits from the read-only seed and stores new artifacts in scratch. Cache misses use the normal build path against the frozen source. Project profiles inherit the operator's configured profile when they omit their lint list.
+Allow the operator to configure a trusted Go build cache on a lint profile. ~~Go reads hits from the read-only seed and stores new artifacts in scratch.~~ ([superseded for runs with a project cache](0011-persist-project-lint-caches-for-trusted-inputs.md#decision-outcome)) Cache misses use the normal build path against the frozen source. Project profiles inherit the operator's configured profile when they omit their lint list.
 
 ## Consequences
 

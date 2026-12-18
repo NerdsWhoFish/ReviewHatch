@@ -83,7 +83,7 @@ func TestLocationLinterReadsBothOutputStreams(t *testing.T) {
 		Command: []string{"/bin/sh", "-c", "printf 'a.sh:2: issue from stdout\\n'; printf 'a.sh:3: issue from stderr\\n' >&2; exit 1"},
 		Format:  "locations",
 	}
-	findings, err := runLint(t.Context(), root, root, nil, profile)
+	findings, err := runLint(t.Context(), root, root, nil, profile, "")
 	if err != nil || len(findings) != 2 || findings[0].Line != 2 || findings[1].Line != 3 {
 		t.Fatalf("findings = %+v, error = %v", findings, err)
 	}

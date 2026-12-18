@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 )
@@ -68,8 +69,11 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 		if err != nil {
 			return findings, CheckFailure(profile.Name, err)
 		}
+		// A cache that cannot be prepared only costs speed.
+		snapshot.lintCache, _ = lintCacheFor(project, profile, time.Now())
 		result, err := Lint(ctx, snapshot, []LintProfile{profile})
-		_ = snapshot.Close()
+		// Removing a large project takes most of a second the caller need not wait for.
+		go func() { _ = snapshot.Close() }()
 		findings = append(findings, result...)
 		if err != nil {
 			return findings, err
@@ -82,7 +86,7 @@ func LintScopedProject(ctx context.Context, project Revision, profiles []LintPro
 }
 
 func lintSnapshotInputs(ctx context.Context, project Revision, profile LintProfile, targets []string) (*snapshotInputs, error) {
-	inputs := &snapshotInputs{ctx: ctx, explicit: make(map[string]bool), check: profile.Name}
+	inputs := &snapshotInputs{ctx: ctx, explicit: make(map[string]bool), check: profile.Name, afterOnly: true}
 	if project.FilesOnly {
 		return inputs, nil
 	}

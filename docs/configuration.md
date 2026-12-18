@@ -183,6 +183,10 @@ The sandbox serves cached modules with network access disabled.
 
 For Go 1.24 or newer, set `goBuildCache` on a Go linter or language-server profile in the operator configuration to use an existing, trusted Go build cache. On the broker host, `go env GOCACHE` prints its path. The sandbox reads existing artifacts directly and stores new artifacts in private scratch for the invocation or language-server session. A missing or empty seed falls back to the ordinary sandbox cache.
 
+Required checks on native edits also keep a cache for each project and linter profile under `tool-cache` in the data directory. The tool sees it as `GOLANGCI_LINT_CACHE`, plus a Go build cache built with `GOFLAGS=-trimpath`. A check uses it when it lints the live workspace or a proposal that changes only files matching the profile's `files`. A pending change to anything else, including a file in `configFiles`, keeps a private cache. Such a change could load a plugin that writes misleading entries. Pull request reviews always keep private caches. These checks skip the `goBuildCache` seed. The first check in a project starts cold, and the Go build cache for a large project can take several gigabytes. Entries unused for five days are trimmed, and project caches unused for 14 days are removed. [Lint cache design](../adr/0011-persist-project-lint-caches-for-trusted-inputs.md)
+
+If a profile's `files` globs match files its tool executes, such as `eslint.config.js`, list those files in `configFiles`.
+
 To check OpenTofu formatting, use `tofu fmt -check -no-color` with `scope: files`, `format: paths`, and `findingExitCodes: [3]`.
 The paths format reads one unformatted filename per line.
 Use native extensions such as `.tf`, `.tofu`, and `.tfvars` for this check.
