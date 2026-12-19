@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { compareSessions, ConfirmCloseSession, formatSessionLabel, InboxQueue, InboxSidebar, inboxLink, sessionLabels } from './inbox'
-import { hasActiveAgentReviews, sessionsWithInboxActivity } from './inbox-data'
+import { hasActiveReviewPipeline, sessionsWithInboxActivity } from './inbox-data'
 import type { Decision, InboxData, Review, Session } from './review-api'
 import { reviewURL } from './review-api'
 import { ReviewPanel } from './review-panel'
@@ -79,8 +79,8 @@ function App() {
   const waiting = new Map<string, number>()
   const reviewing = new Set<string>()
   for (const item of reviews) {
-    if (hasActiveAgentReviews(item)) reviewing.add(item.sessionId)
-    if (item.status === 'pending' && !item.agentReviewPending) {
+    if (hasActiveReviewPipeline(item)) reviewing.add(item.sessionId)
+    if (item.status === 'pending' && !item.checkStage && !item.agentReviewPending) {
       waiting.set(item.sessionId, (waiting.get(item.sessionId) ?? 0) + 1)
     }
   }
@@ -91,7 +91,7 @@ function App() {
   const labels = sessionLabels(allSessions)
   const navigation = { sessions, labels, activeSession, waiting, onCloseSession: setClosingSession, onRefresh: reload }
   const selected = review?.data?.id === reviewID ? review?.data : undefined
-  const current = selected?.status === 'linting' ? undefined : selected
+  const current = selected?.status === 'linting' && !selected.checkStage ? undefined : selected
   const reviewSession = current && allSessions.find(session => session.id === inboxSessionID(current.sessionId))
   const backTo = inboxLink(reviewSession?.id ?? activeSession?.id)
   const prRow = current?.pullRequest && reviews.find(item =>

@@ -1,4 +1,4 @@
-# Lint rejected review {{.ReviewID}}
+# Required checks rejected review {{.ReviewID}}
 
 Revision {{.Revision}} was denied before writing.
 Address the findings and submit a new revision.

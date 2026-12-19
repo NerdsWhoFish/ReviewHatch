@@ -7,7 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
+
+// PortableKey treats case and Unicode aliases as the same path on APFS.
+func PortableKey(path string) string {
+	return cases.Fold().String(norm.NFC.String(path))
+}
 
 // Excluded applies to both review-relative paths and their resolved roots.
 func Excluded(name string) bool {

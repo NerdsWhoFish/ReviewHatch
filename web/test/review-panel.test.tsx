@@ -49,10 +49,9 @@ test('approving sends the revision and the drafted comments, then clears the dra
   const onComplete = vi.fn()
   const view = await mount(panel(sample, onComplete))
   await addInlineComment(view.container, 2, '  Rename this.  ')
-  assert.ok(sessionStorage.getItem(storageKey), 'draft persisted while open')
 
   await act(async () => button(view.container, 'Approve with notes').click())
-  const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+  const [url, init] = fetch.mock.calls[1] as [string, RequestInit]
   assert.equal(url, '/api/reviews/review-1/decision')
   assert.deepEqual(JSON.parse(String(init.body)), {
     revision: 'rev-1',
@@ -79,12 +78,19 @@ test('blocking decisions wait for agent reviews while the diff and note editor r
   assert.match(view.container.querySelector('.agent-review-results')?.textContent ?? '', /Changes requestedHandle missing inputs\./)
   await addInlineComment(view.container, 2, 'A human can draft a note while this runs.')
   assert.equal(button(view.container, 'Request changes').disabled, true)
-  assert.equal(fetch.mock.calls.length, 0)
+  const [saveURL, saveInit] = fetch.mock.calls[0] as [string, RequestInit]
+  assert.equal(saveURL, '/api/reviews/review-1/draft-note')
+  const { id, ...saved } = JSON.parse(String(saveInit.body))
+  assert.ok(id)
+  assert.deepEqual(saved, {
+    revision: 'rev-1',
+    comment: { path: 'notes.txt', side: 'new', line: 2, body: 'A human can draft a note while this runs.' },
+  })
 
   const skip = button(view.container, 'Skip adversarial')
   skip.focus()
   await act(async () => skip.click())
-  const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+  const [url, init] = fetch.mock.calls[1] as [string, RequestInit]
   assert.equal(url, '/api/reviews/review-1/agent-reviewers/skip')
   assert.deepEqual(JSON.parse(String(init.body)), { id: 'check-1' })
   assert.equal(document.activeElement?.textContent, 'Agent reviews')
@@ -96,6 +102,70 @@ test('blocking decisions wait for agent reviews while the diff and note editor r
   assert.match(view.container.querySelector('.agent-review-results')?.textContent ?? '', /adversarialSkipped/)
   assert.equal(button(view.container, 'Approve with notes').disabled, false)
   assert.equal(button(view.container, 'Request changes').disabled, false)
+  view.unmount()
+})
+
+test('non-blocking review shows saved notes and the diff alongside agent review progress', async () => {
+  const view = await mount(panel(review({
+    ...sample, mode: 'non-blocking', checkStage: 'reviewers', agentReviewPending: true,
+    humanDrafts: [{ id: 'durable', body: 'A note saved on another device.' }],
+  })))
+  assert.match(view.container.textContent ?? '', /AI review/)
+  assert.match(view.container.querySelector('.review-notes')?.textContent ?? '', /A note saved on another device/)
+  assert.equal(button(view.container, 'Add note').disabled, false)
+  assert.equal(view.container.querySelector('.review-actions'), null)
+  assert.equal(button(view.container, 'Comment on after line 2').getAttribute('aria-disabled'), null)
+  view.unmount()
+})
+
+test('the selected diff remains available through queue, lint and language server checks', async () => {
+  const queued = { ...sample, status: 'linting' as const, checkStage: 'queued' as const }
+  const view = await mount(panel(queued))
+  for (const [stage, label] of [['queued', 'Queued'], ['lint', 'Linting'], ['lsp', 'Checking language servers']] as const) {
+    await view.rerender(panel({ ...queued, checkStage: stage }))
+    assert.ok(view.container.querySelector('.review-header')?.textContent?.includes(label))
+    assert.match(view.container.querySelector('.review-changes')?.textContent ?? '', /first/)
+    assert.equal(view.container.querySelector('.review-actions'), null)
+  }
+  view.unmount()
+})
+
+test('known file and write failures stay visible while remaining writes are unconfirmed', async () => {
+  const view = await mount(panel(review({
+    ...sample, status: 'released', handoff: 'unconfirmed',
+    application: { failed: true, files: [{ path: 'notes.txt', applied: false }] },
+  })))
+  const header = view.container.querySelector('.review-header')?.textContent ?? ''
+  assert.match(header, /Application unconfirmed/)
+  assert.match(header, /A write in this batch failed/)
+  assert.match(header, /notes\.txt · Does not match the reviewed change/)
+  view.unmount()
+})
+
+test('blocking review can request changes using a denied reviewer verdict', async () => {
+  const view = await mount(panel(review({
+    ...sample, mode: 'blocking',
+    agentReviews: [{ id: 'check-1', name: 'adversarial', status: 'denied', reason: 'Handle missing inputs.' }],
+  })))
+  assert.equal(button(view.container, 'Request changes').disabled, false)
+  await act(async () => button(view.container, 'Request changes').click())
+  const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+  assert.equal(url, '/api/reviews/review-1/decision')
+  assert.deepEqual(JSON.parse(String(init.body)), { revision: 'rev-1', action: 'request_changes', comments: [] })
+  view.unmount()
+})
+
+test('a failed async save retains the open note and retries the same ID', async () => {
+  const view = await mount(panel(sample))
+  fetch.mockResolvedValueOnce(jsonResponse({ error: 'Temporary failure' }, 500))
+  await addInlineComment(view.container, 2, 'Keep this draft.')
+  assert.match(view.container.querySelector('.inline-comment-editor [role="alert"]')?.textContent ?? '', /Temporary failure/)
+  assert.match(sessionStorage.getItem(storageKey) ?? '', /Keep this draft/)
+  await act(async () => button(view.container, 'Save comment').click())
+  const payloads = fetch.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)))
+  assert.equal(payloads.length, 2)
+  assert.deepEqual(payloads[0], payloads[1])
+  assert.equal(sessionStorage.getItem(storageKey), null)
   view.unmount()
 })
 
@@ -122,7 +192,7 @@ test('request changes needs a note and shows a server rejection', async () => {
   await act(async () => button(view.container, 'Request changes').click())
   const alert = view.container.querySelector('.review-notes [role="alert"]')
   assert.equal(alert?.textContent, 'request_changes needs a comment')
-  assert.ok(sessionStorage.getItem(storageKey), 'draft survives a rejected decision')
+  assert.match(view.container.textContent ?? '', /Needs work/, 'draft survives a rejected decision')
   view.unmount()
 })
 
@@ -141,9 +211,9 @@ test('a stored draft is restored and malformed entries are dropped', async () =>
 
 test('notes are locked while a decision is in flight and only sent notes are cleared', async () => {
   let finish!: (response: Response) => void
-  fetch.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
   const view = await mount(panel(sample))
   await addInlineComment(view.container, 2, 'First')
+  fetch.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
   await act(async () => button(view.container, 'Send to agent').click())
 
   const gutter = button(view.container, 'Comment on after line 3')

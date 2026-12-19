@@ -47,10 +47,11 @@ type languageSession struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	client    *lspClient
-	stop      func()
-	available map[string]bool
-	document  string
+	client          *lspClient
+	stop            func()
+	available       map[string]bool
+	document        string
+	documentVersion int
 
 	busy      bool
 	idleTimer *time.Timer

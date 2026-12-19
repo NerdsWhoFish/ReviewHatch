@@ -143,18 +143,36 @@ func skipReviewers(item *storedReview, reason string) {
 }
 
 func finishReviewerBatch(tx *bolt.Tx, item *storedReview) error {
+	if item.Kind == "edit" && item.Mode == NonBlocking && item.Status == Pending && item.CheckStage == editStageReview {
+		notes := deniedReviewerComments(item.AgentReviews)
+		if len(notes) != 0 {
+			item.Status, item.Reason = Denied, "The proposed edit did not pass agent review."
+			item.CheckStage = ""
+			skipReviewers(item, "Another agent reviewer stopped this edit.")
+			notes = append(notes, humanDraftComments(item.Review)...)
+			if err := queueFeedback(tx, &item.Review, "request_changes", notes); err != nil {
+				return err
+			}
+			return saveReviewDecision(tx, *item)
+		}
+		if !slices.ContainsFunc(item.AgentReviews, ReviewerResult.pending) {
+			if item.Detached {
+				item.Status, item.Reason = Cancelled, "The coding agent stopped waiting for this edit."
+			} else {
+				item.Status = Released
+			}
+		}
+	}
 	if slices.ContainsFunc(item.AgentReviews, ReviewerResult.pending) {
 		return storeReview(tx, *item)
 	}
 	item.ReviewerBatch = nil
 	item.AgentReviewPending = false
+	if item.CheckStage == editStageReview {
+		item.CheckStage = ""
+	}
 	if item.Mode == NonBlocking && item.Status == Applied {
-		var notes []Comment
-		for _, result := range item.AgentReviews {
-			if result.Status == Denied {
-				notes = append(notes, Comment{Body: "Agent reviewer " + result.Name + " requested changes:\n" + result.Reason})
-			}
-		}
+		notes := deniedReviewerComments(item.AgentReviews)
 		if len(notes) != 0 {
 			if err := queueFeedback(tx, &item.Review, reviewerFeedbackEvent, notes); err != nil {
 				return err
@@ -162,6 +180,16 @@ func finishReviewerBatch(tx *bolt.Tx, item *storedReview) error {
 		}
 	}
 	return storeReview(tx, *item)
+}
+
+func deniedReviewerComments(results []ReviewerResult) []Comment {
+	var notes []Comment
+	for _, result := range results {
+		if result.Status == Denied {
+			notes = append(notes, Comment{Body: "Agent reviewer " + result.Name + " requested changes:\n" + result.Reason})
+		}
+	}
+	return notes
 }
 
 func eachOpenReviewerBatch(tx *bolt.Tx, visit func(storedReview) error) error {
@@ -197,6 +225,7 @@ func recoverAgentReviews(tx *bolt.Tx) error {
 }
 
 func (s *Service) updateReviewer(ctx context.Context, reviewID, assignmentID string, update func(*storedReview, *ReviewerResult) error) error {
+	var cancelled []string
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		item, err := get[storedReview](tx, reviews, reviewID)
 		if err != nil {
@@ -213,9 +242,19 @@ func (s *Service) updateReviewer(ctx context.Context, reviewID, assignmentID str
 		if err := update(&item, result); err != nil {
 			return err
 		}
+		if item.Kind == "edit" && item.Mode == NonBlocking && item.CheckStage == editStageReview && result.Status == Denied {
+			for _, other := range item.AgentReviews {
+				if other.pending() {
+					cancelled = append(cancelled, other.ID)
+				}
+			}
+		}
 		return finishReviewerBatch(tx, &item)
 	})
 	if err == nil {
+		for _, id := range cancelled {
+			s.reviewerWork.cancelAssignment(id)
+		}
 		s.changed()
 		s.wakeReviewerWork()
 	}

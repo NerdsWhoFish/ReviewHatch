@@ -36,6 +36,15 @@ test('agent work remains visible without asking for human attention or consuming
   assert.deepEqual(alpha.recent, [])
 })
 
+test('the queued edit remains visible and selectable throughout lint and language server checks', () => {
+  const session: Session = { id: 'alpha', name: 'alpha', mode: 'blocking', agent: 'codex' }
+  for (const checkStage of ['queued', 'lint', 'lsp'] as const) {
+    const item = { ...review('frozen-diff', 'linting'), checkStage }
+    assert.deepEqual(sessionsWithInboxActivity([session], [item]), [session])
+    assert.deepEqual(inboxGroups([item], session.id, 0), { waiting: [], reviewing: [item], recent: [] })
+  }
+})
+
 test('compatibility with older brokers hides only sessions with activity known to be exclusively linting', () => {
   const sessions: Session[] = ['alpha', 'beta', 'gamma', 'delta'].map(id => ({ id, name: id, mode: 'blocking', agent: 'test' }))
   sessions[2].tasks = [{ step: 'Show tasks', status: 'inProgress' }]

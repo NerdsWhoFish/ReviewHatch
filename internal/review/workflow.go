@@ -16,14 +16,19 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const EditQuestionEvent = "edit_question"
+const (
+	EditQuestionEvent = "edit_question"
+	LSPCheckEvent     = "lsp_issue"
+	editStageQueued   = "queued"
+	editStageLint     = "lint"
+	editStageLSP      = "lsp"
+	editStageReview   = "reviewers"
+)
 
 func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal) (Verdict, error) {
 	if !validProposal(proposal) {
 		return Verdict{}, ErrInvalid
 	}
-	// Hooks always ask; a proposal that may not defer keeps its own required check.
-	proposal.DeferLint = proposal.DeferLint && proposal.Kind == "edit" && s.mayDeferLint(session)
 	if proposal.NoteKey != "" && !s.canQueueNotes(session) {
 		return Verdict{}, ErrForbidden
 	}
@@ -36,11 +41,18 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if proposal.Subagent != "" {
 		proposal.Subagent, _ = NormalizeSessionName(proposal.Subagent)
 	}
+	return s.submitNativeEdit(ctx, session, proposal)
+}
+
+func (s *Service) submitPrepared(ctx context.Context, session Session, proposal Proposal) (Verdict, error) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.intake")
 	defer span.End()
 	span.SetAttributes(attribute.Bool("reviewhatch.subagent_attributed", proposal.Subagent != ""))
 	span.SetAttributes(attribute.Bool("reviewhatch.scoped_edit", proposal.Scope != ""))
 	item, isNew, err := s.begin(ctx, session, proposal)
+	if proposal.queuedReviewID != "" {
+		s.clearNativeQueuedEdit(proposal.queuedReviewID)
+	}
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -123,7 +135,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		id, err := get[string](tx, requests, key)
 		if err == nil {
 			item, err = get[storedReview](tx, reviews, id)
-			if err == nil && item.Revision != revision {
+			if err == nil && !proposalMatchesReview(item, p.RequestID, revision) {
 				return ErrConflict
 			}
 			return err
@@ -135,16 +147,25 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if err != nil {
 			return err
 		}
+		if p.queuedReviewID != "" && (current.Credential != session.Credential || !s.sessionAuthorized(current)) {
+			return ErrForbidden
+		}
 		group, err := s.threadSessions(tx, current)
 		if err != nil {
 			return err
 		}
+		id = p.queuedReviewID
+		if id == "" {
+			id = rand.Text()
+		}
 		item = storedReview{Review: Review{
-			Summary: Summary{ID: rand.Text(), SessionID: current.ID, Revision: revision, Title: p.Title,
+			Summary: Summary{ID: id, SessionID: current.ID, Revision: revision, Title: p.Title,
 				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: threadMode(group)},
 			Files: p.Files, Markdown: p.Markdown, Scope: p.Scope, Annotations: []Annotation{}, Findings: []Finding{},
 		}}
-		item.LintDeferred = p.DeferLint && item.Mode == NonBlocking
+		if item.Kind == "edit" {
+			item.CheckStage = editStageQueued
+		}
 		if p.Kind == "markdown" {
 			item.Status = Open
 		}
@@ -170,16 +191,26 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 				return err
 			}
 		}
+		if len(p.nativeMembers) != 0 {
+			batchAttached, batchInvalid, err := attachNativeBatchNotes(tx, &item.Review, p)
+			if err != nil {
+				return err
+			}
+			queuedAttached, queuedInvalid = queuedAttached+batchAttached, queuedInvalid+batchInvalid
+		}
 		if item.Kind == "edit" && current.Credential != "" && current.Credential == session.Credential {
 			carriedNotes, err = carryDetachedNotes(tx, &item.Review)
 			if err != nil {
 				return err
 			}
 		}
+		if err := linkNativeBatchMembers(tx, session.ID, p, &item); err != nil {
+			return err
+		}
 		if err := saveReview(tx, item); err != nil {
 			return err
 		}
-		if current.Hidden && (item.Kind == "markdown" || item.Kind == LocalChangeKind) {
+		if current.Hidden {
 			current.Hidden = false
 			if err := put(tx, sessions, current.ID, current); err != nil {
 				return err
@@ -199,13 +230,13 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	if err == nil && carriedNotes > 0 {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Int("reviewhatch.retry_notes.attached", carriedNotes))
 	}
-	if err == nil && isNew && p.NoteKey != "" {
+	if err == nil && isNew && (p.NoteKey != "" || len(p.nativeMembers) != 0) {
 		trace.SpanFromContext(ctx).SetAttributes(
 			attribute.Int("reviewhatch.queued_notes.attached", queuedAttached),
 			attribute.Int("reviewhatch.queued_notes.invalid_anchors", queuedInvalid),
 		)
 	}
-	if err == nil && isNew && (item.Kind == "markdown" || item.Kind == LocalChangeKind) {
+	if err == nil && isNew {
 		if reopened {
 			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
 		}
@@ -216,29 +247,27 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 
 func (s *Service) check(ctx context.Context, session Session, item storedReview) error {
 	intake := trace.SpanFromContext(ctx)
-	ctx, span := s.ops.Tracer.Start(ctx, "review.lint")
-	defer span.End()
-	var findings []Finding
-	var failure error
-	if item.LintDeferred {
-		failure = s.ops.CaptureDeferredEdit(ctx, session, item.Review)
-		span.SetAttributes(attribute.Bool("reviewhatch.lint.deferred", true))
-	} else if s.ops.Check != nil {
-		findings, failure = s.ops.Check(ctx, session, item.Review)
+	if err := s.setEditCheckStage(ctx, item.ID, editStageLint); err != nil {
+		return err
+	}
+	var (
+		findings []Finding
+		failure  error
+		stage    = editStageLint
+	)
+	if s.ops.Check != nil {
+		findings, failure = s.runEditCheck(ctx, "review.lint", session, item.Review, s.ops.Check)
+	}
+	if failure == nil && !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking }) && s.ops.CheckLSP != nil {
+		stage = editStageLSP
+		if err := s.setEditCheckStage(ctx, item.ID, stage); err != nil {
+			return err
+		}
+		diagnostics, err := s.runEditCheck(ctx, "review.lsp.check", session, item.Review, s.ops.CheckLSP)
+		findings, failure = append(findings, diagnostics...), err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if failure != nil {
-		kind := "unknown"
-		var detail interface{ CheckFailureKind() string }
-		if errors.As(failure, &detail) {
-			kind = detail.CheckFailureKind()
-		}
-		span.SetAttributes(attribute.String("reviewhatch.check.failure_kind", kind))
-		traceContext := span.SpanContext()
-		s.ops.Logger.WarnContext(ctx, "Required review check could not finish", "reviewhatch.check.failure_kind", kind,
-			"trace_id", traceContext.TraceID().String(), "span_id", traceContext.SpanID().String())
 	}
 	reopened := false
 	err := s.write(ctx, func(tx *bolt.Tx) error {
@@ -250,11 +279,10 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 			return nil
 		}
 		current.Findings = append([]Finding{}, findings...)
+		current.CheckStage = ""
 		event := ""
 		switch {
 		case failure != nil:
-			span.SetStatus(codes.Error, "required check failed")
-			span.SetAttributes(attribute.String("reviewhatch.outcome", "check_failed"))
 			current.Status, current.Reason = CheckFailed, "A required check could not finish. Check the configured tools and workspace."
 			var detail interface{ CheckMessage() string }
 			if errors.As(failure, &detail) {
@@ -262,14 +290,20 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 			}
 			event = "operational"
 		case slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking }):
-			span.SetAttributes(attribute.String("reviewhatch.outcome", "rejected"))
 			current.Status, current.Reason = Denied, "An enabled linter rejected the proposed edit."
 			event = "lint_issue"
+			if stage == editStageLSP {
+				current.Reason = "Language-server diagnostics rejected the proposed edit."
+				event = LSPCheckEvent
+			}
+		case current.ReviewerBatch != nil:
+			current.Status, current.CheckStage = Pending, editStageReview
+			current.AgentReviewPending = true
+			markAgentReviewReady(&current)
 		case current.Mode == NonBlocking:
 			current.Status = Released
 		default:
 			current.Status = Pending
-			markAgentReviewReady(&current)
 		}
 		if event != "" {
 			skipReviewers(&current, "A required check prevented this edit from reaching review.")
@@ -300,13 +334,55 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 	return err
 }
 
+func (s *Service) runEditCheck(ctx context.Context, name string, session Session, item Review, check func(context.Context, Session, Review) ([]Finding, error)) ([]Finding, error) {
+	ctx, span := s.ops.Tracer.Start(ctx, name)
+	defer span.End()
+	findings, err := check(ctx, session, item)
+	outcome := "passed"
+	switch {
+	case err != nil:
+		outcome = "check_failed"
+		kind := "unknown"
+		var detail interface{ CheckFailureKind() string }
+		if errors.As(err, &detail) {
+			kind = detail.CheckFailureKind()
+		}
+		span.SetStatus(codes.Error, "required check failed")
+		span.SetAttributes(attribute.String("reviewhatch.check.failure_kind", kind))
+		traceContext := span.SpanContext()
+		s.ops.Logger.WarnContext(ctx, "Required review check could not finish", "reviewhatch.check.stage", name,
+			"reviewhatch.check.failure_kind", kind, "trace_id", traceContext.TraceID().String(), "span_id", traceContext.SpanID().String())
+	case slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking }):
+		outcome = "rejected"
+	}
+	span.SetAttributes(attribute.String("reviewhatch.outcome", outcome))
+	return findings, err
+}
+
+func (s *Service) setEditCheckStage(ctx context.Context, id, stage string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := s.write(ctx, func(tx *bolt.Tx) error {
+		item, err := get[storedReview](tx, reviews, id)
+		if err != nil {
+			return err
+		}
+		if item.Status != Linting {
+			return ErrConflict
+		}
+		item.CheckStage = stage
+		return storeReview(tx, item)
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
 func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Review, error) {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.decide")
 	defer span.End()
-	if verdict.Action == "request_changes" && len(verdict.Comments) == 0 {
-		recordChangeOutcome(span, false, errRequestChangesNeedsNote)
-		return Review{}, errRequestChangesNeedsNote
-	}
 	if verdict.Action == "approve" {
 		item, err := s.Review(id)
 		if err == nil && item.AgentReviewPending {
@@ -331,8 +407,12 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		if item.Revision != verdict.Revision {
 			return ErrConflict
 		}
-		if item.AgentReviewPending && (verdict.Action == "approve" || verdict.Action == "request_changes") {
+		if item.AgentReviewPending && (verdict.Action == "approve" || verdict.Action == "request_changes" || verdict.Action == "ask_agent") {
 			return errAgentReviewPending
+		}
+		if verdict.Action == "request_changes" && len(verdict.Comments) == 0 &&
+			(item.Kind != "edit" || len(humanDraftComments(item.Review))+len(deniedReviewerComments(item.AgentReviews)) == 0) {
+			return errRequestChangesNeedsNote
 		}
 		if item.PullRequest != nil && verdict.Action == "ask_agent" {
 			span.SetAttributes(attribute.String("reviewhatch.action", PRQuestionEvent))
@@ -340,6 +420,7 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		if err := addAnnotations(&item.Review, "human", verdict.Comments); err != nil {
 			return err
 		}
+		consumeHumanDrafts(&item.Review, verdict.Comments)
 		if item.PullRequest != nil {
 			prKey, err = s.decidePR(tx, &item, verdict)
 			return err
@@ -408,7 +489,12 @@ func (s *Service) decideEdit(ctx context.Context, tx *bolt.Tx, item *storedRevie
 		return ErrInvalid
 	}
 	if event != "" {
-		if err := queueFeedback(tx, &item.Review, event, decision.Comments); err != nil {
+		comments := decision.Comments
+		if event == "request_changes" {
+			comments = append(comments, humanDraftComments(item.Review)...)
+			comments = append(comments, deniedReviewerComments(item.AgentReviews)...)
+		}
+		if err := queueFeedback(tx, &item.Review, event, comments); err != nil {
 			return err
 		}
 	}
@@ -509,7 +595,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		var selected Delivery
 		err = eachOpenDelivery(tx, func(delivery Delivery) error {
 			if delivery.ReviewID == item.ID && delivery.State == "pending" &&
-				(delivery.Event == "lint_issue" || delivery.Event == "request_changes" || delivery.Event == "operational" || delivery.Event == EditQuestionEvent) &&
+				(delivery.Event == "lint_issue" || delivery.Event == LSPCheckEvent || delivery.Event == "request_changes" || delivery.Event == "operational" || delivery.Event == EditQuestionEvent) &&
 				(selected.ID == "" || delivery.CreatedAt.Before(selected.CreatedAt)) {
 				selected = delivery
 			}
@@ -574,6 +660,7 @@ func disconnectReview(tx *bolt.Tx, item storedReview) error {
 		}
 	case item.Status == Linting || (item.Status == Released && !item.HandedOff):
 		item.Status, item.Reason = Cancelled, "The agent stopped waiting for this edit."
+		item.CheckStage = ""
 		skipReviewers(&item, "The edit stopped before reaching review.")
 	default:
 		return nil
@@ -603,7 +690,16 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 		if applied {
 			status = Applied
 		}
-		if item.Revision != revision || !item.HandedOff || (item.Status != Released && item.Status != status) {
+		if item.Revision != revision || !item.HandedOff {
+			return ErrConflict
+		}
+		if len(item.ApplyMembers) != 0 {
+			return recordNativeBatchApplication(tx, item, applied, details)
+		}
+		if details.ApplyMember != "" {
+			return ErrInvalid
+		}
+		if item.Status != Released && item.Status != status {
 			return ErrConflict
 		}
 		if !details.valid(item.Files, applied) {
@@ -641,6 +737,8 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 type Application struct {
 	Files        []FileApplication `json:"files,omitempty"`
 	InputChanged bool              `json:"inputChanged,omitempty"`
+	ApplyMember  string            `json:"applyMember,omitempty"`
+	Failed       bool              `json:"failed,omitempty"`
 }
 
 type FileApplication struct {
@@ -649,6 +747,9 @@ type FileApplication struct {
 }
 
 func (report Application) valid(files []File, applied bool) bool {
+	if report.Failed {
+		return false
+	}
 	if len(report.Files) == 0 {
 		return true
 	}

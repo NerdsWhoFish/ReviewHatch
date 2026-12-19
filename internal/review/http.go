@@ -39,6 +39,7 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 		reply(w, inbox, err)
 	})
 	mux.HandleFunc("GET /api/reviews/{id}", s.reviewRequest)
+	mux.HandleFunc("POST /api/reviews/{id}/draft-note", s.humanDraftNoteRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/answer", s.answerQuestionRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/dismiss", s.dismissQuestionRequest)
 	mux.HandleFunc("POST /api/reviews/{id}/dismiss-pr", s.dismissPRRequest)

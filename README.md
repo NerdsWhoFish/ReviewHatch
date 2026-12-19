@@ -2,7 +2,7 @@
 
 ReviewHatch gives you one Inbox for the coding agents running on a machine. When an agent proposes an edit, its tool waits while ReviewHatch checks the proposed files. Open the diff, inspect a symbol, and approve the write or send changes back to the session that proposed it.
 
-Blocking sessions wait for lint and your approval. Non-blocking native sessions can apply coordinated edits and lint them together at the end of the turn. In either mode you can reopen the exact revision and send feedback after the edit.
+Both modes hold proposed edits for lint, configured language servers, and enabled agent reviewers. Blocking sessions give you the final decision. The Inbox shows each stage and keeps the exact revision available for feedback.
 
 ## Setup
 

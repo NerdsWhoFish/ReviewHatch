@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Location } from './review-api'
 import type { Draft, Editor } from './review-inline-notes'
 
@@ -65,11 +65,19 @@ function readDraft(key: string): DraftState {
   }
 }
 
-export function useReviewDraft(storageKey: string) {
-  const [draft, setDraft] = useState(() => readDraft(storageKey))
+export function useReviewDraft(storageKey: string, savedComments?: Draft[]) {
+  const savedIDs = useRef(new Set(savedComments?.map(note => note.id)))
+  const [draft, setDraft] = useState(() => {
+    const local = readDraft(storageKey)
+    if (!savedComments?.length) return local
+    const comments = new Map(local.comments.map(note => [note.id, note]))
+    for (const note of savedComments) comments.set(note.id, note)
+    return { ...local, comments: Array.from(comments.values()) }
+  })
   useEffect(() => {
     try {
-      if (draft.comments.length > 0 || draft.editor !== null) sessionStorage.setItem(storageKey, JSON.stringify(draft))
+      const comments = draft.comments.filter(note => !savedIDs.current.has(note.id))
+      if (comments.length > 0 || draft.editor !== null) sessionStorage.setItem(storageKey, JSON.stringify({ ...draft, comments }))
       else sessionStorage.removeItem(storageKey)
     } catch {
       // Browser storage is optional. Drafts survive live refreshes in memory.
@@ -83,5 +91,6 @@ export function useReviewDraft(storageKey: string) {
       // Browser storage is optional.
     }
   }, [storageKey])
-  return [draft, setDraft, forget] as const
+  const markSaved = useCallback((id: string) => { savedIDs.current.add(id) }, [])
+  return [draft, setDraft, forget, markSaved] as const
 }

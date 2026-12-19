@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import type { Item, Session, SessionTask } from './review-api'
-import { errorMessage, post, readableState, statusTitle } from './review-api'
+import { checkStageTitle, errorMessage, post, readableState, statusTitle } from './review-api'
 import { inboxGroups } from './inbox-data'
 import { SessionMenu } from './session-menu'
 import { ProviderMark } from './provider-mark'
@@ -209,8 +209,8 @@ function ReviewGroup({ title, items, scope }: {
                 {item.agentReviews?.length ? <AgentReviewSummary assignments={item.agentReviews} /> : null}
               </span>
               <span className="status-badge" data-status={item.status}>
-                {item.agentReviewPending ? 'Agent review'
-                  : item.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(item.status, item.check, item.kind)}
+                {checkStageTitle(item.checkStage) ?? (item.agentReviewPending ? 'Agent review'
+                  : item.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(item.status, item.check, item.kind))}
               </span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}
             </a>
@@ -278,7 +278,7 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
         session={activeSession} onRefresh={navigation.onRefresh} />}
       {activeSession?.tasks?.length ? <AgentTasks tasks={activeSession.tasks} /> : null}
       <ReviewGroup title="Needs review" items={waiting} scope={activeSession?.id} />
-      <ReviewGroup title="Agent reviews in progress" items={reviewing} scope={activeSession?.id} />
+      <ReviewGroup title="Checks and agent reviews" items={reviewing} scope={activeSession?.id} />
       <ReviewGroup title="Recent activity" items={recent} scope={activeSession?.id} />
       {waiting.length === 0 && reviewing.length === 0 && recent.length === 0
         && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
