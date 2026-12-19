@@ -32,7 +32,10 @@ func (s *Service) reviewerOptions(tx *bolt.Tx, thread string, group []Session) (
 	for _, session := range group {
 		for _, profile := range s.ops.ReviewerProfiles(session.Root) {
 			if !seen[profile.Name] {
-				options = append(options, ReviewerOption{profile.Name, profile.Harness, preferences.Enabled[profile.Name]})
+				options = append(options, ReviewerOption{
+					Name: profile.Name, Description: profile.Description, Harness: profile.Harness,
+					Model: profile.Model, Effort: profile.Effort, Enabled: preferences.Enabled[profile.Name],
+				})
 				seen[profile.Name] = true
 			}
 		}

@@ -198,7 +198,8 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 			for _, profile := range profiles {
 				result = append(result, review.ReviewerProfile{
 					Name: profile.Name, Harness: profile.Harness, Model: profile.Model, Effort: profile.Effort,
-					Prompt: profile.Prompt, MaxTurns: profile.MaxTurns, TimeoutSeconds: profile.TimeoutSeconds,
+					Description: profile.Description, Prompt: profile.Prompt, MaxTurns: profile.MaxTurns,
+					TimeoutSeconds: profile.TimeoutSeconds,
 				})
 			}
 			return result

@@ -19,6 +19,7 @@ const testGlobalReviewer = `agent_reviews:
 
 const testLocalReviewer = `agent_reviews:
   - name: maintainability
+    description: '  Evaluate package boundaries and test coverage.  '
     harness: claude
     model: sonnet
     prompt: Review the design and tests.
@@ -51,6 +52,7 @@ func TestAgentReviewProfilesRejectInvalidConfiguration(t *testing.T) {
 	}{
 		{"name", "adversarial", "has spaces", "name"},
 		{"harness", "harness: codex", "harness: shell", "harness"},
+		{"description", "harness: codex", "harness: codex\n    description: " + strings.Repeat("x", 241), "description"},
 		{"model", "model: gpt-6.3-astra", "model: --unsafe", "model"},
 		{"effort", "effort: low", "effort: 'low high'", "effort"},
 		{"prompt", "Review the frozen change.", "  ", "prompt"},
@@ -110,6 +112,9 @@ func TestProjectAgentReviewAuthorizationAndInheritance(t *testing.T) {
 				profile := got.AgentReviews[0]
 				if profile.MaxTurns != 2 || profile.TimeoutSeconds != 90 {
 					t.Fatalf("limits not preserved: %+v", profile)
+				}
+				if profile.Description != "Evaluate package boundaries and test coverage." {
+					t.Fatalf("description not loaded: %q", profile.Description)
 				}
 				if cfg.AgentReviews[0].Name != "adversarial" {
 					t.Fatal("project override modified global profiles")

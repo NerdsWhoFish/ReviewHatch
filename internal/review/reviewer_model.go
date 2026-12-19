@@ -10,6 +10,7 @@ const (
 
 type ReviewerProfile struct {
 	Name, Harness, Model, Effort, Prompt string
+	Description                          string
 	MaxTurns, TimeoutSeconds             int
 }
 
@@ -20,9 +21,12 @@ type ReviewerTurn struct {
 }
 
 type ReviewerOption struct {
-	Name    string `json:"name"`
-	Harness string `json:"harness"`
-	Enabled bool   `json:"enabled"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Harness     string `json:"harness"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	Enabled     bool   `json:"enabled"`
 }
 
 type ReviewerResult struct {

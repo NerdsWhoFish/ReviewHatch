@@ -9,6 +9,7 @@ import (
 
 type AgentReviewProfile struct {
 	Name           string `yaml:"name"`
+	Description    string `yaml:"description,omitempty"`
 	Harness        string `yaml:"harness"`
 	Model          string `yaml:"model"`
 	Effort         string `yaml:"effort"`
@@ -36,6 +37,10 @@ func normalizeAgentReviews(profiles []AgentReviewProfile) error {
 			return fmt.Errorf("agent_reviews[%d].name: duplicate reviewer name", index)
 		}
 		seen[profile.Name] = true
+		profile.Description = strings.TrimSpace(profile.Description)
+		if len(profile.Description) > 240 || strings.ContainsRune(profile.Description, 0) {
+			return fmt.Errorf("agent_reviews[%d].description: expected text up to 240 bytes", index)
+		}
 		if profile.Harness != "codex" && profile.Harness != "claude" {
 			return fmt.Errorf("agent_reviews[%d].harness: expected codex or claude", index)
 		}

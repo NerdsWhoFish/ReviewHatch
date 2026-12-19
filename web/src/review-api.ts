@@ -25,7 +25,10 @@ export interface SessionTask {
 
 export interface AgentReviewer {
   name: string
+  description?: string
   harness: string
+  model?: string
+  effort?: string
   enabled: boolean
 }
 

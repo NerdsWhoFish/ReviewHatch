@@ -22,6 +22,7 @@ function harnessLabel(harness: string) {
 }
 
 export function AgentReviewerSettings({ session, onRefresh }: { session: Session; onRefresh: () => void }) {
+  const settingsId = useId()
   const [saving, setSaving] = useState<{ name: string; enabled: boolean } | null>(null)
   const [error, setError] = useState('')
   const reviewers = session.agentReviewers ?? []
@@ -45,14 +46,28 @@ export function AgentReviewerSettings({ session, onRefresh }: { session: Session
     <details className="agent-reviewer-settings">
       <summary>Agent reviewers <span>{reviewers.filter(reviewer => reviewer.enabled).length} enabled</span></summary>
       <fieldset aria-label="Agent reviewers for this chat">
-        {reviewers.map(reviewer => (
-          <label key={reviewer.name} className="agent-reviewer-choice">
-            <input type="checkbox" checked={saving?.name === reviewer.name ? saving.enabled : reviewer.enabled}
-              aria-disabled={Boolean(saving) || undefined} onChange={event => void toggle(reviewer.name, event.target.checked)} />
-            <span>{reviewer.name}</span>
-            <span className="agent-reviewer-harness">{harnessLabel(reviewer.harness)}</span>
-          </label>
-        ))}
+        {reviewers.map(reviewer => {
+          const rowId = `${settingsId}-${reviewer.name}`
+          const nameId = `${rowId}-name`
+          const metadataId = `${rowId}-metadata`
+          const descriptionId = `${rowId}-description`
+          const metadata = [harnessLabel(reviewer.harness), reviewer.model, reviewer.effort && `${reviewer.effort} effort`]
+            .filter(Boolean).join(' · ')
+          return (
+            <label key={reviewer.name} className="agent-reviewer-choice">
+              <input type="checkbox" checked={saving?.name === reviewer.name ? saving.enabled : reviewer.enabled}
+                aria-labelledby={nameId} aria-describedby={reviewer.description ? `${metadataId} ${descriptionId}` : metadataId}
+                aria-disabled={Boolean(saving) || undefined} onChange={event => void toggle(reviewer.name, event.target.checked)} />
+              <span className="agent-reviewer-copy">
+                <span className="agent-reviewer-profile">
+                  <span id={nameId}>{reviewer.name}</span>
+                  <span id={metadataId} className="agent-reviewer-metadata">{metadata}</span>
+                </span>
+                {reviewer.description && <span id={descriptionId} className="agent-reviewer-description">{reviewer.description}</span>}
+              </span>
+            </label>
+          )
+        })}
       </fieldset>
       {saving && <p className="agent-reviewer-feedback" role="status">Saving {saving.name}…</p>}
       {error && <p className="notice" role="alert">{error}</p>}

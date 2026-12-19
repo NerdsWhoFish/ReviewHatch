@@ -30,3 +30,28 @@ test('session toggles post the selected profile and expose a rejected request', 
   assert.equal(refresh.mock.calls.length, 2)
   view.unmount()
 })
+
+test('reviewer toggles describe their own profile when names share suffixes', async () => {
+  const session = {
+    id: 'native/codex',
+    name: 'My chat',
+    mode: 'blocking' as const,
+    agent: 'codex',
+    agentReviewers: [
+      { name: 'audit', description: 'Check accepted ADRs.', harness: 'codex', model: 'gpt-6.2-sol', effort: 'medium', enabled: false },
+      { name: 'audit-metadata', harness: 'claude', enabled: true },
+    ],
+  }
+  const view = await mount(<AgentReviewerSettings session={session} onRefresh={() => {}} />)
+  const checkboxes = [...view.container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+  const referencedText = (checkbox: HTMLInputElement, attribute: string) =>
+    checkbox.getAttribute(attribute)?.split(' ').map(id => document.getElementById(id)?.textContent)
+  assert.deepEqual(checkboxes.map(checkbox => referencedText(checkbox, 'aria-labelledby')), [['audit'], ['audit-metadata']])
+  assert.deepEqual(checkboxes.map(checkbox => referencedText(checkbox, 'aria-describedby')), [
+    ['Codex · gpt-6.2-sol · medium effort', 'Check accepted ADRs.'],
+    ['Claude Code'],
+  ])
+  const ids = [...view.container.querySelectorAll('[id]')].map(element => element.id)
+  assert.equal(new Set(ids).size, ids.length)
+  view.unmount()
+})

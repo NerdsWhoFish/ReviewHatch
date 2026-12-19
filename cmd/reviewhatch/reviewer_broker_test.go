@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,9 +12,67 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/server"
 )
+
+func TestConfiguredReviewerMetadataInInbox(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "reviewhatch.yaml")
+	const body = `agent:
+  trust_all_directories: true
+agent_reviews:
+  - name: maintainability
+    description: '  Evaluate package boundaries and test coverage.  '
+    harness: codex
+    model: gpt-6.2-sol
+    effort: medium
+    prompt: Internal fixture reviewer instructions.
+`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, closeRuntime := reviewOperations(cfg)
+	t.Cleanup(closeRuntime)
+	broker, err := review.OpenService(cfg.DataDir, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = broker.Close() })
+	session, err := broker.Register(strings.Repeat("a", 32), review.Registration{
+		Agent: "fixture", Name: "Fixture", Root: root, NativeID: "reviewer-metadata",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := broker.StartSession(t.Context(), session.ID); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:41871/api/inbox", nil)
+	response := httptest.NewRecorder()
+	broker.Browser(http.NotFoundHandler(), review.BrowserAccess{}).ServeHTTP(response, request)
+	var inbox struct {
+		Sessions []struct {
+			AgentReviewers []map[string]any `json:"agentReviewers"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &inbox); response.Code != http.StatusOK || err != nil {
+		t.Fatalf("Inbox response %d: %s", response.Code, response.Body.String())
+	}
+	want := map[string]any{
+		"name": "maintainability", "description": "Evaluate package boundaries and test coverage.",
+		"harness": "codex", "model": "gpt-6.2-sol", "effort": "medium", "enabled": false,
+	}
+	if len(inbox.Sessions) != 1 || len(inbox.Sessions[0].AgentReviewers) != 1 ||
+		!maps.Equal(inbox.Sessions[0].AgentReviewers[0], want) {
+		t.Fatalf("Inbox reviewer metadata: %+v, want %+v", inbox.Sessions, want)
+	}
+}
 
 func TestNativeReviewerBroker(t *testing.T) {
 	harness := os.Getenv("REVIEWHATCH_TEST_NATIVE_REVIEWER")
