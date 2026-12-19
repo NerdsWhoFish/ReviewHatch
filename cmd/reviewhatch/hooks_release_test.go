@@ -253,6 +253,38 @@ func TestRuntimeQueueResumesNativeEdits(t *testing.T) {
 	}
 }
 
+func TestNativeHookReportsQueueConflictDetailsOnly(t *testing.T) {
+	cfg, root := releaseFixture(t)
+	const private = "private broker detail"
+	const guidance = "queue edits must stay within one trusted project"
+	for _, tc := range []struct {
+		name, code, text, want string
+	}{
+		{"structured queue conflict", review.EditQueueConflictCode, guidance, guidance},
+		{"other conflict", "", private, "review submission failed. The broker returned HTTP 409"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := cfg
+			cfg.Agent.Socket = filepath.Join("sockets", strings.ReplaceAll(tc.name, " ", "-")+".sock")
+			serveAgent(t, cfg.Agent.Socket, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/agent/v1/sessions" {
+					return
+				}
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": tc.text, "code": tc.code})
+			})
+			event := codexEdit(t, root, agenthook.PreToolUse, twoFilePatch)
+			var output, diagnostics strings.Builder
+			if err := runHook(t.Context(), cfg, event, &output, &diagnostics); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), tc.want) || strings.Contains(output.String(), private) {
+				t.Fatalf("unexpected hook diagnostic: %s", output.String())
+			}
+		})
+	}
+}
+
 func TestQueueResumePrintsApplicationRecoveryDiagnostic(t *testing.T) {
 	chdirTemp(t)
 	serveAgent(t, "sockets/agent.sock", func(w http.ResponseWriter, r *http.Request) {

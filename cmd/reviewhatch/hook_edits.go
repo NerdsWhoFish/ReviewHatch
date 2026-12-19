@@ -45,8 +45,9 @@ func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, 
 	var verdict review.Verdict
 	err := response.client.held().withDetails().send(ctx, "reviews", edit, &verdict)
 	if err != nil {
-		if errors.Is(err, agentStatus(http.StatusConflict)) {
-			return response, hookFailure("ReviewHatch could not accept this edit. " + err.Error())
+		if detail, ok := errors.AsType[agentStatusDetail](err); ok &&
+			detail.status == agentStatus(http.StatusConflict) && detail.code == review.EditQueueConflictCode {
+			return response, hookFailure("ReviewHatch could not accept this edit. " + detail.text)
 		}
 		return response, brokerFailure("review submission", err)
 	}

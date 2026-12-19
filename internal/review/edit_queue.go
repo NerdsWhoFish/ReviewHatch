@@ -22,6 +22,8 @@ const (
 	editQueueReplayTime = 24 * time.Hour
 )
 
+const EditQueueConflictCode = "edit_queue_conflict"
+
 type editQueueError string
 
 func (err editQueueError) Error() string { return string(err) }

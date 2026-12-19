@@ -47,6 +47,15 @@ func (code agentStatus) Error() string {
 	return fmt.Sprintf("agent interface returned HTTP %d", code)
 }
 
+type agentStatusDetail struct {
+	status agentStatus
+	code   string
+	text   string
+}
+
+func (e agentStatusDetail) Error() string { return e.status.Error() + ": " + e.text }
+func (e agentStatusDetail) Unwrap() error { return e.status }
+
 // The broker stayed unreachable or restarting for the whole retry window.
 type agentUnavailable struct{ last error }
 
@@ -124,10 +133,13 @@ func (client agentClient) statusError(result *http.Response) error {
 	if !client.details {
 		return status
 	}
-	var detail struct{ Error string }
+	var detail struct {
+		Error string
+		Code  string
+	}
 	decoder := json.NewDecoder(io.LimitReader(result.Body, 2048))
 	if decoder.Decode(&detail) == nil && detail.Error != "" && strings.IndexFunc(detail.Error, unicode.IsControl) < 0 {
-		return fmt.Errorf("%w: %s", status, detail.Error)
+		return agentStatusDetail{status: status, code: detail.Code, text: detail.Error}
 	}
 	return status
 }

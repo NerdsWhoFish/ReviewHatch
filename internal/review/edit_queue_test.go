@@ -139,6 +139,44 @@ func TestEditQueueRejectsOverlapsAndCanCancel(t *testing.T) {
 
 const queueTestToken = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
+func TestEditQueueConflictCodeOnAgentAPI(t *testing.T) {
+	s := newReviewerTestService(t, Operations{
+		AuthenticateNative: func(Session) bool { return true },
+		ApplyHeldEdit:      func(context.Context, Session, Review) (Application, error) { panic("unexpected application") },
+	})
+	agent := newQueueAgent(t, s, "claude")
+	if _, err := s.holdEditQueue(t.Context(), agent); err != nil {
+		t.Fatal(err)
+	}
+	first := testProposal()
+	if _, err := s.Submit(t.Context(), agent, first); err != nil {
+		t.Fatal(err)
+	}
+	overlap, replay := first, first
+	overlap.RequestID = "overlap"
+	replay.Title = "Changed proposal for the same request"
+	for _, tc := range []struct {
+		proposal Proposal
+		code     string
+	}{
+		{proposal: overlap, code: EditQueueConflictCode},
+		{proposal: replay},
+	} {
+		data, err := json.Marshal(tc.proposal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews", strings.NewReader(string(data)))
+		request.Header.Set("Authorization", "Bearer "+queueTestToken)
+		response := httptest.NewRecorder()
+		s.AgentAPI().ServeHTTP(response, request)
+		var body map[string]string
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusConflict || body["code"] != tc.code {
+			t.Fatalf("edit %q returned %d %s, want HTTP 409 with code %q", tc.proposal.Title, response.Code, response.Body, tc.code)
+		}
+	}
+}
+
 func newQueueAgent(t *testing.T, s *Service, host string) Session {
 	t.Helper()
 	if _, err := s.Register(queueTestToken, Registration{Agent: host, NativeID: "queue-thread", Name: "Queue", Root: t.TempDir()}); err != nil {

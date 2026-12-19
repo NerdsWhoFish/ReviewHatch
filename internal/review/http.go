@@ -502,7 +502,11 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusTooManyRequests, errNoteQueueFull.Error()
 		}
 		w.WriteHeader(status)
-		value = map[string]string{"error": message}
+		body := map[string]string{"error": message}
+		if queueConflict {
+			body["code"] = EditQueueConflictCode
+		}
+		value = body
 	}
 	_ = json.NewEncoder(w).Encode(value)
 }
