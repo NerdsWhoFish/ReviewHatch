@@ -45,6 +45,7 @@ func (s *Service) CloseSession(ctx context.Context, sessionID string) error {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.session.close")
 	defer span.End()
 	changed := false
+	var reviewerThread string
 	err := s.write(ctx, func(tx *bolt.Tx) error {
 		session, err := get[Session](tx, sessions, sessionID)
 		if err != nil {
@@ -64,11 +65,32 @@ func (s *Service) CloseSession(ctx context.Context, sessionID string) error {
 			}
 			changed = true
 		}
+		if s.reviewerWork != nil {
+			reviewerThread, err = closeReviewerRuntime(tx, s.sessionThreadKey(session))
+			if err != nil {
+				return err
+			}
+			return eachOpenReviewerBatch(tx, func(item storedReview) error {
+				if reviewerThread == "" || item.ReviewerBatch.RuntimeID != reviewerThread {
+					return nil
+				}
+				skipReviewers(&item, "The originating chat closed.")
+				changed = true
+				return finishReviewerBatch(tx, &item)
+			})
+		}
 		return nil
 	})
 	recordChangeOutcome(span, changed, err)
 	if err == nil && changed {
 		s.changed()
+	}
+	if err == nil && reviewerThread != "" {
+		s.reviewerWork.cancelThread(reviewerThread)
+		if s.ops.CloseReviewer != nil {
+			s.ops.CloseReviewer(reviewerThread, "")
+		}
+		s.wakeReviewerWork()
 	}
 	return err
 }
@@ -100,8 +122,19 @@ func (s *Service) Inbox() (Inbox, error) {
 			return err
 		}
 		view.Sessions, membership, withActivity = s.inboxThreads(records, tasks)
-		for _, session := range view.Sessions {
+		groups := make(map[string][]Session)
+		for _, record := range records {
+			thread := membership[record.ID].thread
+			groups[thread] = append(groups[thread], record)
+		}
+		for i, session := range view.Sessions {
 			hidden[session.ID] = session.Hidden
+			thread := membership[session.ID].thread
+			options, err := s.reviewerOptions(tx, thread, groups[thread])
+			if err != nil {
+				return err
+			}
+			view.Sessions[i].AgentReviewers = options
 		}
 		view.SessionAliases = make(map[string]string)
 		for id, member := range membership {
@@ -127,7 +160,8 @@ func (s *Service) Inbox() (Inbox, error) {
 				}
 				return nil
 			}
-			if activeInInbox(summary.Status) || (!hidden[summary.SessionID] && s.recentLimit > 0) {
+			if activeInInbox(summary.Status) || slices.ContainsFunc(summary.AgentReviews, ReviewerResult.pending) ||
+				(!hidden[summary.SessionID] && s.recentLimit > 0) {
 				view.Reviews = append(view.Reviews, summary)
 			}
 			return nil
@@ -153,7 +187,7 @@ func (s *Service) Inbox() (Inbox, error) {
 	})
 	recent := make(map[string]int, len(view.Sessions))
 	view.Reviews = slices.DeleteFunc(view.Reviews, func(item Summary) bool {
-		if activeInInbox(item.Status) {
+		if activeInInbox(item.Status) || slices.ContainsFunc(item.AgentReviews, ReviewerResult.pending) {
 			return false
 		}
 		recent[item.SessionID]++

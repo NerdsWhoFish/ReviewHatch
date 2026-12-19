@@ -9,6 +9,7 @@ test('only newly pending review IDs trigger a chime', () => {
   assert.equal(observe(undefined), undefined)
   assert.equal(observe([old]), undefined)
   assert.equal(observe([old, { ...fresh, status: 'linting' }]), undefined)
+  assert.equal(observe([old, { ...fresh, agentReviewPending: true }]), undefined)
   assert.equal(observe([old, fresh]), 'new')
   assert.equal(observe([old, fresh]), undefined)
   assert.equal(observe(undefined), undefined)

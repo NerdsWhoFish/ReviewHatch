@@ -62,6 +62,9 @@ type Operations struct {
 	NavigationLimited    func(Review) bool
 	Navigate             func(context.Context, Session, Review, Navigation) (any, error)
 	ReadSource           func(context.Context, Session, Review, string, string) (string, error)
+	ReviewerProfiles     func(root string) []ReviewerProfile
+	RunReviewerTurn      func(context.Context, ReviewerTurn) error
+	CloseReviewer        func(sessionID, profile string)
 	Logger               *slog.Logger
 	Tracer               trace.Tracer
 }
@@ -78,9 +81,10 @@ type Navigation struct {
 
 type storedReview struct {
 	Review
-	HandedOff    bool      `json:"handedOff,omitempty"`
-	HandedOffAt  time.Time `json:"handedOffAt,omitzero"`
-	LintDeferred bool      `json:"lintDeferred,omitempty"`
+	HandedOff     bool           `json:"handedOff,omitempty"`
+	HandedOffAt   time.Time      `json:"handedOffAt,omitzero"`
+	LintDeferred  bool           `json:"lintDeferred,omitempty"`
+	ReviewerBatch *reviewerBatch `json:"reviewerBatch,omitempty"`
 }
 
 type Service struct {
@@ -104,6 +108,7 @@ type Service struct {
 	reviewCancel    context.CancelFunc
 	prAnalyzing     map[string]bool
 	changeAnalyzing map[string]bool
+	reviewerWork    *reviewerWork
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -143,6 +148,7 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	s.reviewContext, s.reviewCancel = context.WithCancel(context.Background())
 	s.prAnalyzing = make(map[string]bool)
 	s.changeAnalyzing = make(map[string]bool)
+	s.startReviewerWork()
 	return s, nil
 }
 
@@ -151,6 +157,9 @@ func (s *Service) Close() error {
 	s.reviewCancel()
 	s.reviewWorkMu.Unlock()
 	s.reviewWorkers.Wait()
+	if s.reviewerWork != nil {
+		s.reviewerWork.wait()
+	}
 	if s.questions != nil {
 		s.questions.close()
 	}
@@ -186,6 +195,9 @@ func eachActiveReview(tx *bolt.Tx, visit func(storedReview) error) error {
 
 func (s *Service) recover() error {
 	return s.db.Update(func(tx *bolt.Tx) error {
+		if err := recoverAgentReviews(tx); err != nil {
+			return err
+		}
 		var interrupted []storedReview
 		var detachedPRs []storedReview
 		if err := eachActiveReview(tx, func(item storedReview) error {

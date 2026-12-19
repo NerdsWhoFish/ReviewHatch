@@ -159,6 +159,7 @@ func appVersion() string {
 
 func reviewOperations(cfg config.Config) (review.Operations, func()) {
 	runtime := reviewRuntime{cfg: cfg, navigator: reviewtools.NewNavigator(cfg.LanguageServers)}
+	reviewers := newReviewerRuntime(cfg.Agent.Socket)
 	theme := cfg.Inbox.SelectedTheme()
 	return review.Operations{
 		DefaultMode:          cfg.Agent.DefaultMode,
@@ -190,7 +191,23 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		NavigationLimited:  runtime.navigationLimited,
 		Navigate:           runtime.navigate,
 		ReadSource:         runtime.readSource,
-	}, runtime.navigator.Close
+		ReviewerProfiles: func(root string) []review.ReviewerProfile {
+			profiles := cfg.Project(root).AgentReviews
+			result := make([]review.ReviewerProfile, 0, len(profiles))
+			for _, profile := range profiles {
+				result = append(result, review.ReviewerProfile{
+					Name: profile.Name, Harness: profile.Harness, Model: profile.Model, Effort: profile.Effort,
+					Prompt: profile.Prompt, MaxTurns: profile.MaxTurns, TimeoutSeconds: profile.TimeoutSeconds,
+				})
+			}
+			return result
+		},
+		RunReviewerTurn: reviewers.run,
+		CloseReviewer:   reviewers.close,
+	}, func() {
+		reviewers.shutdown()
+		runtime.navigator.Close()
+	}
 }
 
 type reviewRuntime struct {

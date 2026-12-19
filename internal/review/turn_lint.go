@@ -21,8 +21,9 @@ type turnLintPath struct {
 }
 
 type turnLintQueue struct {
-	Paths    map[string]turnLintPath `json:"paths"`
-	InFlight map[string]time.Time    `json:"inFlight"`
+	Paths        map[string]turnLintPath `json:"paths"`
+	InFlight     map[string]time.Time    `json:"inFlight"`
+	AgentReviews map[string]bool         `json:"agentReviews,omitempty"`
 }
 
 type turnLintWorkspace struct {
@@ -51,6 +52,25 @@ func loadTurnLint(tx *bolt.Tx, session string) (turnLintQueue, error) {
 
 func queueTurnLint(tx *bolt.Tx, item storedReview) error {
 	return updateTurnLint(tx, item, false)
+}
+
+func registerTurnAgentReview(tx *bolt.Tx, item *storedReview) error {
+	if item.ReviewerBatch == nil {
+		return nil
+	}
+	queue, err := loadTurnLint(tx, item.SessionID)
+	if err != nil {
+		return err
+	}
+	if len(queue.AgentReviews) >= maxTurnLintPaths {
+		skipReviewers(item, "Too many changes are waiting for turn lint.")
+		return nil
+	}
+	if queue.AgentReviews == nil {
+		queue.AgentReviews = make(map[string]bool)
+	}
+	queue.AgentReviews[item.ID] = true
+	return put(tx, pendingTurnLint, item.SessionID, queue)
 }
 
 func updateTurnLint(tx *bolt.Tx, item storedReview, settled bool) error {
@@ -129,7 +149,7 @@ func (s *Service) checkTurnLint(ctx context.Context, session Session, final bool
 			}
 		}
 	}
-	findings, failure := s.lintTurnWorkspaces(ctx, pending)
+	findings, checked, failure := s.lintTurnWorkspaces(ctx, pending)
 	if ctx.Err() != nil {
 		return TurnLintResult{}, ctx.Err()
 	}
@@ -154,6 +174,9 @@ func (s *Service) checkTurnLint(ctx context.Context, session Session, final bool
 	}
 	if failed {
 		span.SetAttributes(attribute.String("reviewhatch.outcome", "findings"))
+		if final {
+			s.releaseTurnAgentReviews(ctx, pending, checked)
+		}
 		return result, nil
 	}
 	if !final {
@@ -172,23 +195,104 @@ func (s *Service) checkTurnLint(ctx context.Context, session Session, final bool
 			return nil
 		}
 		if !maps.EqualFunc(current, pending, func(a, b turnLintWorkspace) bool {
-			return maps.Equal(a.queue.Paths, b.queue.Paths) && maps.EqualFunc(a.queue.InFlight, b.queue.InFlight, time.Time.Equal)
+			return sameTurnLintQueue(a.queue, b.queue)
 		}) {
 			return ErrConflict
 		}
-		for id := range pending {
+		for id, workspace := range pending {
+			if err := readyTurnAgentReviews(tx, workspace.queue, checked[id]); err != nil {
+				return err
+			}
 			if err := tx.Bucket(pendingTurnLint).Delete([]byte(id)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err == nil && hasTurnAgentReviews(pending) {
+		s.wakeReviewerWork()
+	}
 	recordChangeOutcome(span, err == nil, err)
 	return result, err
 }
 
-func (s *Service) lintTurnWorkspaces(ctx context.Context, pending map[string]turnLintWorkspace) ([]Finding, error) {
+func sameTurnLintQueue(a, b turnLintQueue) bool {
+	return maps.Equal(a.Paths, b.Paths) && maps.EqualFunc(a.InFlight, b.InFlight, time.Time.Equal) &&
+		maps.Equal(a.AgentReviews, b.AgentReviews)
+}
+
+func hasTurnAgentReviews(pending map[string]turnLintWorkspace) bool {
+	for _, workspace := range pending {
+		if len(workspace.queue.AgentReviews) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) releaseTurnAgentReviews(ctx context.Context, pending map[string]turnLintWorkspace, checked map[string][]Finding) {
+	if !hasTurnAgentReviews(pending) {
+		return
+	}
+	err := s.write(ctx, func(tx *bolt.Tx) error {
+		for id, findings := range checked {
+			workspace := pending[id]
+			if len(workspace.queue.AgentReviews) == 0 {
+				continue
+			}
+			current, err := loadTurnLint(tx, id)
+			if err != nil {
+				return err
+			}
+			if !sameTurnLintQueue(current, workspace.queue) {
+				continue
+			}
+			if err := readyTurnAgentReviews(tx, current, findings); err != nil {
+				return err
+			}
+			current.AgentReviews = nil
+			if err := put(tx, pendingTurnLint, id, current); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.warnFailure(ctx, "Could not queue agent reviews after turn lint", err)
+		return
+	}
+	s.wakeReviewerWork()
+}
+
+func readyTurnAgentReviews(tx *bolt.Tx, queue turnLintQueue, findings []Finding) error {
+	for id := range queue.AgentReviews {
+		item, err := get[storedReview](tx, reviews, id)
+		if errors.Is(err, errMissing) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if item.Status == Applied && markAgentReviewReady(&item) {
+			for _, finding := range findings {
+				if finding.Path == "" || slices.ContainsFunc(item.Files, func(file File) bool { return file.Path == finding.Path }) {
+					item.ReviewerBatch.TurnFindings = append(item.ReviewerBatch.TurnFindings, finding)
+					if len(item.ReviewerBatch.TurnFindings) == 64 {
+						break
+					}
+				}
+			}
+			if err := storeReview(tx, item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) lintTurnWorkspaces(ctx context.Context, pending map[string]turnLintWorkspace) ([]Finding, map[string][]Finding, error) {
 	var findings []Finding
+	checked := make(map[string][]Finding)
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		workspace := pending[id]
 		scopes := make(map[string][]string)
@@ -200,9 +304,12 @@ func (s *Service) lintTurnWorkspaces(ctx context.Context, pending map[string]tur
 		}
 		result, err := s.ops.CheckTurn(ctx, workspace.session, scopes)
 		findings = append(findings, result...)
+		if len(workspace.queue.AgentReviews) != 0 {
+			checked[id] = result
+		}
 		if err != nil {
-			return findings, err
+			return findings, checked, err
 		}
 	}
-	return findings, nil
+	return findings, checked, nil
 }

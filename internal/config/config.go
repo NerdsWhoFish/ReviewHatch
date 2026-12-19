@@ -61,17 +61,19 @@ type Inbox struct {
 }
 
 type Config struct {
-	Listen                Listen                    `yaml:"listen"`
-	Telemetry             Telemetry                 `yaml:"telemetry"`
-	Agent                 Agent                     `yaml:"agent"`
-	Remote                Remote                    `yaml:"remote"`
-	Inbox                 Inbox                     `yaml:"inbox"`
-	GitHub                GitHub                    `yaml:"github"`
-	TrustedProjects       []string                  `yaml:"trusted_projects"`
-	TrustedProjectConfigs []string                  `yaml:"trusted_project_configs"`
-	IgnoredPaths          []string                  `yaml:"ignored_paths"`
-	Linters               []reviewtools.LintProfile `yaml:"linters"`
-	LanguageServers       []reviewtools.LSPProfile  `yaml:"language_servers"`
+	Listen                    Listen                    `yaml:"listen"`
+	Telemetry                 Telemetry                 `yaml:"telemetry"`
+	Agent                     Agent                     `yaml:"agent"`
+	Remote                    Remote                    `yaml:"remote"`
+	Inbox                     Inbox                     `yaml:"inbox"`
+	GitHub                    GitHub                    `yaml:"github"`
+	TrustedProjects           []string                  `yaml:"trusted_projects"`
+	TrustedProjectConfigs     []string                  `yaml:"trusted_project_configs"`
+	TrustedAgentReviewConfigs []string                  `yaml:"trusted_agent_review_configs"`
+	AgentReviews              []AgentReviewProfile      `yaml:"agent_reviews"`
+	IgnoredPaths              []string                  `yaml:"ignored_paths"`
+	Linters                   []reviewtools.LintProfile `yaml:"linters"`
+	LanguageServers           []reviewtools.LSPProfile  `yaml:"language_servers"`
 
 	DataDir    string `yaml:"-"`
 	PromptsDir string `yaml:"-"`
@@ -252,6 +254,9 @@ func (cfg *Config) validate() error {
 		return err
 	}
 	if err := cfg.validateProjects(); err != nil {
+		return err
+	}
+	if err := normalizeAgentReviews(cfg.AgentReviews); err != nil {
 		return err
 	}
 	if err := cfg.GitHub.validate(); err != nil {

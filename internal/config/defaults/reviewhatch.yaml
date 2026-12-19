@@ -33,6 +33,10 @@ trusted_projects: []
 # Authorize exact project roots to load their .reviewhatch.yaml files.
 trusted_project_configs: []
 
+# Permit exact trusted project config roots to supply reviewer profiles.
+trusted_agent_review_configs: []
+agent_reviews: []
+
 # Ignore local edit targets by absolute path or project-relative path.
 ignored_paths: []
 

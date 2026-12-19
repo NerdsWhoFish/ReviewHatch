@@ -18,8 +18,22 @@ test('Inbox merges check failures and other history under the same limit and nev
   const alpha = inboxGroups(reviews, 'alpha', 2)
   assert.deepEqual(alpha.waiting.map(item => item.id), ['waiting'])
   assert.deepEqual(alpha.recent.map(item => item.id), ['lint-rejected', 'check-failed'])
-  assert.deepEqual(inboxGroups(reviews, 'alpha', 0), { waiting: alpha.waiting, recent: [] })
-  assert.deepEqual(inboxGroups(reviews, undefined, 2), { waiting: [], recent: [] })
+  assert.deepEqual(inboxGroups(reviews, 'alpha', 0), { waiting: alpha.waiting, reviewing: [], recent: [] })
+  assert.deepEqual(inboxGroups(reviews, undefined, 2), { waiting: [], reviewing: [], recent: [] })
+})
+
+test('agent work remains visible without asking for human attention or consuming the history limit', () => {
+  const agentReviews = [{ id: 'assignment', name: 'correctness', status: 'running' }] as const
+  const reviews = [
+    { ...review('held', 'pending'), agentReviewPending: true, agentReviews: [...agentReviews] },
+    { ...review('already-applied', 'applied'), agentReviews: [...agentReviews] },
+    review('ready', 'pending'),
+    review('old', 'applied'),
+  ]
+  const alpha = inboxGroups(reviews, 'alpha', 0)
+  assert.deepEqual(alpha.waiting.map(item => item.id), ['ready'])
+  assert.deepEqual(alpha.reviewing.map(item => item.id), ['held', 'already-applied'])
+  assert.deepEqual(alpha.recent, [])
 })
 
 test('compatibility with older brokers hides only sessions with activity known to be exclusively linting', () => {

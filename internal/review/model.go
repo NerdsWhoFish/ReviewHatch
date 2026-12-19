@@ -25,22 +25,23 @@ const (
 )
 
 type Session struct {
-	ID               string    `json:"id"`
-	Agent            string    `json:"agent"`
-	Name             string    `json:"name"`
-	NativeTitle      string    `json:"nativeTitle,omitempty"`
-	ExplicitName     string    `json:"explicitName,omitempty"`
-	Description      string    `json:"description,omitempty"`
-	Mode             string    `json:"mode"`
-	CreatedAt        time.Time `json:"createdAt,omitzero"`
-	Hidden           bool      `json:"hidden,omitempty"`
-	Started          bool      `json:"started,omitempty"`
-	QuestionActivity bool      `json:"questionActivity,omitempty"`
-	Capabilities     []string  `json:"capabilities,omitempty"`
-	Root             string    `json:"root,omitempty"`
-	NativeID         string    `json:"nativeId,omitempty"`
-	Credential       string    `json:"credential,omitempty"`
-	Tasks            []Task    `json:"tasks,omitempty"`
+	ID               string           `json:"id"`
+	Agent            string           `json:"agent"`
+	Name             string           `json:"name"`
+	NativeTitle      string           `json:"nativeTitle,omitempty"`
+	ExplicitName     string           `json:"explicitName,omitempty"`
+	Description      string           `json:"description,omitempty"`
+	Mode             string           `json:"mode"`
+	CreatedAt        time.Time        `json:"createdAt,omitzero"`
+	Hidden           bool             `json:"hidden,omitempty"`
+	Started          bool             `json:"started,omitempty"`
+	QuestionActivity bool             `json:"questionActivity,omitempty"`
+	Capabilities     []string         `json:"capabilities,omitempty"`
+	Root             string           `json:"root,omitempty"`
+	NativeID         string           `json:"nativeId,omitempty"`
+	Credential       string           `json:"credential,omitempty"`
+	Tasks            []Task           `json:"tasks,omitempty"`
+	AgentReviewers   []ReviewerOption `json:"agentReviewers,omitempty"`
 }
 
 func (s Session) public() Session {
@@ -112,22 +113,24 @@ type Finding struct {
 }
 
 type Summary struct {
-	ID               string    `json:"id"`
-	SessionID        string    `json:"sessionId"`
-	WorkingDirectory string    `json:"workingDirectory,omitempty"`
-	Revision         string    `json:"revision"`
-	Title            string    `json:"title"`
-	Subagent         string    `json:"subagent,omitempty"`
-	Kind             string    `json:"kind"`
-	Status           string    `json:"status"`
-	Detached         bool      `json:"detached,omitempty"`
-	Check            string    `json:"check,omitempty"`
-	Reason           string    `json:"reason,omitempty"`
-	Mode             string    `json:"mode"`
-	DeliveryStatus   string    `json:"deliveryStatus,omitempty"`
-	Handoff          string    `json:"handoff,omitempty"`
-	UpdatedAt        time.Time `json:"updatedAt"`
-	PRGroup          *PRGroup  `json:"prGroup,omitempty"`
+	ID                 string           `json:"id"`
+	SessionID          string           `json:"sessionId"`
+	WorkingDirectory   string           `json:"workingDirectory,omitempty"`
+	Revision           string           `json:"revision"`
+	Title              string           `json:"title"`
+	Subagent           string           `json:"subagent,omitempty"`
+	Kind               string           `json:"kind"`
+	Status             string           `json:"status"`
+	Detached           bool             `json:"detached,omitempty"`
+	Check              string           `json:"check,omitempty"`
+	Reason             string           `json:"reason,omitempty"`
+	Mode               string           `json:"mode"`
+	DeliveryStatus     string           `json:"deliveryStatus,omitempty"`
+	Handoff            string           `json:"handoff,omitempty"`
+	UpdatedAt          time.Time        `json:"updatedAt"`
+	PRGroup            *PRGroup         `json:"prGroup,omitempty"`
+	AgentReviews       []ReviewerResult `json:"agentReviews,omitempty"`
+	AgentReviewPending bool             `json:"agentReviewPending,omitempty"`
 }
 
 type Review struct {

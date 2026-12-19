@@ -5,6 +5,7 @@ import { errorMessage, post, readableState, statusTitle } from './review-api'
 import { inboxGroups } from './inbox-data'
 import { SessionMenu } from './session-menu'
 import { ProviderMark } from './provider-mark'
+import { AgentReviewerSettings, AgentReviewSummary } from './agent-reviews'
 
 const reviewTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const nameOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
@@ -205,9 +206,11 @@ function ReviewGroup({ title, items, scope }: {
                 </span>}
                 {item.check === 'failed' && item.reason && <span>{item.reason}</span>}
                 {item.status === 'pending' && item.detached && <span>Hook ended</span>}
+                {item.agentReviews?.length ? <AgentReviewSummary assignments={item.agentReviews} /> : null}
               </span>
               <span className="status-badge" data-status={item.status}>
-                {item.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(item.status, item.check, item.kind)}
+                {item.agentReviewPending ? 'Agent review'
+                  : item.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(item.status, item.check, item.kind)}
               </span>
               {!Number.isNaN(date.getTime()) && <time dateTime={item.updatedAt}>{reviewTime.format(date)}</time>}
             </a>
@@ -254,7 +257,7 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
   message: string
 }) {
   const { activeSession, labels } = navigation
-  const { waiting, recent } = inboxGroups(reviews, activeSession?.id, recentLimit)
+  const { waiting, reviewing, recent } = inboxGroups(reviews, activeSession?.id, recentLimit)
   const label = activeSession && (formatSessionLabel(labels.get(activeSession.id)) ?? activeSession.name)
 
   return (
@@ -271,10 +274,14 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
         </div>
       </header>
       {message && <p className="confirmation" role="status">{message}</p>}
+      {activeSession && !activeSession.hidden && <AgentReviewerSettings key={activeSession.id}
+        session={activeSession} onRefresh={navigation.onRefresh} />}
       {activeSession?.tasks?.length ? <AgentTasks tasks={activeSession.tasks} /> : null}
       <ReviewGroup title="Needs review" items={waiting} scope={activeSession?.id} />
+      <ReviewGroup title="Agent reviews in progress" items={reviewing} scope={activeSession?.id} />
       <ReviewGroup title="Recent activity" items={recent} scope={activeSession?.id} />
-      {waiting.length === 0 && recent.length === 0 && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
+      {waiting.length === 0 && reviewing.length === 0 && recent.length === 0
+        && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
     </section>
   )
 }

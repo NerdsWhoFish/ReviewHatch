@@ -20,6 +20,7 @@ type Project struct {
 	IgnoredPaths    []string
 	Linters         []reviewtools.LintProfile
 	LanguageServers []reviewtools.LSPProfile
+	AgentReviews    []AgentReviewProfile
 	WrapLines       *bool
 }
 
@@ -33,6 +34,7 @@ type projectOverlay struct {
 	IgnoredPaths    *[]string                  `yaml:"ignored_paths"`
 	Linters         *[]reviewtools.LintProfile `yaml:"linters"`
 	LanguageServers *[]reviewtools.LSPProfile  `yaml:"language_servers"`
+	AgentReviews    *[]AgentReviewProfile      `yaml:"agent_reviews"`
 }
 
 func (cfg Config) Project(root string) Project {
@@ -41,7 +43,7 @@ func (cfg Config) Project(root string) Project {
 	}
 	return Project{
 		DefaultMode: cfg.Agent.DefaultMode, IgnoredPaths: cfg.IgnoredPaths,
-		Linters: cfg.Linters, LanguageServers: cfg.LanguageServers,
+		Linters: cfg.Linters, LanguageServers: cfg.LanguageServers, AgentReviews: cfg.AgentReviews,
 		WrapLines: cfg.Inbox.WrapLines,
 	}
 }
@@ -50,16 +52,33 @@ func (cfg *Config) loadProjects() error {
 	if err := normalizeIgnoredPaths(cfg.IgnoredPaths); err != nil {
 		return err
 	}
-	cfg.projects = make(map[string]Project)
+	roots := make(map[string]bool, len(cfg.TrustedProjectConfigs))
 	for index, path := range cfg.TrustedProjectConfigs {
 		root, err := cfg.AuthorizedRoot(path)
 		if err != nil {
 			return fmt.Errorf("trusted_project_configs[%d]: expected an authorized project root", index)
 		}
-		if _, ok := cfg.projects[root]; ok {
+		if roots[root] {
 			return fmt.Errorf("trusted_project_configs[%d]: duplicate project root", index)
 		}
-		project, err := loadProject(root, cfg.Project(root))
+		roots[root] = true
+		cfg.TrustedProjectConfigs[index] = root
+	}
+	reviewerRoots := make(map[string]bool, len(cfg.TrustedAgentReviewConfigs))
+	for index, path := range cfg.TrustedAgentReviewConfigs {
+		root, err := realDirectory(path)
+		if err != nil || !roots[root] {
+			return fmt.Errorf("trusted_agent_review_configs[%d]: expected a root also listed in trusted_project_configs", index)
+		}
+		if reviewerRoots[root] {
+			return fmt.Errorf("trusted_agent_review_configs[%d]: duplicate project root", index)
+		}
+		reviewerRoots[root] = true
+		cfg.TrustedAgentReviewConfigs[index] = root
+	}
+	cfg.projects = make(map[string]Project, len(roots))
+	for _, root := range cfg.TrustedProjectConfigs {
+		project, err := loadProject(root, cfg.Project(root), reviewerRoots[root])
 		if err != nil {
 			return fmt.Errorf("%s: %w", filepath.Join(root, ProjectConfigName), err)
 		}
@@ -68,7 +87,7 @@ func (cfg *Config) loadProjects() error {
 	return nil
 }
 
-func loadProject(directory string, base Project) (Project, error) {
+func loadProject(directory string, base Project, allowAgentReviews bool) (Project, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return Project{}, err
@@ -120,6 +139,12 @@ func loadProject(directory string, base Project) (Project, error) {
 	}
 	if overlay.Inbox.WrapLines != nil {
 		base.WrapLines = overlay.Inbox.WrapLines
+	}
+	if allowAgentReviews && overlay.AgentReviews != nil {
+		base.AgentReviews = *overlay.AgentReviews
+		if err := normalizeAgentReviews(base.AgentReviews); err != nil {
+			return Project{}, err
+		}
 	}
 	return base, reviewtools.ValidateProfiles(base.Linters, base.LanguageServers)
 }

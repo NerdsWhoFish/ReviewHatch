@@ -42,9 +42,9 @@ export function applyTheme(root: HTMLElement, theme: ThemeSettings) {
 
 export function watchPendingReviews() {
   let seen: Set<string> | undefined
-  return (reviews: readonly Pick<Item, 'id' | 'status' | 'prGroup'>[] | undefined) => {
+  return (reviews: readonly Pick<Item, 'id' | 'status' | 'prGroup' | 'agentReviewPending'>[] | undefined) => {
     if (!reviews) return
-    const waiting = reviews.flatMap(review => review.prGroup?.files ?? [review])
+    const waiting = reviews.flatMap(review => review.agentReviewPending ? [] : review.prGroup?.files ?? [review])
       .filter(review => review.status === 'pending')
     if (!seen) {
       seen = new Set(waiting.map(review => review.id))

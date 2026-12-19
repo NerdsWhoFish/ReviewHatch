@@ -1,0 +1,26 @@
+.agent-reviewer-settings { margin-bottom: 1.1rem; border: 1px solid var(--line); border-radius: .52rem; background: var(--paper); }
+.agent-reviewer-settings summary { padding: .72rem .95rem; cursor: pointer; font-size: .82rem; font-weight: 660; }
+.agent-reviewer-settings summary span, .agent-review-results-header span { margin-inline-start: .5rem; color: var(--muted); font: .73rem var(--mono); }
+.agent-reviewer-settings[open] summary { background: var(--raised); border-radius: .48rem .48rem 0 0; }
+.agent-reviewer-settings fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.agent-reviewer-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto); align-items: center; gap: .65rem; padding: .58rem .95rem; border-top: 1px solid var(--line); font-size: .85rem; overflow-wrap: anywhere; cursor: pointer; }
+.agent-reviewer-choice:hover, .agent-reviewer-choice:focus-within { background: var(--raised); }
+.agent-reviewer-choice input { min-height: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
+.agent-reviewer-choice input[aria-disabled='true'], .agent-review-result button[aria-disabled='true'] { cursor: wait; opacity: .53; }
+.agent-reviewer-harness, .agent-reviewer-feedback { color: var(--muted); font-size: .76rem; }
+.agent-reviewer-feedback { padding: .4rem .95rem; }
+.agent-reviewer-settings .notice, .agent-review-results .notice { margin: .5rem .75rem; }
+
+.agent-review-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .4rem; margin-top: .15rem; }
+.agent-review-chip { display: inline-block; padding: .08rem .3rem; border: 1px solid var(--line); border-radius: .28rem; }
+.agent-review-results { margin-top: .85rem; border: 1px solid var(--line); border-radius: .52rem; background: var(--paper); }
+.agent-review-results-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .3rem .55rem; padding: .55rem .75rem; background: var(--raised); border-radius: .48rem .48rem 0 0; }
+.agent-review-results h3 { font-size: .82rem; font-weight: 660; }
+.agent-review-results ul { list-style: none; margin: 0; padding: 0; }
+.agent-review-result { display: flex; justify-content: space-between; align-items: start; gap: .45rem .75rem; padding: .55rem .75rem; border-top: 1px solid var(--line); }
+.agent-review-result-copy { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .58rem; font-size: .82rem; overflow-wrap: anywhere; }
+.agent-review-verdict { color: var(--muted); font-size: .76rem; }
+.agent-review-reason { flex-basis: 100%; white-space: pre-wrap; color: var(--muted); line-height: 1.45; }
+.agent-review-chip[data-reviewer-status='running'], [data-reviewer-status='running'] .agent-review-verdict { color: var(--warm); }
+.agent-review-chip[data-reviewer-status='approved'], [data-reviewer-status='approved'] .agent-review-verdict { color: var(--success); }
+.agent-review-chip[data-reviewer-status='denied'], [data-reviewer-status='denied'] .agent-review-verdict { color: var(--danger); }
