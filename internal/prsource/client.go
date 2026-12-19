@@ -70,7 +70,7 @@ func (c *Client) request(ctx context.Context, token, method, endpoint string, bo
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "ReviewHatch")
+	req.Header.Set("User-Agent", "ReviewRabbit")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

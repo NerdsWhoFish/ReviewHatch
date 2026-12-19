@@ -42,7 +42,7 @@ function QuestionField({ question, answer, onChange }: {
 function QuestionReplies({ replies }: { replies: QuestionReply[] }) {
   return (
     <section className="question-replies" aria-labelledby="question-replies-title">
-      <h3 id="question-replies-title">Answers submitted through ReviewHatch</h3>
+      <h3 id="question-replies-title">Answers submitted through ReviewRabbit</h3>
       <dl>
         {replies.map(reply => (
           <div key={reply.id}>

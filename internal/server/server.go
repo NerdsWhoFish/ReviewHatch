@@ -15,7 +15,7 @@ import (
 func Listen(host, port string) (net.Listener, error) {
 	number, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
-		return nil, errors.New("REVIEWHATCH_PORT must be a number from 0 to 65535")
+		return nil, errors.New("the listen port must be a number from 0 to 65535")
 	}
 
 	address := net.JoinHostPort(host, strconv.FormatUint(number, 10))

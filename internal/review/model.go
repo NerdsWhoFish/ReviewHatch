@@ -3,7 +3,7 @@ package review
 import (
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
 )
 
 const (

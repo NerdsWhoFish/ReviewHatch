@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
 )
 
 func TestPRInboxGroupsFilesAndPersistsDismissal(t *testing.T) {

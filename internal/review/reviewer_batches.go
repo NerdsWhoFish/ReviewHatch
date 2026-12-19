@@ -243,7 +243,7 @@ func eachOpenReviewerBatch(tx *bolt.Tx, visit func(storedReview) error) error {
 
 func recoverAgentReviews(tx *bolt.Tx) error {
 	return eachOpenReviewerBatch(tx, func(item storedReview) error {
-		skipReviewers(&item, "ReviewHatch restarted before this review completed.")
+		skipReviewers(&item, "ReviewRabbit restarted before this review completed.")
 		return finishReviewerBatch(tx, &item)
 	})
 }

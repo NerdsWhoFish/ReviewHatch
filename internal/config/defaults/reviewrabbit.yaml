@@ -1,0 +1,54 @@
+# This file lists ReviewRabbit's built-in defaults.
+---
+# Use a private IP address or 0.0.0.0 for direct access on a trusted LAN.
+listen:
+  address: 127.0.0.1
+  port: 41871
+
+# Set endpoint to enable OTLP export, or use REVIEWRABBIT_OTLP_ENDPOINT.
+telemetry:
+  endpoint: ""
+  # browser_endpoint: https://approved-collector.example/collect/reviewhatch
+  # browser_origin: https://remote-agents.lan
+  # browser_environment: local
+
+agent:
+  # Start new sessions in blocking or non-blocking mode.
+  default_mode: blocking
+  review_git_worktrees: false
+  trust_all_directories: false
+  # socket: /absolute/path/to/agent.sock
+  # codex_socket: /absolute/path/to/codex-app-server.sock
+
+inbox:
+  recent_activity_limit: 10
+  review_sound: true
+  wrap_lines: true
+  auto_open: true
+  theme: dracula
+
+# List exact, existing project roots for agent registration and tool execution.
+trusted_projects: []
+
+# Authorize exact project roots to load their .reviewrabbit.yaml files.
+trusted_project_configs: []
+
+# Permit exact trusted project config roots to supply reviewer profiles.
+trusted_agent_review_configs: []
+agent_reviews: []
+
+# Ignore local edit targets by absolute path or project-relative path.
+ignored_paths: []
+
+# Opt in to private GitHub pull requests by listing exact owner/repo names.
+github:
+  trusted_repositories: []
+
+# Enable profiles with an absolute executable and its arguments.
+linters: []
+language_servers: []
+
+# To enable an authenticated HTTPS reverse proxy, set its browser origin.
+# remote:
+#   origin: https://remote-agents.lan:8443
+#   socket: /absolute/path/to/browser.sock

@@ -1,10 +1,14 @@
-# Configure ReviewHatch
+# Configure ReviewRabbit
 
-Run `reviewhatch setup` for a starter configuration. Settings are read when the server starts. Prompts are read when an event is delivered, so Markdown edits take effect without restarting the server.
+Run `reviewrabbit setup` for a starter configuration. Settings are read when the server starts. Prompts are read when an event is delivered, so Markdown edits take effect without restarting the server.
+
+An existing ReviewHatch installation keeps using `~/.config/reviewhatch/reviewhatch.yaml` and the data, prompts, and sockets in that directory until you create a new default configuration. `--config` still selects an explicit path. Trusted projects can keep their existing `.reviewhatch.yaml` files. When both project filenames are present, `.reviewrabbit.yaml` takes precedence.
+
+The `REVIEWRABBIT_PORT` and `REVIEWRABBIT_OTLP_ENDPOINT` environment variables take precedence over the older `REVIEWHATCH_` names. An explicitly empty telemetry endpoint disables export. Existing collector routing continues to use the `reviewhatch` service identity.
 
 ## Default review mode
 
-Set the starting mode for new agent sessions in `~/.config/reviewhatch/reviewhatch.yaml` or the file passed to `--config`.
+Set the starting mode for new agent sessions in `~/.config/reviewrabbit/reviewrabbit.yaml` or the file passed to `--config`.
 
 ```yaml
 agent:
@@ -13,7 +17,7 @@ agent:
 
 `blocking` is the default and waits for your decision after required checks and enabled reviewers finish. `non-blocking` releases an edit after [pre-write checks](agents.md#pre-write-checks-and-review) pass and the enabled reviewers finish without denying it.
 
-Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewhatch agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
+Run `reviewrabbit config check` and restart ReviewRabbit to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewrabbit agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
 
 ## Ignore local edit paths
 
@@ -34,7 +38,7 @@ trusted_projects: [/home/me/projects/example]
 trusted_project_configs: [/home/me/projects/example]
 ```
 
-In that project's `.reviewhatch.yaml`, set the values you want to override.
+In that project's `.reviewrabbit.yaml`, set the values you want to override.
 
 ```yaml
 agent:
@@ -42,11 +46,11 @@ agent:
 ignored_paths: [.local-notes]
 ```
 
-Project files can override `agent.default_mode`, `ignored_paths`, `linters`, `language_servers`, and `inbox.wrap_lines`. Omitted values inherit the global settings. Lists replace the global list when supplied, and `[]` clears the inherited list. Broker settings such as listeners, sockets, and telemetry belong to the global configuration. ReviewHatch reads project files from the authorized local directories. It uses the operator settings for imported pull requests. Run `reviewhatch config check` and restart the broker after changing project settings.
+Project files can override `agent.default_mode`, `ignored_paths`, `linters`, `language_servers`, and `inbox.wrap_lines`. Omitted values inherit the global settings. Lists replace the global list when supplied, and `[]` clears the inherited list. Broker settings such as listeners, sockets, and telemetry belong to the global configuration. ReviewRabbit reads project files from the authorized local directories. It uses the operator settings for imported pull requests. Run `reviewrabbit config check` and restart the broker after changing project settings.
 
 ## Agent reviewers
 
-Define profiles in the global `reviewhatch.yaml`. Each profile chooses its harness, optional model and reasoning effort, and review instructions.
+Define profiles in the global `reviewrabbit.yaml`. Each profile chooses its harness, optional model and reasoning effort, and review instructions.
 
 ```yaml
 agent_reviews:
@@ -63,7 +67,7 @@ agent_reviews:
     timeout_seconds: 120
 ```
 
-Use `codex` or `claude` and a model and effort supported by that harness. Omitting the model or effort leaves the harness default in effect. Names are unique, start with a lowercase letter or digit, and can contain lowercase letters, digits, underscores, and hyphens. ReviewHatch requires a nonempty prompt and appends instructions for submitting a verdict. `max_turns` includes the first turn and defaults to 3, with a range of 1 to 10. `timeout_seconds` defaults to 120, with a range of 1 to 1800.
+Use `codex` or `claude` and a model and effort supported by that harness. Omitting the model or effort leaves the harness default in effect. Names are unique, start with a lowercase letter or digit, and can contain lowercase letters, digits, underscores, and hyphens. ReviewRabbit requires a nonempty prompt and appends instructions for submitting a verdict. `max_turns` includes the first turn and defaults to 3, with a range of 1 to 10. `timeout_seconds` defaults to 120, with a range of 1 to 1800.
 
 Use the optional `description` field for up to 240 bytes of text about the reviewer's purpose. The **Agent reviewers** panel shows the description, harness, and any configured model and effort. Use `prompt` to set the reviewer's instructions.
 
@@ -77,7 +81,7 @@ trusted_project_configs: [/home/me/projects/example]
 trusted_agent_review_configs: [/home/me/projects/example]
 ```
 
-That project's `.reviewhatch.yaml` can supply an `agent_reviews` list to replace the global profiles. Omit it to inherit them or set `agent_reviews: []` to clear them. A project with only general config trust uses the global reviewer profiles. Run `reviewhatch config check` and restart the broker after changing the profiles or trusted roots.
+That project's `.reviewrabbit.yaml` can supply an `agent_reviews` list to replace the global profiles. Omit it to inherit them or set `agent_reviews: []` to clear them. A project with only general config trust uses the global reviewer profiles. Run `reviewrabbit config check` and restart the broker after changing the profiles or trusted roots.
 
 ### Use reviewers in a chat
 
@@ -87,19 +91,19 @@ That project's `.reviewhatch.yaml` can supply an `agent_reviews` list to replace
 
 In both modes reviewers get the unified diff and check findings only after required lint and language-server checks pass. Language servers that support pull diagnostics must return a full report. Push-only servers have a brief window to publish diagnostics for the edited files, and silence is recorded as diagnostics unavailable. An error diagnostic for an edited file stops the pipeline.
 
-Each enabled profile starts a separate reviewer session for that chat on its first batch. Later batches from the same working directory reuse the session while the broker is running. Moving to a different working directory starts a fresh reviewer session with the correct project scope. Reviewers work in parallel across profiles, and a single reviewer handles its batches in order. ReviewHatch prompts again if a turn ends without a verdict. The assignment becomes **Skipped** after its turn limit, deadline, or a harness failure. Skipping lets the review continue through its usual workflow.
+Each enabled profile starts a separate reviewer session for that chat on its first batch. Later batches from the same working directory reuse the session while the broker is running. Moving to a different working directory starts a fresh reviewer session with the correct project scope. Reviewers work in parallel across profiles, and a single reviewer handles its batches in order. ReviewRabbit prompts again if a turn ends without a verdict. The assignment becomes **Skipped** after its turn limit, deadline, or a harness failure. Skipping lets the review continue through its usual workflow.
 
 Install the configured harness on the broker's `PATH` and sign in as usual. Codex needs app-server support for isolated dynamic tools. Claude Code needs its restricted invocation flags. An unsupported harness is recorded as skipped.
 
-ReviewHatch sets each reviewer's available tools. Codex can inspect frozen evidence and read or list files under the trusted project root using broker tools. Claude Code has its restricted read, search, and web tools. Reviewers have no shell, editing tools, inherited custom MCP tools, or bypass permissions.
+ReviewRabbit sets each reviewer's available tools. Codex can inspect frozen evidence and read or list files under the trusted project root using broker tools. Claude Code has its restricted read, search, and web tools. Reviewers have no shell, editing tools, inherited custom MCP tools, or bypass permissions.
 
-Harness administrators can enforce managed policy independently of the reviewer's tool list. ReviewHatch skips Claude assignments when it finds locally managed hooks, enabled plugins, MCP servers, or a policy helper. It also stops the session if Claude reports a running hook or advertises unexpected tools. Server-managed policy can apply inside the harness before an event arrives, so use reviewers only on hosts and accounts whose administrators you trust.
+Harness administrators can enforce managed policy independently of the reviewer's tool list. ReviewRabbit skips Claude assignments when it finds locally managed hooks, enabled plugins, MCP servers, or a policy helper. It also stops the session if Claude reports a running hook or advertises unexpected tools. Server-managed policy can apply inside the harness before an event arrives, so use reviewers only on hosts and accounts whose administrators you trust.
 
-ReviewHatch asks for a verdict scoped to the assignment and revision using the same contract as `reviewhatch reviewer ASSIGNMENT_ID --approve [--reason TEXT]` or `reviewhatch reviewer ASSIGNMENT_ID --deny --reason TEXT`. The broker passes assignment credentials through the integration. An assignment ID by itself cannot submit a verdict.
+ReviewRabbit asks for a verdict scoped to the assignment and revision using the same contract as `reviewrabbit reviewer ASSIGNMENT_ID --approve [--reason TEXT]` or `reviewrabbit reviewer ASSIGNMENT_ID --deny --reason TEXT`. The broker passes assignment credentials through the integration. An assignment ID by itself cannot submit a verdict.
 
 ## Browser listener
 
-ReviewHatch listens on `127.0.0.1:41871` by default. Set [`listen.address`](remote-access.md#direct-http-on-a-trusted-lan) to a private IP or `0.0.0.0` to opt into direct LAN access. Use `listen.port` to change the port. `REVIEWHATCH_PORT` overrides the configured port, and `0` lets the OS pick an available port.
+ReviewRabbit listens on `127.0.0.1:41871` by default. Set [`listen.address`](remote-access.md#direct-http-on-a-trusted-lan) to a private IP or `0.0.0.0` to opt into direct LAN access. Use `listen.port` to change the port. `REVIEWRABBIT_PORT` overrides the configured port, and `0` lets the OS pick an available port.
 
 ## Inbox
 
@@ -115,11 +119,11 @@ inbox:
 
 Recent activity shows each session's newest 10 completed or asynchronous items by default, including lint rejections and failed checks. Use a value from 0 to 1000. Zero hides recent activity. Edits appear after linting finishes. Pending human reviews stay visible, and older review links still open until history retention removes them.
 
-ReviewHatch keeps finished reviews for `history_retention_days`, 30 by default, measured from each review's last update. It prunes at startup and hourly. Reviews awaiting a decision, released edits, reviews with feedback the agent has not received, and GitHub pull request files are never pruned. Use a value from 0 to 3650. Zero keeps history forever. See [ADR 0009](../adr/0009-bound-review-history.md).
+ReviewRabbit keeps finished reviews for `history_retention_days`, 30 by default, measured from each review's last update. It prunes at startup and hourly. Reviews awaiting a decision, released edits, reviews with feedback the agent has not received, and GitHub pull request files are never pruned. Use a value from 0 to 3650. Zero keeps history forever. See [ADR 0009](../adr/0009-bound-review-history.md).
 
 Closing a session from its menu or with a [`SessionEnd` hook](agents.md#close-finished-sessions) hides its recent activity. The session remains selectable while it has a review awaiting a decision. A new review submission brings the session back. The session keeps its name, review history, and feedback.
 
-A blocking review that passed its checks stays in the Inbox if the waiting hook ends, including when Codex reaches the configured hook timeout. The Inbox shows **Hook ended** and keeps your current review and notes. Send approval or request changes to deliver your decision and inline comments to the original agent. A late approval records the decision as feedback. The agent must submit a fresh edit through its normal review gate to make the change. When the same session retries the same edit with matching before and after contents, ReviewHatch brings the old reviewer and agent annotations into the fresh review.
+A blocking review that passed its checks stays in the Inbox if the waiting hook ends, including when Codex reaches the configured hook timeout. The Inbox shows **Hook ended** and keeps your current review and notes. Send approval or request changes to deliver your decision and inline comments to the original agent. A late approval records the decision as feedback. The agent must submit a fresh edit through its normal review gate to make the change. When the same session retries the same edit with matching before and after contents, ReviewRabbit brings the old reviewer and agent annotations into the fresh review.
 
 Codex and Claude Code sessions appear when their `SessionStart` hook runs. Use the session menu to choose its review mode before the first edit. Adapters can report a session start or submit an Inbox item to make the session visible.
 On macOS the bundled app opens the local Inbox for a new edit when no browser is connected.
@@ -129,7 +133,7 @@ The Inbox plays a chime for newly waiting human reviews after you interact with 
 
 Use **Wrap lines** in a review to toggle wrapping for the current browser tab. Set `inbox.wrap_lines: false` to start with horizontal scrolling.
 
-The built-in themes are `dracula` (default), `alucard` (light), and `reviewhatch` (green). Custom themes inherit from one of these palettes. Set `inbox.theme` to the custom name and override any colors you need. [Dracula theme specification](https://draculatheme.com/spec)
+The built-in themes are `dracula` (default), `alucard` (light), and `reviewrabbit` (green). The previous `reviewhatch` theme key uses the same green palette. Custom themes inherit from one of these palettes. Set `inbox.theme` to the custom name and override any colors you need. [Dracula theme specification](https://draculatheme.com/spec)
 
 ```yaml
 inbox:
@@ -148,7 +152,7 @@ Palette keys are `background`, `foreground`, `muted`, `surface`, `header`, `side
 
 ## Prompts
 
-Files in `~/.config/reviewhatch/prompts/` use Go text templates.
+Files in `~/.config/reviewrabbit/prompts/` use Go text templates.
 
 | File | Event | Event variables |
 | --- | --- | --- |
@@ -161,13 +165,13 @@ Files in `~/.config/reviewhatch/prompts/` use Go text templates.
 
 Except for the wake template, templates also have `.SessionID`, `.ReviewID`, `.Revision`, and `.DeliveryID`. Comment fields are `Path`, `Side`, `Line`, `EndLine`, and `Text`. Finding fields are `Linter`, `File`, `Line`, `Column`, `Rule`, `Severity`, and `Message`. Use `{{range .Findings}}` to emit one entry per finding.
 
-Feedback stays pending if its template is missing or invalid. Restore or fix the file to make that feedback available to the original session. Run `reviewhatch setup` to recreate missing defaults.
+Feedback stays pending if its template is missing or invalid. Restore or fix the file to make that feedback available to the original session. Run `reviewrabbit setup` to recreate missing defaults.
 
 Keep `{{.Feedback}}` in `wake.md`. It contains the rendered event template for the original review.
 
 ## GitHub pull requests
 
-ReviewHatch can import public PRs over GitHub's read APIs. It uses the host's signed-in GitHub CLI account for authenticated reads, including unresolved review threads. For private PRs, list the exact repositories the host may import, and grant its GitHub identity read access to them.
+ReviewRabbit can import public PRs over GitHub's read APIs. It uses the host's signed-in GitHub CLI account for authenticated reads, including unresolved review threads. For private PRs, list the exact repositories the host may import, and grant its GitHub identity read access to them.
 
 ```yaml
 github:
@@ -177,17 +181,17 @@ github:
 
 Private and internal repositories are matched by owner and name without regard to case. For a PR from a separate private fork, allow both the private base repository and the private fork. The allowlist defaults to empty and also controls access to stored reviews and feedback. PR reviews show a notice when GitHub discussion could not be refreshed.
 
-Local per-file review progress is checkpointed to `~/.config/reviewhatch/github/{org}/{repo}/{pr}.JSON` by default. A custom configuration keeps the `github` directory beside that configuration file. Reopening an identical file change keeps its completed decision across agent sessions. The checkpoint records revision, file identity, and disposition. The private review database retains decisions and comments.
+Local per-file review progress is checkpointed to `~/.config/reviewrabbit/github/{org}/{repo}/{pr}.JSON` by default. A custom configuration keeps the `github` directory beside that configuration file. Reopening an identical file change keeps its completed decision across agent sessions. The checkpoint records revision, file identity, and disposition. The private review database retains decisions and comments.
 
 PR navigation and linting use separately bounded source snapshots for the merge base and head. Each archive can be up to 128 MiB compressed and 256 MiB expanded. Lint findings on reviewed files appear inline when they include a line and remain advisory.
 
 ## Linters and language servers
 
-Each binary path is absolute. Configure one profile per tool and give it the narrow runtime paths it needs. ReviewHatch runs tools against frozen revisions with a restricted network and filesystem. It blocks edits when a matching required lint profile cannot run. The macOS runner uses Sandbox, and the Linux runner requires Bubblewrap.
+Each binary path is absolute. Configure one profile per tool and give it the narrow runtime paths it needs. ReviewRabbit runs tools against frozen revisions with a restricted network and filesystem. It blocks edits when a matching required lint profile cannot run. The macOS runner uses Sandbox, and the Linux runner requires Bubblewrap.
 
 Runtime and cache directories must point to specific tool installations or caches. Broad grants such as another user's home, credential directories, and the broker's snapshot storage are rejected. Tools inherit a 1 GiB limit per file and cannot generate core dumps. On Linux, Bubblewrap isolates tool processes in a PID namespace. On macOS, timeout cleanup stops the tool's process group, so configure tools that keep their child processes in that group.
 
-These profiles use Ruff to gate Python edits and gopls to navigate Go files. Use the binary and toolchain paths from the host that runs ReviewHatch.
+These profiles use Ruff to gate Python edits and gopls to navigate Go files. Use the binary and toolchain paths from the host that runs ReviewRabbit.
 
 ```yaml
 trusted_projects:
@@ -214,17 +218,17 @@ language_servers:
     timeoutSeconds: 30
 ```
 
-For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, `sarif`, `paths`, and `locations`. Custom JSON can declare `findingsPath` and a map from ReviewHatch fields to dotted JSON paths.
+For lint, `rootMarkers` and `configFiles` select the closest matching directory in the frozen project for each changed file. The executable can discover its native configuration from that directory. File-scoped profiles append the relative changed paths unless the command includes `{files}`. Project-scoped profiles run once per matched root. The supported output formats are `json`, `eslint`, `sarif`, `paths`, and `locations`. Custom JSON can declare `findingsPath` and a map from ReviewRabbit fields to dotted JSON paths.
 
 The default blocking severities are `error` and `fatal`. Use `blockingSeverities` to change which standard severities block. Unknown severities also block by default. To report a tool-specific severity without blocking, list it in `nonBlockingSeverities`. For example, a tool that emits `low`, `medium`, and `high` can use `nonBlockingSeverities: [low, medium]` to block on `high`. SARIF findings without a level use the rule's default level when provided.
 
 File-scoped checks use changed files and the declared lint configuration. For project-scoped checks, `contextFiles` adds required paths or globs relative to each matched root. Declare an ignored input by its exact relative path to include it. Normal Git ignore rules apply to discovered files, while tracked files remain eligible. Proposed paths remain part of the review even when ignored.
 
-When an edit touches a checked-out Git submodule, project checks and navigation use that submodule's working files and ignore rules. Paths stay relative to the review workspace. ReviewHatch does not initialize submodules or fetch their contents.
+When an edit touches a checked-out Git submodule, project checks and navigation use that submodule's working files and ignore rules. Paths stay relative to the review workspace. ReviewRabbit does not initialize submodules or fetch their contents.
 
 A required project-scoped check fails if its snapshot omits discovered links or unreadable files. It also fails if discovered files exceed snapshot limits, except for optional assets in a profile that declares `contextFiles`. Required files always have to fit within the limits. Navigation can return a context-limit message when it cannot resolve a result from the captured source.
 
-For language servers, ReviewHatch selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
+For language servers, ReviewRabbit selects the first enabled matching profile. Use `disabled: true` to turn one off or move a replacement above it. Results are bound to the selected revision and side. Rename and fixes are previews. If a tool needs dependencies or build artifacts, provision them on the agent host and list the narrow read-only directories that tool needs.
 
 Edit and pull request reviews keep a language server warm across requests for the same snapshot side, project root, and profile. The broker runs up to two of these sessions and stops an idle session after two minutes. On a cold session, the first lookup may wait for the server to load the project. Language-server sessions have their own capacity so they can stay warm while required lint checks run.
 

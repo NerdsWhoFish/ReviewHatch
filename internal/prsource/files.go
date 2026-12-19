@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 )
 
 const (

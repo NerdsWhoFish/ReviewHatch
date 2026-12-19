@@ -11,7 +11,7 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 )
 
 var errHeldBaseline = errors.New("the workspace changed during held edit application")

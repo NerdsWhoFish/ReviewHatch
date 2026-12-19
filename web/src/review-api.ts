@@ -284,5 +284,5 @@ export async function post<T>(url: string, data: unknown, signal?: AbortSignal):
 
 export function errorMessage(cause: unknown): string {
   if (cause instanceof Error && cause.name !== 'TypeError') return cause.message
-  return 'Could not reach ReviewHatch. Check your connection and try again.'
+  return 'Could not reach ReviewRabbit. Check your connection and try again.'
 }

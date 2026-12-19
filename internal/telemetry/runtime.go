@@ -44,7 +44,7 @@ func New(ctx context.Context, logger *slog.Logger, endpoint string) (*Runtime, e
 		base, err := url.Parse(endpoint)
 		if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") ||
 			base.User != nil || base.ForceQuery || base.RawQuery != "" || base.Fragment != "" {
-			return nil, errors.New("REVIEWHATCH_OTLP_ENDPOINT must be an HTTP or HTTPS URL without user information, query, or fragment")
+			return nil, errors.New("the OTLP endpoint must be an HTTP or HTTPS URL without user information, query, or fragment")
 		}
 		traces, logs, metrics, err := newExporters(ctx, base)
 		if err != nil {

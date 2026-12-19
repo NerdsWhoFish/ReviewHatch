@@ -7,6 +7,49 @@ import (
 	"testing"
 )
 
+func TestDefaultConfigPathPreservesLegacyState(t *testing.T) {
+	home := t.TempDir()
+	current := filepath.Join(home, ".config", "reviewrabbit", "reviewrabbit.yaml")
+	legacy := filepath.Join(home, ".config", "reviewhatch", "reviewhatch.yaml")
+	assertPath := func(want string) {
+		t.Helper()
+		got, err := defaultConfigPath(home)
+		if err != nil || got != want {
+			t.Fatalf("defaultConfigPath = %q, %v; want %q", got, err, want)
+		}
+	}
+	assertPath(current)
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(legacy), "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	assertPath(legacy)
+	cfg, err := Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(filepath.Dir(legacy), "data", "agent.sock"); cfg.Agent.Socket != want {
+		t.Fatalf("agent socket = %q; want %q", cfg.Agent.Socket, want)
+	}
+	if _, err := Init(current); err != nil {
+		t.Fatal(err)
+	}
+	assertPath(current)
+}
+
+func TestCurrentEnvironmentOverridesLegacy(t *testing.T) {
+	t.Setenv("REVIEWHATCH_PORT", "30001")
+	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+	t.Setenv("REVIEWRABBIT_PORT", "30002")
+	t.Setenv("REVIEWRABBIT_OTLP_ENDPOINT", "")
+	cfg, err := Load(filepath.Join(t.TempDir(), "operator.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen.Port != "30002" || cfg.Telemetry.Endpoint != "" {
+		t.Fatalf("current overrides not applied: listen=%+v telemetry=%+v", cfg.Listen, cfg.Telemetry)
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("REVIEWHATCH_PORT", "")
 	t.Setenv("REVIEWHATCH_OTLP_ENDPOINT", "")

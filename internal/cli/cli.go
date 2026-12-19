@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prompts"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/config"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prompts"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -25,7 +25,7 @@ func New(serve func(context.Context, config.Config) error, agentCommands ...*urf
 	commands := []*urfavecli.Command{
 		{
 			Name:   "serve",
-			Usage:  "Serve the ReviewHatch Inbox",
+			Usage:  "Serve the ReviewRabbit Inbox",
 			Action: serveAction,
 		},
 		{
@@ -47,11 +47,11 @@ func New(serve func(context.Context, config.Config) error, agentCommands ...*urf
 		},
 	}
 	return &urfavecli.Command{
-		Name:        "reviewhatch",
+		Name:        "reviewrabbit",
 		Usage:       "Review coding-agent changes in a shared Inbox",
 		Description: "Run without arguments to start the local Inbox. Run setup to prepare editable configuration and prompts.",
 		Flags: []urfavecli.Flag{
-			&urfavecli.StringFlag{Name: "config", Usage: "Path to operator YAML instead of ~/.config/reviewhatch/reviewhatch.yaml"},
+			&urfavecli.StringFlag{Name: "config", Usage: "Path to operator YAML instead of the user's default configuration"},
 		},
 		Commands: append(commands, agentCommands...),
 		Action:   serveAction,
@@ -73,7 +73,7 @@ func setup(_ context.Context, cmd *urfavecli.Command) error {
 	if err := (prompts.Library{Dir: filepath.Join(directory, "prompts")}).Seed(); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(cmd.Root().Writer, "ReviewHatch configuration and prompts are ready.")
+	_, err = fmt.Fprintln(cmd.Root().Writer, "ReviewRabbit configuration and prompts are ready.")
 	return err
 }
 
@@ -84,6 +84,6 @@ func check(_ context.Context, cmd *urfavecli.Command) error {
 	if _, err := LoadConfig(cmd); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(cmd.Root().Writer, "ReviewHatch configuration is valid.")
+	_, err := fmt.Fprintln(cmd.Root().Writer, "ReviewRabbit configuration is valid.")
 	return err
 }

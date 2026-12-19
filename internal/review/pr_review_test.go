@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
 )
 
 const pullRequestFixtureURL = "https://github.com/owner/repo/pull/7"

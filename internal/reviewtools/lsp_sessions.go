@@ -274,7 +274,7 @@ func (s *languageSession) start(ctx context.Context, workspace languageWorkspace
 	return err
 }
 
-const telemetryScope = "github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+const telemetryScope = "github.com/NerdsWhoFish/ReviewRabbit/internal/reviewtools"
 
 func endPhase(span trace.Span, err error) {
 	if err != nil {

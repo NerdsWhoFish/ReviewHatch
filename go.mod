@@ -1,4 +1,4 @@
-module github.com/NerdsWhoFish/ReviewHatch
+module github.com/NerdsWhoFish/ReviewRabbit
 
 go 1.27.5
 

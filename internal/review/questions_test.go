@@ -318,7 +318,7 @@ func TestNativeQuestionRetainsRepliesOnlyAfterForwardingWithHistoryEnabled(t *te
 		want      error
 	}{
 		{name: "resolved externally while answer was waiting to be sent", limit: 10, want: ErrConflict},
-		{name: "sent through ReviewHatch with history disabled", forwarded: true},
+		{name: "sent through ReviewRabbit with history disabled", forwarded: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{

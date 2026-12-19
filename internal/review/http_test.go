@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewtools"
 )
 
 func TestNavigationErrorResponses(t *testing.T) {

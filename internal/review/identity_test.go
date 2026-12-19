@@ -81,8 +81,8 @@ func TestSessionNamePrecedenceAndAuthorization(t *testing.T) {
 	native := "First native title"
 	register(&native, native, true)
 	register(nil, native, false)
-	rename("a", `{"name":"  ReviewHatch name  "}`, http.StatusOK, true)
-	rename("a", `{"name":"ReviewHatch name"}`, http.StatusOK, false)
+	rename("a", `{"name":"  ReviewRabbit name  "}`, http.StatusOK, true)
+	rename("a", `{"name":"ReviewRabbit name"}`, http.StatusOK, false)
 	rename("x", `{"clear":true}`, http.StatusForbidden, false)
 	rename("b", `{"name":"Other","sessionId":"`+a.ID+`"}`, http.StatusBadRequest, false)
 	for _, invalid := range []string{"", " \t ", "two\nlines", "two\u2028lines", strings.Repeat("ø", 81)} {
@@ -94,11 +94,11 @@ func TestSessionNamePrecedenceAndAuthorization(t *testing.T) {
 	}
 	rename("a", `{"name":"Ambiguous","clear":true}`, http.StatusBadRequest, false)
 	rename("a", `{}`, http.StatusBadRequest, false)
-	expectName("ReviewHatch name")
+	expectName("ReviewRabbit name")
 	updated := "Later native title"
-	register(&updated, "ReviewHatch name", false)
+	register(&updated, "ReviewRabbit name", false)
 	reopen()
-	expectName("ReviewHatch name")
+	expectName("ReviewRabbit name")
 	rename("a", `{"clear":true}`, http.StatusOK, true)
 	rename("a", `{"clear":true}`, http.StatusOK, false)
 	reopen()

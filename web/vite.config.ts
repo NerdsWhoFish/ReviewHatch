@@ -2,6 +2,8 @@ import { createRequire } from 'node:module'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+const brokerPort = process.env.REVIEWRABBIT_PORT ?? process.env.REVIEWHATCH_PORT
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -15,7 +17,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api/': {
-        target: `http://127.0.0.1:${process.env.REVIEWHATCH_PORT ?? '41871'}`,
+        target: `http://127.0.0.1:${brokerPort || '41871'}`,
         // Keep the browser Host paired with Origin for mutating requests.
         changeOrigin: false,
       },

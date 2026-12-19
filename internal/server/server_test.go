@@ -22,11 +22,11 @@ func TestHealth(t *testing.T) {
 }
 
 func TestUnknownAPIRoute(t *testing.T) {
-	handler := Handler(fstest.MapFS{"index.html": {Data: []byte("<title>ReviewHatch</title>")}})
+	handler := Handler(fstest.MapFS{"index.html": {Data: []byte("<title>ReviewRabbit</title>")}})
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/missing", nil))
 
-	if recorder.Code != http.StatusNotFound || strings.Contains(recorder.Body.String(), "ReviewHatch") {
+	if recorder.Code != http.StatusNotFound || strings.Contains(recorder.Body.String(), "ReviewRabbit") {
 		t.Fatalf("unknown API response: status=%d body=%q", recorder.Code, recorder.Body.String())
 	}
 }

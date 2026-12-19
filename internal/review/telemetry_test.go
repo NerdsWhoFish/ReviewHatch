@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/telemetry"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/telemetry"
 	tracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/protobuf/proto"
 )

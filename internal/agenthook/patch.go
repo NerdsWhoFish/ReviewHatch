@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 )
 
 const (

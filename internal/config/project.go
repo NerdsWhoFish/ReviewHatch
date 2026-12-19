@@ -9,11 +9,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewtools"
 )
 
-const ProjectConfigName = ".reviewhatch.yaml"
+const (
+	ProjectConfigName       = ".reviewrabbit.yaml"
+	legacyProjectConfigName = ".reviewhatch.yaml"
+)
 
 type Project struct {
 	DefaultMode     string
@@ -80,7 +83,7 @@ func (cfg *Config) loadProjects() error {
 	for _, root := range cfg.TrustedProjectConfigs {
 		project, err := loadProject(root, cfg.Project(root), reviewerRoots[root])
 		if err != nil {
-			return fmt.Errorf("%s: %w", filepath.Join(root, ProjectConfigName), err)
+			return fmt.Errorf("project configuration in %s: %w", root, err)
 		}
 		cfg.projects[root] = project
 	}
@@ -94,6 +97,9 @@ func loadProject(directory string, base Project, allowAgentReviews bool) (Projec
 	}
 	defer func() { _ = root.Close() }()
 	file, err := root.OpenFile(ProjectConfigName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		file, err = root.OpenFile(legacyProjectConfigName, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return base, nil
 	}
@@ -173,7 +179,8 @@ func normalizeIgnoredPaths(paths []string) error {
 // Ignores checks component boundaries and uses the target project's rules for
 // a scoped edit, even when the session was launched from another project.
 func (cfg Config) Ignores(workspace, target string) bool {
-	if strings.EqualFold(filepath.Base(target), ProjectConfigName) {
+	name := filepath.Base(target)
+	if strings.EqualFold(name, ProjectConfigName) || strings.EqualFold(name, legacyProjectConfigName) {
 		return false
 	}
 	projectRoot := ""

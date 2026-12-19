@@ -39,6 +39,7 @@
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
+:root[data-theme='reviewrabbit'],
 :root[data-theme='reviewhatch'] {
   --background: #101512;
   --ink: #e6efe7;
@@ -120,8 +121,6 @@ h1, h2, h3, p { margin: 0; }
 .brand-mark {
   width: 1.12rem;
   height: 1.12rem;
-  background: var(--accent);
-  clip-path: polygon(0 0, 100% 0, 100% 28%, 33% 28%, 33% 42%, 100% 42%, 100% 100%, 68% 100%, 68% 70%, 33% 70%, 33% 100%, 0 100%);
 }
 .connection-state { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .76rem; }
 .connection-state::before { content: ''; width: .4rem; height: .4rem; border-radius: 50%; background: var(--warm); }
