@@ -1,0 +1,8 @@
+{% assign image = '/assets/media/' | append: include.slug | append: '.webp' %}
+<figure class="product-capture{% if include.slug == 'remote-inbox' %} product-capture-phone{% endif %}">
+  <a class="capture-image" href="{{ image | relative_url }}">
+    <img src="{{ image | relative_url }}" alt="{{ include.caption | escape }}" width="{% if include.slug == 'remote-inbox' %}420{% else %}1360{% endif %}" height="{% if include.slug == 'remote-inbox' %}790{% else %}810{% endif %}" decoding="async"{% if include.eager %} fetchpriority="high"{% else %} loading="lazy"{% endif %}>
+    <span class="capture-enlarge" aria-hidden="true">↗</span>
+  </a>
+  <figcaption aria-hidden="true">{{ include.caption | escape }}</figcaption>
+</figure>

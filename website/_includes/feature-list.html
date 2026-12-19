@@ -1,0 +1,13 @@
+<ul class="feature-list">
+  {% for feature in include.features %}
+    <li>
+      <a href="{{ feature.url | relative_url }}">
+        <span>
+          <strong>{{ feature.title | escape }}</strong>
+          <span class="feature-summary">{{ feature.description | escape }}</span>
+        </span>
+        <span class="feature-arrow" aria-hidden="true">↗</span>
+      </a>
+    </li>
+  {% endfor %}
+</ul>

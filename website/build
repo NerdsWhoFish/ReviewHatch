@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")"
+destination=dist
+mark="$destination/assets/media/reviewrabbit-mark.svg"
+
+JEKYLL_ENV=production bundle exec jekyll build --destination "$destination"
+mkdir -p "$(dirname "$mark")"
+cp ../web/src/reviewrabbit-mark.svg "$mark"
+
+if ! grep -q '<main id="content"' "$destination/index.html" ||
+  [ ! -s "$destination/_headers" ] || [ ! -s "$mark" ]; then
+  printf '%s\n' 'The build did not render the site shell, headers, or brand mark.' >&2
+  exit 1
+fi

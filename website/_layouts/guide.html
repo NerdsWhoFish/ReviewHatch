@@ -1,0 +1,21 @@
+---
+layout: default
+---
+<div class="container guide">
+  <nav class="guide-nav" aria-label="Documentation">
+    <a href="{{ '/docs/' | relative_url }}"{% if page.url == '/docs/' %} aria-current="page"{% endif %}>Get started</a>
+    {% assign guides = site.guides | sort: 'order' %}
+    {% for guide in guides %}
+      <a href="{{ guide.url | relative_url }}"{% if page.url == guide.url %} aria-current="page"{% endif %}>{{ guide.title | escape }}</a>
+    {% endfor %}
+  </nav>
+  <article class="guide-article">
+    <header class="page-intro">
+      <h1>{{ page.title | escape }}</h1>
+      <p>{{ page.description | escape }}</p>
+    </header>
+    <div class="prose">
+      {{ content }}
+    </div>
+  </article>
+</div>

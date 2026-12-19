@@ -1,0 +1,44 @@
+---
+title: ReviewRabbit
+description: >-
+  Review coding agent edits, run required checks, and send feedback
+  from one Inbox.
+url: https://reviewrabbit.dev
+repository_url: https://github.com/NerdsWhoFish/ReviewRabbit
+lang: en
+timezone: UTC
+strict_front_matter: true
+liquid:
+  error_mode: strict
+
+collections:
+  features:
+    output: true
+    permalink: /features/:name/
+  guides:
+    output: true
+    permalink: /docs/:name/
+
+defaults:
+  - scope:
+      path: ""
+      type: features
+    values:
+      layout: feature
+  - scope:
+      path: ""
+      type: guides
+    values:
+      layout: guide
+
+include:
+  - _headers
+
+exclude:
+  - build
+  - dist
+  - Gemfile
+  - Gemfile.lock
+  - README.md
+  - vendor
+  - wrangler.toml
