@@ -13,6 +13,8 @@ On macOS, install the cask with Homebrew.
 brew install --cask nerdswhofish/tap/reviewrabbit
 ```
 
+If Homebrew asks you to trust the package, review the [cask definition](https://github.com/NerdsWhoFish/homebrew-tap/blob/main/Casks/reviewrabbit.rb), run `brew trust --cask nerdswhofish/tap/reviewrabbit`, and retry the install.
+
 On Linux, choose the archive for your architecture from the [GitHub releases]({{ site.repository_url }}/releases). Verify it against the release checksums and put `reviewrabbit` on your `PATH`. Install Bubblewrap on Linux to run configured linters and language servers.
 
 ## Trust a checkout and start the Inbox
