@@ -1,0 +1,6 @@
+/.bundle/
+/.jekyll-cache/
+/.wrangler/
+/dist/
+/_site/
+/vendor/

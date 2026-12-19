@@ -1,0 +1,37 @@
+---
+layout: default
+title: Review coding agent edits
+---
+<section class="container hero">
+  <div class="hero-copy">
+    <h1><span class="hero-main">Review your coding agents</span> <span class="hero-accent">before they write.</span></h1>
+    <p>ReviewRabbit holds proposed edits while your checks run. Inspect the diff, add read-only agent reviewers, and choose which sessions need your approval.</p>
+    <div class="actions">
+      <a class="button" href="{{ '/docs/' | relative_url }}">Get started</a>
+      <a class="subtle-link" href="{{ '/features/' | relative_url }}">Explore features <span aria-hidden="true">↗</span></a>
+    </div>
+  </div>
+  {% include capture.html slug="review-inbox" caption="A proposed edit waiting for approval in the ReviewRabbit Inbox." eager=true %}
+</section>
+
+<section class="container pipeline" aria-labelledby="pipeline-title">
+  <div class="section-heading">
+    <h2 id="pipeline-title">From proposal to disk</h2>
+    <p>Required checks see the frozen revision first. If any of them fails, the coding agent gets the findings immediately.</p>
+  </div>
+  <ol class="stages">
+    <li><a href="{{ '/features/required-checks/' | relative_url }}">Lint <span>Run your configured linters</span></a></li>
+    <li><a href="{{ '/features/code-navigation/' | relative_url }}">Language servers <span>Collect diagnostics</span></a></li>
+    <li><a href="{{ '/features/agent-reviewers/' | relative_url }}">Agent review <span>Ask the reviewers you enabled</span></a></li>
+    <li><a href="{{ '/features/review-modes/' | relative_url }}">Your decision <span>Required in blocking mode</span></a></li>
+  </ol>
+</section>
+
+<section class="container home-features" aria-labelledby="features-title">
+  <div class="section-heading">
+    <h2 id="features-title">What you can review</h2>
+    <a class="subtle-link" href="{{ '/features/' | relative_url }}">All features <span aria-hidden="true">↗</span></a>
+  </div>
+  {% assign featured = site.features | where: 'featured', true | sort: 'title' %}
+  {% include feature-list.html features=featured %}
+</section>

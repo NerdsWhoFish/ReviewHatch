@@ -1,0 +1,14 @@
+---
+layout: default
+title: Features
+description: Review native agent edits, run required checks, and leave feedback on the exact revision.
+permalink: /features/
+---
+<section class="container feature-index">
+  <header class="page-intro">
+    <h1>Features</h1>
+    <p>{{ page.description | escape }}</p>
+  </header>
+  {% assign features = site.features | sort: 'title' %}
+  {% include feature-list.html features=features %}
+</section>

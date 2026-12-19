@@ -1,0 +1,18 @@
+---
+layout: default
+---
+{% assign slug = page.path | split: '/' | last | remove: '.md' %}
+<article class="container detail{% if slug == 'remote-inbox' %} detail-phone{% endif %}">
+  <header class="page-intro">
+    <a class="back-link" href="{{ '/features/' | relative_url }}"><span aria-hidden="true">←</span> All features</a>
+    <h1>{{ page.title | escape }}</h1>
+    <p>{{ page.intro | escape }}</p>
+  </header>
+  {% include capture.html slug=slug caption=page.caption eager=true %}
+  <div class="prose feature-prose">
+    {{ content }}
+  </div>
+  {% if page.secondary_capture %}
+    {% include capture.html slug=page.secondary_capture.slug caption=page.secondary_capture.caption %}
+  {% endif %}
+</article>

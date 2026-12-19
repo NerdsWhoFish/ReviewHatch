@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="{{ site.lang | escape }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#181922">
+  <title>{% if page.url == "/" %}{{ site.title }} · Review coding agent edits{% else %}{{ page.title | escape }} · {{ site.title }}{% endif %}</title>
+  <meta name="description" content="{{ page.description | default: site.description | escape }}">
+  {% if page.noindex %}<meta name="robots" content="noindex">{% endif %}
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <link rel="icon" href="{{ '/assets/media/reviewrabbit-mark.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ site.title }}">
+  <meta property="og:title" content="{{ page.title | default: site.title | escape }}">
+  <meta property="og:description" content="{{ page.description | default: site.description | escape }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <meta property="og:image" content="{{ '/assets/media/review-inbox.webp' | absolute_url }}">
+  <meta property="og:image:alt" content="A proposed code change in the ReviewRabbit Inbox">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="{{ '/' | relative_url }}">
+        <img src="{{ '/assets/media/reviewrabbit-mark.svg' | relative_url }}" width="32" height="32" alt="">
+        <span>ReviewRabbit</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        {% assign section = page.url | split: '/' | slice: 1 | first %}
+        <a href="{{ '/features/' | relative_url }}"{% if section == 'features' %} aria-current="{% if page.url == '/features/' %}page{% else %}true{% endif %}"{% endif %}>Features</a>
+        <a href="{{ '/docs/' | relative_url }}"{% if section == 'docs' %} aria-current="{% if page.url == '/docs/' %}page{% else %}true{% endif %}"{% endif %}>Docs</a>
+        <a href="{{ site.repository_url }}">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="content" tabindex="-1">
+    {{ content }}
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="{{ '/' | relative_url }}">
+        <img src="{{ '/assets/media/reviewrabbit-mark.svg' | relative_url }}" width="26" height="26" alt="">
+        <span>ReviewRabbit</span>
+      </a>
+      <nav aria-label="Project">
+        <a href="{{ '/docs/' | relative_url }}">Documentation</a>
+        <a href="{{ site.repository_url }}/releases">Releases</a>
+        <a href="{{ site.repository_url }}">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
