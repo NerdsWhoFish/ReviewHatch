@@ -34,7 +34,7 @@ export function ReviewNotifications({ reviews }: { reviews: readonly Item[] | un
     if (document.visibilityState === 'visible' && document.hasFocus()) return
 
     try {
-      const notification = new window.Notification('ReviewHatch', {
+      const notification = new window.Notification('ReviewRabbit', {
         body: 'The Inbox has new items that need your attention.',
         icon: notificationIcon,
         tag: `reviewhatch.inbox:${fresh}`,

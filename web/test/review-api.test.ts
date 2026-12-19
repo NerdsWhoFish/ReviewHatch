@@ -12,9 +12,9 @@ function withPassword(value: string) {
 
 test('githubSourceURL accepts only HTTPS pull request pages on github.com', () => {
   const accepted = [
-    'https://github.com/NerdsWhoFish/ReviewHatch/pull/12',
-    'https://github.com/NerdsWhoFish/ReviewHatch/pull/12/',
-    'https://github.com/NerdsWhoFish/ReviewHatch/pull/12/files',
+    'https://github.com/NerdsWhoFish/ReviewRabbit/pull/12',
+    'https://github.com/NerdsWhoFish/ReviewRabbit/pull/12/',
+    'https://github.com/NerdsWhoFish/ReviewRabbit/pull/12/files',
   ]
   for (const url of accepted) assert.equal(githubSourceURL(url), url)
 
@@ -23,15 +23,15 @@ test('githubSourceURL accepts only HTTPS pull request pages on github.com', () =
     '',
     'javascript:alert(1)',
     'JavaScript://github.com/%0aalert(1)',
-    'http://github.com/NerdsWhoFish/ReviewHatch/pull/12',
-    'https://github.com.evil.example/NerdsWhoFish/ReviewHatch/pull/12',
-    'https://evil.example/github.com/NerdsWhoFish/ReviewHatch/pull/12',
-    'https://user@github.com/NerdsWhoFish/ReviewHatch/pull/12',
-    withPassword('https://github.com/NerdsWhoFish/ReviewHatch/pull/12'),
-    'https://github.com:8443/NerdsWhoFish/ReviewHatch/pull/12',
-    'https://github.com/NerdsWhoFish/ReviewHatch/issues/12',
-    'https://github.com/NerdsWhoFish/ReviewHatch/pull/12/commits',
-    'https://github.com/NerdsWhoFish/ReviewHatch/pull/abc',
+    'http://github.com/NerdsWhoFish/ReviewRabbit/pull/12',
+    'https://github.com.evil.example/NerdsWhoFish/ReviewRabbit/pull/12',
+    'https://evil.example/github.com/NerdsWhoFish/ReviewRabbit/pull/12',
+    'https://user@github.com/NerdsWhoFish/ReviewRabbit/pull/12',
+    withPassword('https://github.com/NerdsWhoFish/ReviewRabbit/pull/12'),
+    'https://github.com:8443/NerdsWhoFish/ReviewRabbit/pull/12',
+    'https://github.com/NerdsWhoFish/ReviewRabbit/issues/12',
+    'https://github.com/NerdsWhoFish/ReviewRabbit/pull/12/commits',
+    'https://github.com/NerdsWhoFish/ReviewRabbit/pull/abc',
     'not a url',
   ]
   for (const url of rejected) assert.equal(githubSourceURL(url), undefined, String(url))

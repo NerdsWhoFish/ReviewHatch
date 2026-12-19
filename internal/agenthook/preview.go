@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 )
 
 const (

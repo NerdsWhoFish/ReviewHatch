@@ -15,14 +15,16 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/browsertelemetry"
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/brand"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/browsertelemetry"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewtools"
 	"go.yaml.in/yaml/v3"
 )
 
 const (
-	fileName    = "reviewhatch.yaml"
-	configLimit = 256 << 10
+	fileName       = "reviewrabbit.yaml"
+	legacyFileName = "reviewhatch.yaml"
+	configLimit    = 256 << 10
 )
 
 type Listen struct {
@@ -80,7 +82,7 @@ type Config struct {
 	projects   map[string]Project
 }
 
-//go:embed defaults/reviewhatch.yaml
+//go:embed defaults/reviewrabbit.yaml
 var configFiles embed.FS
 
 func configPath(path string) (string, error) {
@@ -91,7 +93,24 @@ func configPath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "reviewhatch", fileName), nil
+	return defaultConfigPath(home)
+}
+
+func defaultConfigPath(home string) (string, error) {
+	base := filepath.Join(home, ".config")
+	current := filepath.Join(base, "reviewrabbit", fileName)
+	if _, err := os.Lstat(current); !errors.Is(err, fs.ErrNotExist) {
+		return current, err
+	}
+	legacy := filepath.Join(base, "reviewhatch")
+	info, err := os.Stat(legacy)
+	if err == nil && info.IsDir() {
+		return filepath.Join(legacy, legacyFileName), nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return current, nil
 }
 
 // Init creates the configuration file only if absent and returns its directory.
@@ -145,10 +164,10 @@ func Load(path string) (Config, error) {
 	if err := decodeFile(path, &cfg); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if port, ok := os.LookupEnv("REVIEWHATCH_PORT"); ok && port != "" {
+	if port, ok := brand.LookupEnv("PORT"); ok && port != "" {
 		cfg.Listen.Port = port
 	}
-	if endpoint, ok := os.LookupEnv("REVIEWHATCH_OTLP_ENDPOINT"); ok {
+	if endpoint, ok := brand.LookupEnv("OTLP_ENDPOINT"); ok {
 		cfg.Telemetry.Endpoint = endpoint
 	}
 	if cfg.Agent.Socket == "" {

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/gittest"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/gittest"
 )
 
 func TestMain(m *testing.M) {

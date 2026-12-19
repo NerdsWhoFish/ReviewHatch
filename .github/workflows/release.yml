@@ -15,7 +15,7 @@ name: Release
           - major
 
 concurrency:
-  group: reviewhatch-release
+  group: reviewrabbit-release
   cancel-in-progress: false
 
 permissions: {}
@@ -55,7 +55,7 @@ jobs:
           bwrap --unshare-all --ro-bind / / -- /usr/bin/true
       - run: mise run test
 
-      - name: Publish ReviewHatch
+      - name: Publish ReviewRabbit
         uses: NerdsWhoFish/Quill@99d92fc12e0cdae4d15474aed951114c67ee6974
         with:
           bump: ${{ inputs.bump == 'bug' && 'patch' || inputs.bump }}

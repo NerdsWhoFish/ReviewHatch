@@ -51,7 +51,7 @@ func (s *Service) notifyInbox(ctx context.Context) {
 		if err := s.ops.OpenInbox(ctx); err != nil {
 			span.SetStatus(codes.Error, "")
 			span.SetAttributes(attribute.String("reviewhatch.outcome", "failed"))
-			s.ops.Logger.WarnContext(ctx, "Could not open the local ReviewHatch Inbox")
+			s.ops.Logger.WarnContext(ctx, "Could not open the local ReviewRabbit Inbox")
 			return
 		}
 		span.SetAttributes(attribute.String("reviewhatch.outcome", "opened"))

@@ -15,7 +15,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api/': {
-        target: `http://127.0.0.1:${process.env.REVIEWHATCH_PORT ?? '41871'}`,
+        target: `http://127.0.0.1:${process.env.REVIEWRABBIT_PORT ?? '41871'}`,
         // Keep the browser Host paired with Origin for mutating requests.
         changeOrigin: false,
       },

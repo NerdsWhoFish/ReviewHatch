@@ -289,7 +289,7 @@ func runLint(parent context.Context, tree, root string, files []string, profile 
 	}
 	findings, err := decodeFindings(data, tree, root, profile)
 	if err != nil {
-		return nil, failure("invalid_results", "ReviewHatch could not read the linter results. Verify the command and the configured findings format.", err)
+		return nil, failure("invalid_results", "ReviewRabbit could not read the linter results. Verify the command and the configured findings format.", err)
 	}
 	if findingsExit && len(findings) == 0 {
 		return nil, failure("missing_findings", "The linter exited with a findings status but reported no findings. Verify the command output and findingExitCodes.", errors.New("no findings for a findings exit status"))

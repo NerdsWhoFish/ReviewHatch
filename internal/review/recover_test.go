@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
 )
 
 func TestRestartDetachesOnlyEditsThatLostTheirWaiter(t *testing.T) {

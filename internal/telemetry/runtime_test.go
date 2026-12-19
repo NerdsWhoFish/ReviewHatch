@@ -123,7 +123,7 @@ func TestRuntimeExportsCorrelatedSignals(t *testing.T) {
 
 func TestRuntimeWithoutExportStillLogs(t *testing.T) {
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		t.Error("export attempted with ReviewHatch export disabled")
+		t.Error("export attempted with ReviewRabbit export disabled")
 		w.WriteHeader(http.StatusBadRequest)
 	}))
 	t.Cleanup(collector.Close)

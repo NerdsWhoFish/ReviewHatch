@@ -57,13 +57,13 @@ func (d discussionRevision) matches(revision Revision) bool {
 
 const commentFields = "id body url author {login} pullRequestReview {state}"
 
-const threadsQuery = "query ReviewHatchThreads($owner:String!, $repo:String!, $number:Int!, $cursor:String) {" +
+const threadsQuery = "query ReviewRabbitThreads($owner:String!, $repo:String!, $number:Int!, $cursor:String) {" +
 	"repository(owner:$owner,name:$repo){pullRequest(number:$number){baseRefOid headRefOid " +
 	"reviewThreads(first:50,after:$cursor){pageInfo{hasNextPage endCursor} nodes {" +
 	"id path diffSide startDiffSide line startLine originalLine originalStartLine isResolved isOutdated " +
 	"comments(first:20){pageInfo{hasNextPage endCursor} nodes{ " + commentFields + " }}}}}}}"
 
-const repliesQuery = "query ReviewHatchReplies($thread:ID!, $cursor:String) {" +
+const repliesQuery = "query ReviewRabbitReplies($thread:ID!, $cursor:String) {" +
 	"node(id:$thread){... on PullRequestReviewThread{id isResolved pullRequest{baseRefOid headRefOid} " +
 	"comments(first:50,after:$cursor){pageInfo{hasNextPage endCursor} nodes{ " + commentFields + " }}}}}"
 

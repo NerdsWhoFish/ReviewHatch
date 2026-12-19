@@ -27,7 +27,7 @@ const themeColors = {
 } as const
 
 export interface ThemeSettings {
-  base: 'dracula' | 'alucard' | 'reviewhatch'
+  base: 'dracula' | 'alucard' | 'reviewrabbit' | 'reviewhatch'
   colors?: Record<string, string>
 }
 

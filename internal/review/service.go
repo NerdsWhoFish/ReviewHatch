@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
 	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"

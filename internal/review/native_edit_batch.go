@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel/attribute"
 )

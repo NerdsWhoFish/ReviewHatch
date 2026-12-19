@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+func TestProjectConfigFilenameCompatibility(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, ".reviewhatch.yaml")
+	current := filepath.Join(root, ".reviewrabbit.yaml")
+	base := Project{DefaultMode: "blocking"}
+	if err := os.WriteFile(legacy, []byte("agent:\n  default_mode: non-blocking\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := loadProject(root, base, false)
+	if err != nil || project.DefaultMode != "non-blocking" {
+		t.Fatalf("legacy config = %+v, %v", project, err)
+	}
+	if err := os.WriteFile(current, []byte("agent:\n  default_mode: blocking\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	project, err = loadProject(root, base, false)
+	if err != nil || project.DefaultMode != "blocking" {
+		t.Fatalf("current config = %+v, %v", project, err)
+	}
+	cfg := Config{IgnoredPaths: []string{legacy, current}}
+	if cfg.Ignores(root, legacy) || cfg.Ignores(root, current) {
+		t.Fatal("trusted project config edits must remain reviewable")
+	}
+}
+
 func TestTrustedProjectConfig(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

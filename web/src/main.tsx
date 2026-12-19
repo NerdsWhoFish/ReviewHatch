@@ -9,6 +9,7 @@ import { QuestionReview } from './question-review'
 import { applyTheme } from './appearance'
 import { useReviewSound } from './review-sound'
 import { useReviewFavicon } from './review-favicon'
+import rabbitMark from './reviewrabbit-mark.svg'
 import { ReviewNotifications } from './review-notifications'
 import { captureError, startTelemetry } from './telemetry'
 import { watchLiveUpdates } from './live-updates'
@@ -131,7 +132,7 @@ function App() {
   return (
     <>
       <header className="topbar">
-        <h1><a href={inboxLink()}><span className="brand-mark" aria-hidden="true" />ReviewHatch</a></h1>
+        <h1><a href={inboxLink()}><img className="brand-mark" src={rabbitMark} alt="" />ReviewRabbit</a></h1>
         <div className="topbar-controls">
           <ReviewNotifications reviews={inbox?.data?.reviews} />
           <p className="connection-state" data-state={connection} role="status">
@@ -186,7 +187,7 @@ function App() {
 }
 
 const root = document.getElementById('root')
-if (root === null) throw new Error('ReviewHatch root element is missing')
+if (root === null) throw new Error('ReviewRabbit root element is missing')
 
 void startTelemetry()
 createRoot(root, {

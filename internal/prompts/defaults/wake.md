@@ -1,5 +1,5 @@
-# ReviewHatch feedback
+# ReviewRabbit feedback
 
-ReviewHatch is delivering feedback for {{.DeliveryID}}.
+ReviewRabbit is delivering feedback for {{.DeliveryID}}.
 
 {{.Feedback}}

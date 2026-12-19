@@ -84,13 +84,13 @@ func seedGoBuildCache(configured, home, storage string) (env, readable []string,
 		helper, err = filepath.EvalSymlinks(helper)
 	}
 	if err != nil {
-		return nil, nil, toolSetupError("Could not locate the ReviewHatch Go cache helper.")
+		return nil, nil, toolSetupError("Could not locate the ReviewRabbit Go cache helper.")
 	}
 	quote := "'"
 	if strings.Contains(helper, quote) {
 		quote = "\""
 		if strings.Contains(helper, quote) {
-			return nil, nil, toolSetupError("The ReviewHatch executable path cannot be quoted for Go.")
+			return nil, nil, toolSetupError("The ReviewRabbit executable path cannot be quoted for Go.")
 		}
 	}
 	return []string{

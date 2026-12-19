@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
 	bolt "go.etcd.io/bbolt"
 )
 

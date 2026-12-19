@@ -1,14 +1,14 @@
 ---
 version: 2
-project_name: reviewhatch
+project_name: reviewrabbit
 
 before:
   hooks:
     - npm run build --prefix web
 
 builds:
-  - main: ./cmd/reviewhatch
-    binary: reviewhatch
+  - main: ./cmd/reviewrabbit
+    binary: reviewrabbit
     env:
       - CGO_ENABLED=0
     flags:
@@ -30,16 +30,18 @@ archives:
     files:
       - README.md
       - docs/*.md
-      - .agents/skills/reviewhatch/SKILL.md
+      - .agents/skills/reviewrabbit/SKILL.md
 
 checksum:
   name_template: checksums.txt
 
 homebrew_casks:
-  - name: reviewhatch
+  - name: reviewrabbit
     binaries:
-      - reviewhatch
-    homepage: https://github.com/NerdsWhoFish/ReviewHatch
+      - reviewrabbit
+    custom_block: |
+      binary "reviewrabbit", target: "reviewhatch"
+    homepage: https://github.com/NerdsWhoFish/ReviewRabbit
     description: Review coding-agent changes in a shared Inbox
     skip_upload: auto
     repository:
@@ -54,6 +56,6 @@ homebrew_casks:
         install_steps: |
           on_macos do
             run "/usr/bin/xattr", args: [
-              "-dr", "com.apple.quarantine", "{{ .StagedPath }}/reviewhatch"
+              "-dr", "com.apple.quarantine", "{{ .StagedPath }}/reviewrabbit"
             ]
           end

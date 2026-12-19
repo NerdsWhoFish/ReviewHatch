@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )

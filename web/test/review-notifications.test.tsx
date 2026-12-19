@@ -48,7 +48,7 @@ test('alerts once for new actionable Inbox work after explicit opt-in', async ()
     await session.rerender(<ReviewNotifications reviews={[existing, question]} />)
     assert.equal(BrowserNotification.delivered.length, 1)
     const [notification] = BrowserNotification.delivered
-    assert.equal(notification.title, 'ReviewHatch')
+    assert.equal(notification.title, 'ReviewRabbit')
     assert.equal(notification.options.body, 'The Inbox has new items that need your attention.')
     assert.equal(notification.options.tag, 'reviewhatch.inbox:question')
     const focus = vi.spyOn(window, 'focus').mockImplementation(() => {})

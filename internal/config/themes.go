@@ -15,7 +15,11 @@ var themeKey = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
 var themeHex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func builtInTheme(name string) bool {
-	return name == "dracula" || name == "reviewhatch" || name == "alucard"
+	return name == "reviewrabbit" || reservedThemeName(name)
+}
+
+func reservedThemeName(name string) bool {
+	return name == "dracula" || name == "alucard" || name == "reviewhatch"
 }
 
 func (cfg Inbox) SelectedTheme() Theme {
@@ -27,11 +31,11 @@ func (cfg Inbox) SelectedTheme() Theme {
 
 func (cfg Inbox) validateThemes() error {
 	for name, theme := range cfg.Themes {
-		if !themeKey.MatchString(name) || builtInTheme(name) {
+		if !themeKey.MatchString(name) || reservedThemeName(name) {
 			return errors.New("inbox.themes: expected a unique custom name of up to 48 lowercase letters, digits, and hyphens")
 		}
 		if !builtInTheme(theme.Base) {
-			return errors.New("inbox.themes.base: expected dracula, reviewhatch, or alucard")
+			return errors.New("inbox.themes.base: expected dracula, reviewrabbit, or alucard")
 		}
 		for color, value := range theme.Colors {
 			if !slices.Contains([]string{

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/prsource"
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/prsource"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewtools"
 )
 
 const (
@@ -465,12 +465,12 @@ func reply(w http.ResponseWriter, value any, err error) {
 		return
 	}
 	if err != nil {
-		status, message := http.StatusInternalServerError, "ReviewHatch could not complete the request."
+		status, message := http.StatusInternalServerError, "ReviewRabbit could not complete the request."
 		inputError, localInput := errors.AsType[LocalChangeInputError](err)
 		queueError, queueConflict := errors.AsType[editQueueError](err)
 		switch {
 		case unavailable(err):
-			status, message = http.StatusServiceUnavailable, "ReviewHatch is temporarily unavailable, for example while restarting. Retry the request."
+			status, message = http.StatusServiceUnavailable, "ReviewRabbit is temporarily unavailable, for example while restarting. Retry the request."
 			w.Header().Set("Retry-After", retryAfterSeconds)
 		case errors.Is(err, errRequestChangesNeedsNote):
 			status, message = http.StatusBadRequest, "Request changes needs a comment or a general note so the agent knows what to change."

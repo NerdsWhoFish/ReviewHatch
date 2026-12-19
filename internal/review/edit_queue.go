@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/reviewpath"
 	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -30,7 +30,7 @@ func (err editQueueError) Error() string { return string(err) }
 
 const (
 	errEditQueueClosed   = editQueueError("the edit queue ended; submit a fresh edit")
-	errEditQueueExpired  = editQueueError("the edit queue expired; run reviewhatch queue cancel or hold before editing again")
+	errEditQueueExpired  = editQueueError("the edit queue expired; run reviewrabbit queue cancel or hold before editing again")
 	errEditQueueProject  = editQueueError("the edit queue belongs to another project in this chat; return to that project")
 	errEditQueueBusy     = editQueueError("the edit queue is already in review")
 	errEditQueueApplying = editQueueError("the edit queue is already applying")

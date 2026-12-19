@@ -1,12 +1,12 @@
 {
-  "name": "reviewhatch-web",
+  "name": "reviewrabbit-web",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "tsc --noEmit && vitest run",
-    "profile": "REVIEWHATCH_PROFILE=1 vitest run --silent=false"
+    "profile": "REVIEWRABBIT_PROFILE=1 vitest run --silent=false"
   },
   "dependencies": {
     "@nerdswhofish/browser-telemetry": "https://github.com/NerdsWhoFish/dusk/releases/download/v1.21.0/nerdswhofish-browser-telemetry-0.1.0.tgz",

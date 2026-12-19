@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
+	"github.com/NerdsWhoFish/ReviewRabbit/internal/config"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
