@@ -52,6 +52,7 @@ Define profiles in the global `reviewhatch.yaml`. Each profile chooses its harne
 agent_reviews:
   - name: adversarial
     description: Look for correctness failures, risky assumptions, and regressions.
+    enabled: true
     harness: codex
     model: gpt-6.3-astra
     effort: low
@@ -65,6 +66,8 @@ agent_reviews:
 Use `codex` or `claude` and a model and effort supported by that harness. Omitting the model or effort leaves the harness default in effect. Names are unique, start with a lowercase letter or digit, and can contain lowercase letters, digits, underscores, and hyphens. ReviewHatch requires a nonempty prompt and appends instructions for submitting a verdict. `max_turns` includes the first turn and defaults to 3, with a range of 1 to 10. `timeout_seconds` defaults to 120, with a range of 1 to 1800.
 
 Use the optional `description` field for up to 240 bytes of text about the reviewer's purpose. The **Agent reviewers** panel shows the description, harness, and any configured model and effort. Use `prompt` to set the reviewer's instructions.
+
+Set `enabled: true` to select the reviewer when a new chat first registers. Omitting `enabled` or setting it to `false` starts the reviewer off. Existing chats keep their selections when they change directories or the broker reloads.
 
 To let a project define its own profiles, add the same exact authorized root to both global lists.
 

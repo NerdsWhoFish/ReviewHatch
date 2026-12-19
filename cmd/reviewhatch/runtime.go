@@ -200,7 +200,7 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 				result = append(result, review.ReviewerProfile{
 					Name: profile.Name, Harness: profile.Harness, Model: profile.Model, Effort: profile.Effort,
 					Description: profile.Description, Prompt: profile.Prompt, MaxTurns: profile.MaxTurns,
-					TimeoutSeconds: profile.TimeoutSeconds,
+					TimeoutSeconds: profile.TimeoutSeconds, EnabledByDefault: profile.Enabled,
 				})
 			}
 			return result

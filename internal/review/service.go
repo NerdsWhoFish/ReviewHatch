@@ -362,6 +362,12 @@ func (s *Service) register(ctx context.Context, token string, data Registration)
 			primary := slices.MinFunc(group, compareSessionAge)
 			session.ExplicitName, session.Description = primary.ExplicitName, primary.Description
 		}
+		// The group for a custom session can contain only the registration candidate.
+		if !slices.ContainsFunc(group, func(peer Session) bool { return peer.ID != session.ID }) {
+			if err := s.seedReviewerDefaults(tx, session); err != nil {
+				return err
+			}
+		}
 		if err := put(tx, sessions, session.ID, session); err != nil {
 			return err
 		}

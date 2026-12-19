@@ -19,6 +19,22 @@ const (
 
 var errAgentReviewPending = errors.New("agent reviews are still running")
 
+func (s *Service) seedReviewerDefaults(tx *bolt.Tx, session Session) error {
+	if s.ops.ReviewerProfiles == nil || s.ops.RunReviewerTurn == nil {
+		return nil
+	}
+	enabled := make(map[string]bool)
+	for _, profile := range s.ops.ReviewerProfiles(session.Root) {
+		if profile.EnabledByDefault {
+			enabled[profile.Name] = true
+		}
+	}
+	if len(enabled) == 0 {
+		return nil
+	}
+	return put(tx, reviewerSelections, s.sessionThreadKey(session), reviewerPreferences{Enabled: enabled, RuntimeID: rand.Text()})
+}
+
 func (s *Service) reviewerOptions(tx *bolt.Tx, thread string, group []Session) ([]ReviewerOption, error) {
 	if s.ops.ReviewerProfiles == nil || s.ops.RunReviewerTurn == nil {
 		return nil, nil

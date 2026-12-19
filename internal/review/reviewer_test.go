@@ -68,11 +68,98 @@ func postReviewerVerdict(s *Service, token string, input ReviewerVerdictInput) i
 	return response.Code
 }
 
+func TestReviewerDefaultsInitializeOnlyNewNativeThreads(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "reviews")
+	firstRoot, secondRoot := t.TempDir(), t.TempDir()
+	var s *Service
+	closeBroker := func() {
+		t.Helper()
+		if s != nil {
+			err := s.Close()
+			s = nil
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(closeBroker)
+	open := func(enabled bool) {
+		t.Helper()
+		closeBroker()
+		var err error
+		s, err = OpenService(db, Operations{
+			AuthorizeRoot:      filepath.Abs,
+			AuthenticateNative: func(Session) bool { return true },
+			ReviewerProfiles: func(string) []ReviewerProfile {
+				return []ReviewerProfile{{Name: "default-on", Harness: "codex", EnabledByDefault: enabled}}
+			},
+			RunReviewerTurn: func(context.Context, ReviewerTurn) error { return nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	register := func(token, thread, root string) Session {
+		t.Helper()
+		session, err := s.Register(strings.Repeat(token, 32), Registration{
+			Agent: "codex", Name: thread, NativeID: thread, Root: root,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.StartSession(t.Context(), session.ID); err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	check := func(id string, want bool) {
+		t.Helper()
+		inbox, err := s.Inbox()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if primary := inbox.SessionAliases[id]; primary != "" {
+			id = primary
+		}
+		for _, session := range inbox.Sessions {
+			if session.ID != id {
+				continue
+			}
+			if len(session.AgentReviewers) != 1 || session.AgentReviewers[0].Enabled != want {
+				t.Fatalf("chat %s reviewers %+v, want enabled=%v", session.Name, session.AgentReviewers, want)
+			}
+			return
+		}
+		t.Fatal("chat is missing from the Inbox")
+	}
+
+	open(false)
+	existing := register("a", "existing", firstRoot)
+	check(existing.ID, false)
+
+	open(true)
+	check(register("a", "existing", firstRoot).ID, false)
+	check(register("b", "existing", secondRoot).ID, false)
+
+	session := register("c", "new", firstRoot)
+	check(session.ID, true)
+	if err := s.setReviewerSelection(t.Context(), session.ID, reviewerSelection{Name: "default-on", Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	check(register("d", "new", secondRoot).ID, false)
+
+	open(true)
+	check(register("c", "new", firstRoot).ID, false)
+}
+
 func TestAgentReviewersHoldBlockingDecisionAndScopeVerdicts(t *testing.T) {
 	turns := make(chan ReviewerTurn, 2)
 	s := newReviewerTestService(t, Operations{
 		ReviewerProfiles: func(string) []ReviewerProfile {
-			return []ReviewerProfile{{Name: "adversarial", Harness: "codex"}, {Name: "maintainability", Harness: "claude"}}
+			return []ReviewerProfile{
+				{Name: "adversarial", Harness: "codex", EnabledByDefault: true},
+				{Name: "maintainability", Harness: "claude", EnabledByDefault: true},
+			}
 		},
 		Check: func(context.Context, Session, Review) ([]Finding, error) {
 			return []Finding{{Path: "one.go", Message: "advisory fixture finding"}}, nil
@@ -84,11 +171,6 @@ func TestAgentReviewersHoldBlockingDecisionAndScopeVerdicts(t *testing.T) {
 		},
 	})
 	agent := newTestAgent(t, s, "a")
-	for _, name := range []string{"adversarial", "maintainability"} {
-		if err := s.setReviewerSelection(t.Context(), agent.ID, reviewerSelection{Name: name, Enabled: true}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	submitted := submitAsync(t.Context(), s, agent, testProposal())
 	item := awaitReview(t, s, agent.ID, Pending)
 	if !item.AgentReviewPending || len(item.AgentReviews) != 2 {

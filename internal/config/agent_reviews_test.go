@@ -20,6 +20,7 @@ const testGlobalReviewer = `agent_reviews:
 const testLocalReviewer = `agent_reviews:
   - name: maintainability
     description: '  Evaluate package boundaries and test coverage.  '
+    enabled: true
     harness: claude
     model: sonnet
     prompt: Review the design and tests.
@@ -115,6 +116,9 @@ func TestProjectAgentReviewAuthorizationAndInheritance(t *testing.T) {
 				}
 				if profile.Description != "Evaluate package boundaries and test coverage." {
 					t.Fatalf("description not loaded: %q", profile.Description)
+				}
+				if !profile.Enabled {
+					t.Fatal("project reviewer default was ignored")
 				}
 				if cfg.AgentReviews[0].Name != "adversarial" {
 					t.Fatal("project override modified global profiles")

@@ -25,10 +25,18 @@ func TestConfiguredReviewerMetadataInInbox(t *testing.T) {
 agent_reviews:
   - name: maintainability
     description: '  Evaluate package boundaries and test coverage.  '
+    enabled: true
     harness: codex
     model: gpt-6.2-sol
     effort: medium
     prompt: Internal fixture reviewer instructions.
+  - name: explicit-off
+    enabled: false
+    harness: codex
+    prompt: Review the frozen change.
+  - name: implicit-off
+    harness: codex
+    prompt: Review the frozen change.
 `
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -64,13 +72,21 @@ agent_reviews:
 	if err := json.Unmarshal(response.Body.Bytes(), &inbox); response.Code != http.StatusOK || err != nil {
 		t.Fatalf("Inbox response %d: %s", response.Code, response.Body.String())
 	}
-	want := map[string]any{
-		"name": "maintainability", "description": "Evaluate package boundaries and test coverage.",
-		"harness": "codex", "model": "gpt-6.2-sol", "effort": "medium", "enabled": false,
+	want := []map[string]any{
+		{
+			"name": "maintainability", "description": "Evaluate package boundaries and test coverage.",
+			"harness": "codex", "model": "gpt-6.2-sol", "effort": "medium", "enabled": true,
+		},
+		{"name": "explicit-off", "harness": "codex", "enabled": false},
+		{"name": "implicit-off", "harness": "codex", "enabled": false},
 	}
-	if len(inbox.Sessions) != 1 || len(inbox.Sessions[0].AgentReviewers) != 1 ||
-		!maps.Equal(inbox.Sessions[0].AgentReviewers[0], want) {
-		t.Fatalf("Inbox reviewer metadata: %+v, want %+v", inbox.Sessions, want)
+	if len(inbox.Sessions) != 1 || len(inbox.Sessions[0].AgentReviewers) != len(want) {
+		t.Fatalf("expected all configured reviewers in one chat: %+v", inbox.Sessions)
+	}
+	for index, option := range inbox.Sessions[0].AgentReviewers {
+		if !maps.Equal(option, want[index]) {
+			t.Fatalf("Inbox reviewer metadata: %+v, want %+v", option, want[index])
+		}
 	}
 }
 

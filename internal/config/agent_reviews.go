@@ -10,6 +10,7 @@ import (
 type AgentReviewProfile struct {
 	Name           string `yaml:"name"`
 	Description    string `yaml:"description,omitempty"`
+	Enabled        bool   `yaml:"enabled,omitempty"`
 	Harness        string `yaml:"harness"`
 	Model          string `yaml:"model"`
 	Effort         string `yaml:"effort"`

@@ -11,6 +11,7 @@ const (
 type ReviewerProfile struct {
 	Name, Harness, Model, Effort, Prompt string
 	Description                          string
+	EnabledByDefault                     bool
 	MaxTurns, TimeoutSeconds             int
 }
 
