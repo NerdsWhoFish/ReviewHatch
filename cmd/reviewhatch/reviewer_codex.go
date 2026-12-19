@@ -50,7 +50,7 @@ func (s *reviewerProcess) startCodex(ctx context.Context, turn review.ReviewerTu
 		return err
 	}
 	if !started.Isolated || started.Thread.ID == "" {
-		return errors.New("Codex reviewer requires app-server isolated dynamic tools")
+		return errors.New("reviewer requires Codex app-server isolated dynamic tools")
 	}
 	s.threadID = started.Thread.ID
 	return nil
@@ -83,7 +83,7 @@ func (s *reviewerProcess) codexCall(ctx context.Context, method string, params, 
 			return nil
 		}
 		if err := json.Unmarshal(event.Result, result); err != nil {
-			return errors.New("Codex reviewer returned an invalid response")
+			return errors.New("invalid response from the Codex reviewer")
 		}
 		return nil
 	}
@@ -109,7 +109,7 @@ func (s *reviewerProcess) codexTurn(ctx context.Context, turn review.ReviewerTur
 		return err
 	}
 	if started.Turn.ID == "" {
-		return errors.New("Codex reviewer did not provide a turn ID")
+		return errors.New("missing turn ID from the Codex reviewer")
 	}
 	for {
 		var event reviewerRPCEvent
@@ -126,7 +126,7 @@ func (s *reviewerProcess) codexTurn(ctx context.Context, turn review.ReviewerTur
 				continue
 			}
 			if completed.Turn.Status != "completed" {
-				return errors.New("Codex reviewer turn failed")
+				return errors.New("reviewer turn failed in Codex")
 			}
 			return nil
 		case event.Method == "item/tool/call" && len(event.ID) != 0:

@@ -87,7 +87,7 @@ func (s *reviewerProcess) claudeTurn(ctx context.Context, turn review.ReviewerTu
 			continue
 		}
 		if result.IsError || result.Subtype != "success" {
-			return errors.New("Claude reviewer turn failed")
+			return errors.New("reviewer turn failed in Claude")
 		}
 		input := result.Structured
 		if input.AssignmentID != turn.AssignmentID || (input.Decision != "approve" && input.Decision != "deny") {

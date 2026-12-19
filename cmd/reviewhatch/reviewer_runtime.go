@@ -92,11 +92,12 @@ func (r *reviewerRuntime) acquire(ctx context.Context, key reviewerKey, turn rev
 	r.mu.Unlock()
 
 	if start {
-		if session.harness == "codex" {
+		switch session.harness {
+		case "codex":
 			session.startErr = session.startCodex(ctx, turn)
-		} else if session.harness == "claude" {
+		case "claude":
 			session.startErr = session.startClaude(ctx, turn)
-		} else {
+		default:
 			session.startErr = errors.New("unsupported reviewer harness")
 		}
 		close(session.ready)
