@@ -26,7 +26,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	app := cli.New(serveWith(logger), agentCommands(), reviewerCommand())
+	app := cli.New(serveWith(logger), agentCommands(), reviewerCommand(), queueCommand())
 	app.Version = appVersion()
 	if err := app.Run(ctx, os.Args); err != nil {
 		logger.Error("ReviewHatch could not run", "error", err.Error())

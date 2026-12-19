@@ -31,6 +31,7 @@ type previewWorkspace struct {
 	nativeCWD  string
 	authorize  func(string) error
 	ignore     func(string) bool
+	omitted    bool
 }
 
 // Only fixed, content-free preview messages may be returned to a native caller.
@@ -46,50 +47,54 @@ func PreviewFailureReason(err error) (string, bool) {
 const ErrOutsideRoot = previewError("edit path is outside the approved root")
 
 func (event Event) Prepare(approvedRoot string) ([]File, error) {
-	return event.prepare(approvedRoot, nil, nil)
+	files, _, err := event.prepare(approvedRoot, nil, nil)
+	return files, err
 }
 
 func (event Event) PrepareScoped(root string, authorize func(string) error) ([]File, error) {
-	return event.PrepareFiltered(root, authorize, nil)
+	files, _, err := event.PrepareFiltered(root, authorize, nil)
+	return files, err
 }
 
-// PrepareFiltered excludes authorized targets before reading their baselines.
-func (event Event) PrepareFiltered(root string, authorize func(string) error, ignore func(string) bool) ([]File, error) {
+// PrepareFiltered reports whether an ignored target was omitted from the preview.
+func (event Event) PrepareFiltered(root string, authorize func(string) error, ignore func(string) bool) ([]File, bool, error) {
 	if authorize == nil {
-		return nil, previewError("scoped preview requires authorization for each path")
+		return nil, false, previewError("scoped preview requires authorization for each path")
 	}
 	return event.prepare(root, authorize, ignore)
 }
 
-func (event Event) prepare(approvedRoot string, authorize func(string) error, ignore func(string) bool) ([]File, error) {
+func (event Event) prepare(approvedRoot string, authorize func(string) error, ignore func(string) bool) ([]File, bool, error) {
 	if event.Name != PreToolUse || !event.IsEdit() {
-		return nil, previewError("native hook does not describe a supported pre-tool edit")
+		return nil, false, previewError("native hook does not describe a supported pre-tool edit")
 	}
 	if !filepath.IsAbs(approvedRoot) {
-		return nil, previewError("preview requires an absolute approved root")
+		return nil, false, previewError("preview requires an absolute approved root")
 	}
 	canonicalRoot, err := filepath.EvalSymlinks(approvedRoot)
 	if err != nil {
-		return nil, previewError("could not resolve the approved root")
+		return nil, false, previewError("could not resolve the approved root")
 	}
 	canonicalCWD, err := filepath.EvalSymlinks(event.CWD)
 	if err != nil || (authorize == nil && !containsPath(canonicalRoot, canonicalCWD)) {
-		return nil, previewError("native working directory is outside the approved root")
+		return nil, false, previewError("native working directory is outside the approved root")
 	}
 	root, err := os.OpenRoot(canonicalRoot)
 	if err != nil {
-		return nil, previewError("could not open the approved root")
+		return nil, false, previewError("could not open the approved root")
 	}
 	defer func() { _ = root.Close() }()
 	workspace := previewWorkspace{root: root, workingDir: canonicalCWD, nativeCWD: event.CWD, authorize: authorize, ignore: ignore}
 	if event.Host == Codex {
 		patch, err := event.patchCommand()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return workspace.previewPatch(patch)
+		files, err := workspace.previewPatch(patch)
+		return files, workspace.omitted, err
 	}
-	return workspace.previewClaude(event.ToolName, event.ToolInput)
+	files, err := workspace.previewClaude(event.ToolName, event.ToolInput)
+	return files, workspace.omitted, err
 }
 
 func (event Event) patchCommand() (string, error) {
@@ -205,7 +210,7 @@ type claudeReplacement struct {
 	All bool    `json:"replace_all"`
 }
 
-func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]File, error) {
+func (w *previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]File, error) {
 	var input struct {
 		Path     string              `json:"file_path"`
 		Notebook string              `json:"notebook_path"`
@@ -224,6 +229,7 @@ func (w previewWorkspace) previewClaude(tool string, raw json.RawMessage) ([]Fil
 		return nil, err
 	}
 	if w.ignored(path) {
+		w.omitted = true
 		return nil, nil
 	}
 	if tool == "NotebookEdit" {

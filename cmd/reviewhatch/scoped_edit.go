@@ -18,12 +18,22 @@ const (
 	hostScope = "host"
 )
 
-func prepareHookFiles(cfg config.Config, event agenthook.Event, root string) ([]agenthook.File, string, error) {
+type nativeEditPreview struct {
+	files   []agenthook.File
+	scope   string
+	partial bool
+}
+
+func prepareHookFiles(cfg config.Config, event agenthook.Event, root string) (nativeEditPreview, error) {
 	ignore := func(path string) bool { return cfg.Ignores(root, path) }
+	preview := func(target, scope string, authorize func(string) error) (nativeEditPreview, error) {
+		files, omitted, err := event.PrepareFiltered(target, authorize, ignore)
+		return nativeEditPreview{files: files, scope: scope, partial: omitted}, err
+	}
 	if reviewtools.FullWorkspaceAllowed(root) {
-		files, err := event.PrepareFiltered(root, func(path string) error { return allowedReviewPath(cfg, path) }, ignore)
+		prepared, err := preview(root, "", func(path string) error { return allowedReviewPath(cfg, path) })
 		if !errors.Is(err, agenthook.ErrOutsideRoot) {
-			return files, "", err
+			return prepared, err
 		}
 	}
 	authorize := func(path string) error {
@@ -37,12 +47,12 @@ func prepareHookFiles(cfg config.Config, event agenthook.Event, root string) ([]
 		if err != nil {
 			continue
 		}
-		files, err := event.PrepareFiltered(target, authorize, ignore)
+		prepared, err := preview(target, scope, authorize)
 		if !errors.Is(err, agenthook.ErrOutsideRoot) {
-			return files, scope, err
+			return prepared, err
 		}
 	}
-	return nil, "", agenthook.ErrOutsideRoot
+	return nativeEditPreview{}, agenthook.ErrOutsideRoot
 }
 
 func reviewScopeRoot(workspace, scope string) (string, error) {

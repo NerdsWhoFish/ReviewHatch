@@ -119,6 +119,17 @@ Codex groups disjoint native edits already arriving for the same turn and scope 
 
 You can read the diff and save notes while AI review runs. In non-blocking mode, an agent reviewer denial returns to the coding agent immediately, including notes you already saved. In blocking mode, you decide after the reviewers finish and can request changes using their feedback. Keep the edit `PostToolUse` and `PostToolUseFailure` hooks installed for application reporting. Existing `Stop` hooks can still finish checks for edits released by older brokers. [Pre-write review design](../adr/0013-run-checks-before-native-writes.md)
 
+### Hold edits for one review
+
+Open an explicit queue when changes in several files need to pass review together, such as an implementation and its tests.
+
+1. Run `reviewhatch queue hold` in the originating Codex or Claude Code session.
+2. Propose each edit using the usual native edit tool. The hook returns immediately with a queue confirmation, and the proposed file contents stay off disk. Keep all edits within one trusted project and combine changes to the same file into one native edit. ReviewHatch rejects overlapping queued paths.
+3. Run `reviewhatch queue status` to check the queue or `reviewhatch queue cancel` to discard it before resuming. Unused queues expire without applying their edits.
+4. Run `reviewhatch queue resume` to submit the combined diff. ReviewHatch runs lint, language-server checks, and enabled reviewers, followed by your decision in blocking mode. The approved batch applies only if the live files still match the reviewed baseline.
+
+Codex uses `CODEX_THREAD_ID`. In Claude Code, pass the native session ID, for example `reviewhatch queue hold --host claude --session <native-session-id>`. Use the same host and session arguments for `status`, `resume`, and `cancel`.
+
 ## Leave time for a blocking review
 
 The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing installation, set `"timeout": 86400` on that hook in the agent host settings and reload the hook configuration. In Codex, review any updated trust entry with `/hooks`. Keep `"onFailure": "block"` and leave the other hook timeouts short. The timeout belongs to the agent host. A closed client or restarted broker can still end a waiting hook.

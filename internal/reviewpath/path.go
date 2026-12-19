@@ -12,6 +12,17 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+const HeldEditRecoveryPrefix = ".reviewhatch-apply-"
+
+func HeldEditRecovery(name string) bool {
+	for segment := range segments(name) {
+		if strings.HasPrefix(segment, HeldEditRecoveryPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // PortableKey treats case and Unicode aliases as the same path on APFS.
 func PortableKey(path string) string {
 	return cases.Fold().String(norm.NFC.String(path))
@@ -51,7 +62,7 @@ func sensitiveSegment(segment string) bool {
 	case ".git", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", ".env":
 		return true
 	}
-	return strings.HasPrefix(segment, ".env.")
+	return strings.HasPrefix(segment, ".env.") || strings.HasPrefix(segment, HeldEditRecoveryPrefix)
 }
 
 func HasMultipleLinks(info fs.FileInfo) bool {

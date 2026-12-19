@@ -2,9 +2,11 @@ package review
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -136,6 +138,16 @@ func (s *Service) Inbox() (Inbox, error) {
 				return err
 			}
 			view.Sessions[i].AgentReviewers = options
+			queue, err := get[storedEditQueue](tx, editQueues, thread)
+			if err != nil && !errors.Is(err, errMissing) {
+				return err
+			}
+			if queue.ID != "" && queue.visible(time.Now()) {
+				summary := queue.EditQueue
+				summary.Paths = nil
+				view.Sessions[i].EditQueue = &summary
+				withActivity[session.ID] = true
+			}
 		}
 		view.SessionAliases = make(map[string]string)
 		for id, member := range membership {

@@ -18,34 +18,44 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
 )
 
-func previewEdit(cfg config.Config, event agenthook.Event, root string) ([]agenthook.File, string, error) {
-	prepared, scope, err := prepareHookFiles(cfg, event, root)
+func previewEdit(cfg config.Config, event agenthook.Event, root string) (nativeEditPreview, error) {
+	prepared, err := prepareHookFiles(cfg, event, root)
 	if err != nil {
 		if reason, ok := agenthook.PreviewFailureReason(err); ok {
-			return nil, "", hookFailure("ReviewHatch could not preview the edit because " + reason + ".")
+			return nativeEditPreview{}, hookFailure("ReviewHatch could not preview the edit because " + reason + ".")
 		}
 		if errors.Is(err, review.ErrForbidden) {
-			return nil, "", hookFailure("ReviewHatch could not authorize an edit target. Check the project scope and path restrictions.")
+			return nativeEditPreview{}, hookFailure("ReviewHatch could not authorize an edit target. Check the project scope and path restrictions.")
 		}
-		return nil, "", hookFailure("ReviewHatch could not prepare the edit preview. Check the edit and its target files.")
+		return nativeEditPreview{}, hookFailure("ReviewHatch could not prepare the edit preview. Check the edit and its target files.")
 	}
-	return prepared, scope, nil
+	return prepared, nil
 }
 
-func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse, prepared []agenthook.File, scope string) (hookResponse, error) {
+func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse, prepared nativeEditPreview) (hookResponse, error) {
 	payload := sha256.Sum256(event.ToolInput)
-	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
-		NativeTurnID: event.TurnID,
-		NoteKey:      event.PatchNoteKey(scope, prepared),
-		Subagent:     subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
-		Files:        make([]review.File, 0, len(prepared))}
-	for _, file := range prepared {
+	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared.files), PayloadDigest: hex.EncodeToString(payload[:]), Scope: prepared.scope, ReserveFeedback: true,
+		NativeTurnID: event.TurnID, NativePartial: prepared.partial,
+		NoteKey:  event.PatchNoteKey(prepared.scope, prepared.files),
+		Subagent: subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
+		Files:    make([]review.File, 0, len(prepared.files))}
+	for _, file := range prepared.files {
 		edit.Files = append(edit.Files, review.File(file))
 	}
 	var verdict review.Verdict
-	err := response.client.held().send(ctx, "reviews", edit, &verdict)
+	err := response.client.held().withDetails().send(ctx, "reviews", edit, &verdict)
 	if err != nil {
+		if errors.Is(err, agentStatus(http.StatusConflict)) {
+			return response, hookFailure("ReviewHatch could not accept this edit. " + err.Error())
+		}
 		return response, brokerFailure("review submission", err)
+	}
+	if verdict.Queued {
+		response.Deny = true
+		response.Feedback = fmt.Sprintf("ReviewHatch queued this edit and is letting the hook return so you can continue. "+
+			"The queue contains %d edit calls and their changes are still off disk. "+
+			"Run reviewhatch queue resume when the batch is ready for checks and review.", verdict.QueuedEdits)
+		return response, nil
 	}
 	if verdict.Released {
 		response, err := rememberRelease(ctx, cfg, event, response, verdict, edit)

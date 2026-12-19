@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -191,6 +192,9 @@ func (s *localScan) collect(ctx context.Context) (LocalChange, error) {
 	for _, name := range s.names {
 		if err := ctx.Err(); err != nil {
 			return LocalChange{}, errors.New("worktree scan reached the local review time limit")
+		}
+		if reviewpath.HeldEditRecovery(name) {
+			return LocalChange{}, errors.New("ReviewHatch edit queue recovery artifacts need attention before a full-change review")
 		}
 		if !relativePath(name) {
 			return LocalChange{}, errors.New("local change contains an unsafe or excluded review path")

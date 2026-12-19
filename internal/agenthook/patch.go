@@ -24,7 +24,7 @@ func canonicalPatch(patch string) string {
 	return strings.TrimRight(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
 }
 
-func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
+func (w *previewWorkspace) previewPatch(patch string) ([]File, error) {
 	if len(patch) > maxRevisionBytes || strings.ContainsRune(patch, 0) || strings.Count(patch, "\n") > maxPatchLines {
 		return nil, previewError("patch exceeds the preview size or encoding limit")
 	}
@@ -80,6 +80,7 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 			}
 		}
 		if skip {
+			w.omitted = true
 			entryCount++
 			if entryCount > maxFiles {
 				return nil, previewError("patch files exceed the preview size limit")
@@ -128,7 +129,9 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 	if err := w.validatePatchFiles(files); err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(files, func(file File) bool { return w.ignored(file.Path) && !movedIn[file.Path] }), nil
+	filtered := slices.DeleteFunc(files, func(file File) bool { return w.ignored(file.Path) && !movedIn[file.Path] })
+	w.omitted = w.omitted || len(filtered) < len(files)
+	return filtered, nil
 }
 
 func (w previewWorkspace) validatePatchFiles(files []File) error {

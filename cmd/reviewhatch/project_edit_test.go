@@ -44,8 +44,8 @@ func TestIgnoredNativeEditSkipsBrokerAndBaseline(t *testing.T) {
 	event.ToolInput, _ = json.Marshal(map[string]string{
 		"command": "*** Begin Patch\n" + skipped + "*** Add File: .plans-extra.txt\n+included\n*** End Patch",
 	})
-	files, _, err := prepareHookFiles(cfg, event, root)
-	if err != nil || len(files) != 1 || files[0].Path != ".plans-extra.txt" {
-		t.Fatalf("mixed edit did not keep just the reviewed file: %+v (%v)", files, err)
+	prepared, err := prepareHookFiles(cfg, event, root)
+	if err != nil || len(prepared.files) != 1 || prepared.files[0].Path != ".plans-extra.txt" || !prepared.partial {
+		t.Fatalf("mixed edit did not keep just the reviewed file and mark the preview partial: %+v (%v)", prepared, err)
 	}
 }

@@ -310,8 +310,8 @@ func linkNativeBatchMembers(tx *bolt.Tx, sessionID string, p Proposal, item *sto
 	return nil
 }
 
-func attachNativeBatchNotes(tx *bolt.Tx, item *Review, p Proposal) (attached, invalid int, err error) {
-	for _, member := range p.nativeMembers {
+func attachBatchNotes(tx *bolt.Tx, item *Review, members []nativeProposalMember) (attached, invalid int, err error) {
+	for _, member := range members {
 		if member.noteKey == "" {
 			continue
 		}

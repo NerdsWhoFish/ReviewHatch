@@ -46,13 +46,15 @@ test('the queued edit remains visible and selectable throughout lint and languag
 })
 
 test('compatibility with older brokers hides only sessions with activity known to be exclusively linting', () => {
-  const sessions: Session[] = ['alpha', 'beta', 'gamma', 'delta'].map(id => ({ id, name: id, mode: 'blocking', agent: 'test' }))
+  const sessions: Session[] = ['alpha', 'beta', 'gamma', 'delta', 'epsilon'].map(id => ({ id, name: id, mode: 'blocking', agent: 'test' }))
   sessions[2].tasks = [{ step: 'Show tasks', status: 'inProgress' }]
+  sessions[4].editQueue = { id: 'holding', status: 'holding', edits: 1, files: 2, expiresAt: '2026-12-10T13:00:00Z' }
   const reviews = [
     review('checking', 'linting'),
     review('checking-beta', 'linting', 'beta'),
     review('checking-gamma', 'linting', 'gamma'),
+    review('checking-epsilon', 'linting', 'epsilon'),
     review('completed', 'applied', 'beta'),
   ]
-  assert.deepEqual(sessionsWithInboxActivity(sessions, reviews).map(session => session.id), ['beta', 'gamma', 'delta'])
+  assert.deepEqual(sessionsWithInboxActivity(sessions, reviews).map(session => session.id), ['beta', 'gamma', 'delta', 'epsilon'])
 })

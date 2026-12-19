@@ -14,7 +14,7 @@ export function sessionsWithInboxActivity(sessions: Session[], reviews: Item[]) 
   const visible = new Set<string>()
   for (const item of reviews) (item.status === 'linting' && !item.checkStage ? checking : visible).add(item.sessionId)
   return sessions.filter(session => !checking.has(session.id) || visible.has(session.id)
-    || session.tasks?.length || session.agentReviewers?.length)
+    || session.tasks?.length || session.agentReviewers?.length || session.editQueue)
 }
 
 export function inboxGroups(reviews: Item[], scope: string | undefined, recentLimit: number) {

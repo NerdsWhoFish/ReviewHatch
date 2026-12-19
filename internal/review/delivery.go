@@ -293,6 +293,7 @@ func (s *Service) Deliver(ctx context.Context, wake WakeFunc) {
 			if now.Sub(swept) >= handoffSweepInterval {
 				swept = now
 				s.flagUnconfirmedHandoffs(ctx, now)
+				s.sweepEditQueues(ctx, now)
 			}
 			if now.Sub(pruned) >= pruneInterval {
 				pruned = now

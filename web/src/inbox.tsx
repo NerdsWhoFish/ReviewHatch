@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
-import type { Item, Session, SessionTask } from './review-api'
+import type { EditQueue, Item, Session, SessionTask } from './review-api'
 import { checkStageTitle, errorMessage, post, readableState, statusTitle } from './review-api'
 import { inboxGroups } from './inbox-data'
 import { SessionMenu } from './session-menu'
@@ -249,6 +249,21 @@ function AgentTasks({ tasks }: { tasks: SessionTask[] }) {
   )
 }
 
+function EditQueueStatus({ queue }: { queue: EditQueue }) {
+  const holding = queue.status === 'holding'
+  return (
+    <section className="queue-group edit-queue" aria-label="Edit queue">
+      <div role="status">
+        <h3>
+          {holding ? 'Edit queue on hold' : 'Edit queue resumed'}
+          <span>{queue.edits} {queue.edits === 1 ? 'edit' : 'edits'} · {queue.files} {queue.files === 1 ? 'file' : 'files'}</span>
+        </h3>
+        {holding && <p>Edits stay off disk until the agent resumes the queue and the batch clears review.</p>}
+      </div>
+    </section>
+  )
+}
+
 export function InboxQueue({ navigation, reviews, recentLimit, heading, message }: {
   navigation: InboxNavigation
   reviews: Item[]
@@ -276,11 +291,12 @@ export function InboxQueue({ navigation, reviews, recentLimit, heading, message 
       {message && <p className="confirmation" role="status">{message}</p>}
       {activeSession && !activeSession.hidden && <AgentReviewerSettings key={activeSession.id}
         session={activeSession} onRefresh={navigation.onRefresh} />}
+      {activeSession?.editQueue && <EditQueueStatus queue={activeSession.editQueue} />}
       {activeSession?.tasks?.length ? <AgentTasks tasks={activeSession.tasks} /> : null}
       <ReviewGroup title="Needs review" items={waiting} scope={activeSession?.id} />
       <ReviewGroup title="Checks and agent reviews" items={reviewing} scope={activeSession?.id} />
       <ReviewGroup title="Recent activity" items={recent} scope={activeSession?.id} />
-      {waiting.length === 0 && reviewing.length === 0 && recent.length === 0
+      {!activeSession?.editQueue && waiting.length === 0 && reviewing.length === 0 && recent.length === 0
         && <p className="queue-empty">{activeSession ? 'No reviews to show for this session.' : 'Agent edits and annotations will appear here.'}</p>}
     </section>
   )

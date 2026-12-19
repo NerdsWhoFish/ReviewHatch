@@ -153,3 +153,20 @@ func TestLocalChangeSnapshotUsesReviewedFilesAndVerifiedContext(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalChangeReportsHeldEditRecoveryArtifacts(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) { runSnapshotGit(t, root, args...) }
+	git("init", "-b", "main")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.test")
+	writeFixture(t, root, "src/main.txt", "base\n")
+	git("add", ".")
+	git("commit", "-m", "base")
+	writeFixture(t, root, "src/main.txt", "changed\n")
+	writeFixture(t, root, "src/.reviewhatch-apply-fixture/original", "retained workspace contents")
+	change, err := CollectLocalChange(t.Context(), root, "main")
+	if err == nil || !strings.Contains(err.Error(), "recovery artifacts need attention") || len(change.Files) != 0 {
+		t.Fatalf("expected private recovery artifact to stop full-change review, got %+v (%v)", change, err)
+	}
+}

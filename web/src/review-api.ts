@@ -23,6 +23,14 @@ export interface SessionTask {
   status: 'pending' | 'inProgress' | 'completed'
 }
 
+export interface EditQueue {
+  id: string
+  status: 'holding' | 'resuming'
+  edits: number
+  files: number
+  expiresAt: string
+}
+
 export interface AgentReviewer {
   name: string
   description?: string
@@ -50,6 +58,7 @@ export interface Session {
   capabilities?: string[]
   tasks?: SessionTask[]
   agentReviewers?: AgentReviewer[]
+  editQueue?: EditQueue
 }
 
 const statuses = {

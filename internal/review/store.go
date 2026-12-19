@@ -39,6 +39,9 @@ var (
 	pendingTurnLint     = []byte("pending-turn-lint-v1")
 	reviewerSelections  = []byte("reviewer-selections-v1")
 	openReviewerBatches = []byte("open-reviewer-batches-v1")
+	editQueues          = []byte("edit-queues-v1")
+	editQueuePayloads   = []byte("edit-queue-payloads-v1")
+	editQueueReceipts   = []byte("edit-queue-receipts-v1")
 
 	// Derived indexes. Every write to reviews or deliveries maintains them so
 	// the Inbox and delivery loop never decode file bodies or full history.
@@ -76,7 +79,7 @@ func openStore(directory string) (*bolt.DB, error) {
 		if err := initializeDetachedApprovals(tx); err != nil {
 			return err
 		}
-		for _, name := range [][]byte{reviewerSelections, openReviewerBatches} {
+		for _, name := range [][]byte{reviewerSelections, openReviewerBatches, editQueues, editQueuePayloads, editQueueReceipts} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}

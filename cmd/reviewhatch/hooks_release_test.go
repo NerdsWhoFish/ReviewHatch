@@ -184,3 +184,89 @@ func TestSessionNameKeepsWholeRunes(t *testing.T) {
 		t.Fatalf("session name %q", name)
 	}
 }
+
+func TestRuntimeQueueResumesNativeEdits(t *testing.T) {
+	for _, host := range []agenthook.Host{agenthook.Codex, agenthook.Claude} {
+		t.Run(string(host), func(t *testing.T) {
+			cfg, root := releaseFixture(t)
+			cfg.Agent.DefaultMode = review.NonBlocking
+			cfg.DataDir = filepath.Join(t.TempDir(), "data")
+			if err := os.MkdirAll(filepath.Join(cfg.DataDir, "snapshots"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ops, closeRuntime := reviewOperations(cfg)
+			t.Cleanup(closeRuntime)
+			broker, err := review.OpenService(cfg.DataDir, ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = broker.Close() })
+			serveAgent(t, cfg.Agent.Socket, broker.AgentAPI().ServeHTTP)
+			first := codexEdit(t, root, agenthook.PreToolUse, "*** Begin Patch\n*** Update File: a.txt\n@@\n-old a\n+new a\n*** End Patch")
+			second := codexEdit(t, root, agenthook.PreToolUse, "*** Begin Patch\n*** Update File: b.txt\n@@\n-old b\n+new b\n*** End Patch")
+			second.ToolUseID = "tool-two"
+			if host == agenthook.Claude {
+				first.Host, first.ToolName = host, "Write"
+				first.ToolInput = json.RawMessage(`{"file_path":"a.txt","content":"new a\n"}`)
+				second.Host, second.ToolName = host, "Write"
+				second.ToolInput = json.RawMessage(`{"file_path":"b.txt","content":"new b\n"}`)
+			}
+			token, err := sessionToken(cfg, first, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := newAgentClient(cfg.Agent.Socket, token)
+			if err := registerHook(t.Context(), client, first, root); err != nil {
+				t.Fatal(err)
+			}
+			var queue review.EditQueue
+			if err := client.send(t.Context(), "queue/hold", struct{}{}, &queue); err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range []agenthook.Event{first, second} {
+				var output, diagnostics strings.Builder
+				if err := runHook(t.Context(), cfg, event, &output, &diagnostics); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(output.String(), `"permissionDecision":"deny"`) || !strings.Contains(output.String(), "off disk") {
+					t.Fatalf("expected a queued acknowledgement: %s", output.String())
+				}
+				if _, err := os.Stat(filepath.Join(cfg.DataDir, "released", event.EditKey())); !os.IsNotExist(err) {
+					t.Fatalf("queued edit created a native release receipt: %v", err)
+				}
+			}
+			for _, name := range []string{"a", "b"} {
+				if content, err := os.ReadFile(filepath.Join(root, name+".txt")); err != nil || string(content) != "old "+name+"\n" {
+					t.Fatalf("held file changed before resume: %q, %v", content, err)
+				}
+			}
+			var verdict review.Verdict
+			if err := client.held().send(t.Context(), "queue/resume", struct{}{}, &verdict); err != nil || verdict.Status != review.Applied || verdict.Released || verdict.ID != queue.ID {
+				t.Fatalf("resume: %+v, %v", verdict, err)
+			}
+			for _, name := range []string{"a", "b"} {
+				if content, err := os.ReadFile(filepath.Join(root, name+".txt")); err != nil || string(content) != "new "+name+"\n" {
+					t.Fatalf("queued file did not apply: %q, %v", content, err)
+				}
+			}
+		})
+	}
+}
+
+func TestQueueResumePrintsApplicationRecoveryDiagnostic(t *testing.T) {
+	chdirTemp(t)
+	serveAgent(t, "sockets/agent.sock", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/v1/queue/resume" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(review.Verdict{ID: "review1", Status: review.ApplyFailed,
+			Reason: "original retained in staging directory .reviewhatch-apply-fixture"})
+	})
+	var output strings.Builder
+	err := resumeEditQueue(t.Context(), newAgentClient("sockets/agent.sock", "token"), &output)
+	if err == nil || !strings.Contains(output.String(), ".reviewhatch-apply-fixture") {
+		t.Fatalf("recovery diagnostic: %q; error %v", output.String(), err)
+	}
+}

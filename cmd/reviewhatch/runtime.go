@@ -184,6 +184,7 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		CaptureDeferredEdit: runtime.captureDeferredEdit,
 		CheckTurn:           runtime.checkTurn,
 		Baseline:            runtime.baseline,
+		ApplyHeldEdit:       runtime.applyHeldEdit,
 		Render: func(session review.Session, item review.Review, delivery review.Delivery) (string, error) {
 			return renderFeedback(cfg.PromptsDir, session, item, delivery)
 		},
@@ -345,6 +346,19 @@ func (r reviewRuntime) baseline(session review.Session, item review.Review) erro
 		return err
 	}
 	return reviewtools.CheckBaseline(revision)
+}
+
+func (r reviewRuntime) applyHeldEdit(ctx context.Context, session review.Session, item review.Review) (review.Application, error) {
+	revision, err := toRevision(r.cfg, session, item)
+	if err != nil {
+		return review.Application{}, err
+	}
+	applied, err := reviewtools.ApplyHeld(ctx, revision)
+	report := review.Application{Files: make([]review.FileApplication, 0, len(applied))}
+	for i, landed := range applied {
+		report.Files = append(report.Files, review.FileApplication{Path: item.Files[i].Path, Applied: landed})
+	}
+	return report, err
 }
 
 func (r reviewRuntime) hasLanguageServer(session review.Session, item review.Review, path string) bool {

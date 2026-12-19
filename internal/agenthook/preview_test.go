@@ -60,8 +60,8 @@ func TestClaudeNotebookEditIsDeniedUnlessIgnored(t *testing.T) {
 	if reason, ok := PreviewFailureReason(err); !ok || files != nil || !strings.Contains(reason, "Write tool") {
 		t.Fatalf("NotebookEdit preview = %+v, %v", files, err)
 	}
-	ignored, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "book.ipynb" })
-	if err != nil || ignored != nil {
+	ignored, omitted, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "book.ipynb" })
+	if err != nil || ignored != nil || !omitted {
 		t.Fatalf("ignored notebook = %+v, %v", ignored, err)
 	}
 	assertFile(t, root, "book.ipynb", new(`{"cells":[]}`))
@@ -300,10 +300,10 @@ func TestPatchShowsReviewedContentMovedIntoAnIgnoredPath(t *testing.T) {
 	writeBaseline(t, root, "source.txt", "old\n")
 	patch := "*** Begin Patch\n*** Update File: source.txt\n*** Move to: ignored.txt\n@@\n-old\n+new\n*** End Patch"
 	event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": patch})
-	files, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "ignored.txt" })
+	files, omitted, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "ignored.txt" })
 	want := []File{{Path: "source.txt", Before: new("old\n")}, {Path: "ignored.txt", After: new("new\n")}}
-	if err != nil || !reflect.DeepEqual(files, want) {
-		t.Fatalf("move into ignored path = %+v, %v", files, err)
+	if err != nil || omitted || !reflect.DeepEqual(files, want) {
+		t.Fatalf("move into ignored path = %+v, omitted %t, error %v", files, omitted, err)
 	}
 }
 
@@ -367,5 +367,17 @@ func assertFile(t *testing.T, root, name string, want *string) {
 	}
 	if err != nil || string(actual) != *want {
 		t.Fatalf("%s got %q, %v; want %q", name, actual, err, *want)
+	}
+}
+
+func TestPatchReportsRemovalOmittedWhenMovingOutOfAnIgnoredPath(t *testing.T) {
+	root := t.TempDir()
+	writeBaseline(t, root, "ignored.txt", "old\n")
+	patch := "*** Begin Patch\n*** Update File: ignored.txt\n*** Move to: reviewed.txt\n@@\n-old\n+new\n*** End Patch"
+	event := previewEvent(t, Codex, "apply_patch", root, map[string]any{"command": patch})
+	files, omitted, err := event.PrepareFiltered(root, func(string) error { return nil }, func(path string) bool { return filepath.Base(path) == "ignored.txt" })
+	want := []File{{Path: "reviewed.txt", After: new("new\n")}}
+	if err != nil || !omitted || !reflect.DeepEqual(files, want) {
+		t.Fatalf("move out of ignored path = %+v, omitted %t, error %v", files, omitted, err)
 	}
 }

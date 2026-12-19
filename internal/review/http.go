@@ -236,6 +236,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) AgentAPI() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /agent/v1/queue/{action}", s.agentOnly(s.editQueueRequest))
 	mux.HandleFunc("POST /reviewer/v1/verdict", func(w http.ResponseWriter, r *http.Request) {
 		var input ReviewerVerdictInput
 		if decode(w, r, &input) {
@@ -466,6 +467,7 @@ func reply(w http.ResponseWriter, value any, err error) {
 	if err != nil {
 		status, message := http.StatusInternalServerError, "ReviewHatch could not complete the request."
 		inputError, localInput := errors.AsType[LocalChangeInputError](err)
+		queueError, queueConflict := errors.AsType[editQueueError](err)
 		switch {
 		case unavailable(err):
 			status, message = http.StatusServiceUnavailable, "ReviewHatch is temporarily unavailable, for example while restarting. Retry the request."
@@ -478,6 +480,8 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusForbidden, ErrForbidden.Error()
 		case errors.Is(err, ErrNotFound):
 			status, message = http.StatusNotFound, ErrNotFound.Error()
+		case queueConflict:
+			status, message = http.StatusConflict, queueError.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
 		case errors.Is(err, errAgentReviewPending):

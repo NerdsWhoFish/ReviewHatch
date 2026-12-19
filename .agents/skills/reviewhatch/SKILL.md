@@ -1,6 +1,6 @@
 ---
 name: reviewhatch
-description: Use ReviewHatch to describe the current work, send native agent questions, publish a live Codex checklist, queue inline agent notes, or work through lint and review feedback on a proposed edit.
+description: Use ReviewHatch to describe work, send native agent questions, publish a Codex checklist, queue edits and notes, or respond to review feedback.
 ---
 
 # ReviewHatch
@@ -24,6 +24,17 @@ Run it from the originating session's trusted directory. Codex uses `CODEX_THREA
 - In a Codex thread with the integration enabled, call `request_user_input` when you need the answer before proceeding, or `request_user_input_async` when you can keep working. Both tools show the question in the originating session's Inbox. Give each question a clear prompt and concise choices. The async question can be answered after the turn ends. Send sensitive questions through Codex's native secret input.
 - Publish a short checklist through Codex's native `update_plan` tool. Each call replaces the list in the Inbox. Mark the current step in progress, update the checklist as work changes, and mark verified work complete.
 - Questions and checklists require the corresponding Codex hooks. Default-mode questions may need `features.default_mode_request_user_input`, and checklists may need `tools.update_plan.enabled`. Codex reads those settings when it opens the thread. Check the integration guide if the tool is unavailable.
+
+## Hold edits for one review
+
+Use a queue when related edits in different files should pass checks and review together, such as an implementation and its tests.
+
+1. Run `reviewhatch queue hold` in the originating Codex or Claude Code session.
+2. Propose the edits with the usual native tools. Each queued proposal returns promptly and stays off disk. Build each edit against the live files in the same trusted project and combine multiple changes to the same file into one native edit.
+3. Run `reviewhatch queue status` to check the batch or `reviewhatch queue cancel` to discard it. Unused queues expire without applying edits.
+4. Run `reviewhatch queue resume` to send the combined diff through lint, language-server checks, and enabled agent reviewers. In blocking mode the batch then waits for your human reviewer's decision. The broker applies the approved batch only while the live baseline still matches.
+
+Codex uses `CODEX_THREAD_ID`. In Claude Code, use `reviewhatch queue hold --host claude --session <native-session-id>` and pass the same arguments to the other queue commands.
 
 ## Explain a change before review
 
@@ -50,7 +61,7 @@ When the human asks to review everything before pushing or opening a pull reques
 
 ## Respond to the review
 
-- The native edit may wait for lint and a human decision. Follow the tool's verdict. Approval releases the held edit. In non-blocking mode, a successful required lint check releases the edit and a reviewer can leave feedback later.
+- Native edits pass lint, language-server checks, and enabled agent review before release. Blocking mode then waits for human approval. Follow the tool's verdict and treat any queued edit as absent from disk until its batch has applied.
 - Fix blocking findings or address the reviewer's comments, then submit a fresh edit. Refresh your understanding of the files if the baseline changed while you waited. Agent notes are visible to the reviewer, and verdict feedback carries reviewer comments and lint findings.
 
 See the [agent integration guide](https://github.com/NerdsWhoFish/ReviewHatch/blob/main/docs/agents.md) for hook configuration, command examples, and the local integration contract.

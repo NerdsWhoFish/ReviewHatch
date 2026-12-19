@@ -93,11 +93,10 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 		}
 		return hookResponse{}, hookFailure("ReviewHatch could not authorize the working directory. Check the trusted project configuration.")
 	}
-	var prepared []agenthook.File
-	var scope string
+	var prepared nativeEditPreview
 	if event.Name == agenthook.PreToolUse && event.IsEdit() {
-		prepared, scope, err = previewEdit(cfg, event, root)
-		if err != nil || len(prepared) == 0 {
+		prepared, err = previewEdit(cfg, event, root)
+		if err != nil || len(prepared.files) == 0 {
 			return hookResponse{}, err
 		}
 	}
@@ -144,7 +143,7 @@ func handleHook(ctx context.Context, cfg config.Config, event agenthook.Event) (
 		}
 		switch event.Name {
 		case agenthook.PreToolUse:
-			return prepareEdit(ctx, cfg, event, root, response, prepared, scope)
+			return prepareEdit(ctx, cfg, event, root, response, prepared)
 		case agenthook.PostToolUse, agenthook.PostToolUseFailure:
 			if err := finishEdit(ctx, cfg, event, root, response.client); err != nil {
 				return response, err

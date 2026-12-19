@@ -42,6 +42,7 @@ type Session struct {
 	Credential       string           `json:"credential,omitempty"`
 	Tasks            []Task           `json:"tasks,omitempty"`
 	AgentReviewers   []ReviewerOption `json:"agentReviewers,omitempty"`
+	EditQueue        *EditQueue       `json:"editQueue,omitempty"`
 }
 
 func (s Session) public() Session {
@@ -185,6 +186,7 @@ type Proposal struct {
 	ReserveFeedback bool         `json:"reserveFeedback,omitempty"`
 	DeferLint       bool         `json:"deferLint,omitempty"`
 	NativeTurnID    string       `json:"nativeTurnId,omitempty"`
+	NativePartial   bool         `json:"nativePartial,omitempty"`
 	RequestID       string       `json:"requestId"`
 	Title           string       `json:"title"`
 	Subagent        string       `json:"subagent,omitempty"`
@@ -198,6 +200,8 @@ type Proposal struct {
 	Comments        []Comment    `json:"comments,omitempty"`
 	LocalChange     *LocalChange `json:"-"`
 	nativeMembers   []nativeProposalMember
+	heldMembers     []nativeProposalMember
+	fromEditQueue   bool
 }
 
 type Decision struct {
@@ -213,6 +217,18 @@ type Verdict struct {
 	Released    bool   `json:"released"`
 	FeedbackID  string `json:"feedbackId,omitempty"`
 	ApplyMember string `json:"applyMember,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Queued      bool   `json:"queued,omitempty"`
+	QueuedEdits int    `json:"queuedEdits,omitempty"`
+}
+
+type EditQueue struct {
+	ID        string    `json:"id"`
+	Status    string    `json:"status"`
+	Edits     int       `json:"edits"`
+	Files     int       `json:"files"`
+	Paths     []string  `json:"paths,omitempty"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type Delivery struct {

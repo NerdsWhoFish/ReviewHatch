@@ -41,6 +41,9 @@ func (s *Service) Submit(ctx context.Context, session Session, proposal Proposal
 	if proposal.Subagent != "" {
 		proposal.Subagent, _ = NormalizeSessionName(proposal.Subagent)
 	}
+	if verdict, err := s.collectQueuedEdit(ctx, session, proposal); err != nil || verdict.Queued {
+		return verdict, err
+	}
 	return s.submitNativeEdit(ctx, session, proposal)
 }
 
@@ -150,6 +153,12 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if p.queuedReviewID != "" && (current.Credential != session.Credential || !s.sessionAuthorized(current)) {
 			return ErrForbidden
 		}
+		if p.fromEditQueue {
+			queue, err := get[storedEditQueue](tx, editQueues, s.sessionThreadKey(current))
+			if err != nil || queue.ID != p.queuedReviewID || queue.Status != queueResuming {
+				return errEditQueueClosed
+			}
+		}
 		group, err := s.threadSessions(tx, current)
 		if err != nil {
 			return err
@@ -158,7 +167,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 		if id == "" {
 			id = rand.Text()
 		}
-		item = storedReview{Review: Review{
+		item = storedReview{QueueOwned: p.fromEditQueue, Review: Review{
 			Summary: Summary{ID: id, SessionID: current.ID, Revision: revision, Title: p.Title,
 				Subagent: p.Subagent, Kind: p.Kind, Status: Linting, Mode: threadMode(group)},
 			Files: p.Files, Markdown: p.Markdown, Scope: p.Scope, Annotations: []Annotation{}, Findings: []Finding{},
@@ -191,8 +200,12 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 				return err
 			}
 		}
-		if len(p.nativeMembers) != 0 {
-			batchAttached, batchInvalid, err := attachNativeBatchNotes(tx, &item.Review, p)
+		noteMembers := p.nativeMembers
+		if p.fromEditQueue {
+			noteMembers = p.heldMembers
+		}
+		if len(noteMembers) != 0 {
+			batchAttached, batchInvalid, err := attachBatchNotes(tx, &item.Review, noteMembers)
 			if err != nil {
 				return err
 			}
@@ -230,7 +243,7 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 	if err == nil && carriedNotes > 0 {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Int("reviewhatch.retry_notes.attached", carriedNotes))
 	}
-	if err == nil && isNew && (p.NoteKey != "" || len(p.nativeMembers) != 0) {
+	if err == nil && isNew && (p.NoteKey != "" || len(p.nativeMembers) != 0 || len(p.heldMembers) != 0) {
 		trace.SpanFromContext(ctx).SetAttributes(
 			attribute.Int("reviewhatch.queued_notes.attached", queuedAttached),
 			attribute.Int("reviewhatch.queued_notes.invalid_anchors", queuedInvalid),
@@ -673,6 +686,10 @@ func (s *Service) ReportApply(session Session, id, revision string, applied bool
 }
 
 func (s *Service) reportApplication(ctx context.Context, session Session, id, revision string, applied bool, details Application) error {
+	return s.recordApplication(ctx, session, id, revision, applied, details, false, "")
+}
+
+func (s *Service) recordApplication(ctx context.Context, session Session, id, revision string, applied bool, details Application, queueOwned bool, reason string) error {
 	ctx, span := s.ops.Tracer.Start(ctx, "review.edit.report_application")
 	defer span.End()
 	span.SetAttributes(attribute.Bool("reviewhatch.edit.applied", applied),
@@ -683,7 +700,7 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 		if err != nil {
 			return err
 		}
-		if item.SessionID != session.ID {
+		if item.SessionID != session.ID || item.QueueOwned != queueOwned {
 			return ErrForbidden
 		}
 		status := ApplyFailed
@@ -724,6 +741,9 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 			markAgentReviewReady(&item)
 		}
 		item.Status, item.Handoff = status, ""
+		if queueOwned {
+			item.Reason = reason
+		}
 		return saveReview(tx, item)
 	})
 	recordChangeOutcome(span, err == nil, err)
@@ -798,10 +818,13 @@ func (s *Service) Annotate(session Session, id, revision string, comments []Comm
 	return err
 }
 
-const maxReviewAnnotations = 2000
+const (
+	maxReviewAnnotations = 2000
+	maxReviewComments    = 200
+)
 
 func addAnnotations(item *Review, author string, comments []Comment) error {
-	if len(comments) > 200 || len(item.Annotations)+len(comments) > maxReviewAnnotations {
+	if len(comments) > maxReviewComments || len(item.Annotations)+len(comments) > maxReviewAnnotations {
 		return ErrInvalid
 	}
 	for _, comment := range comments {

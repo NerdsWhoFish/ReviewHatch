@@ -58,6 +58,7 @@ type Operations struct {
 	CaptureDeferredEdit  func(context.Context, Session, Review) error
 	CheckTurn            func(context.Context, Session, map[string][]string) ([]Finding, error)
 	Baseline             func(Session, Review) error
+	ApplyHeldEdit        func(context.Context, Session, Review) (Application, error)
 	Render               func(Session, Review, Delivery) (string, error)
 	HasLanguageServer    func(Session, Review, string) bool
 	NavigationLimited    func(Review) bool
@@ -87,6 +88,7 @@ type storedReview struct {
 	LintDeferred  bool                `json:"lintDeferred,omitempty"`
 	ReviewerBatch *reviewerBatch      `json:"reviewerBatch,omitempty"`
 	ApplyMembers  []nativeApplyMember `json:"applyMembers,omitempty"`
+	QueueOwned    bool                `json:"queueOwned,omitempty"`
 }
 
 type Service struct {
@@ -115,6 +117,7 @@ type Service struct {
 	nativeBatchMu     sync.Mutex
 	nativeEditBatches map[nativeEditBatchKey]*nativeEditBatch
 	nativeQueuedEdits map[string]Review
+	editQueueCancels  map[string]context.CancelFunc
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -154,6 +157,7 @@ func OpenService(directory string, ops Operations) (*Service, error) {
 	s.reviewContext, s.reviewCancel = context.WithCancel(context.Background())
 	s.prAnalyzing = make(map[string]bool)
 	s.changeAnalyzing = make(map[string]bool)
+	s.editQueueCancels = make(map[string]context.CancelFunc)
 	s.startReviewerWork()
 	return s, nil
 }
@@ -201,6 +205,9 @@ func eachActiveReview(tx *bolt.Tx, visit func(storedReview) error) error {
 
 func (s *Service) recover() error {
 	return s.db.Update(func(tx *bolt.Tx) error {
+		if _, err := pruneEditQueues(tx, time.Now(), true); err != nil {
+			return err
+		}
 		if err := recoverAgentReviews(tx); err != nil {
 			return err
 		}
@@ -527,6 +534,7 @@ func proposalDigest(value Proposal) string {
 	value.Subagent = ""
 	value.NoteKey = ""
 	value.NativeTurnID = ""
+	value.NativePartial = false
 	value.ReserveFeedback = false
 	data, _ := json.Marshal(value)
 	return tokenDigest(string(data))

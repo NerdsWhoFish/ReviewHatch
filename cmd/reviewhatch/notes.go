@@ -55,16 +55,16 @@ func queueAgentNote(ctx context.Context, cmd *urfavecli.Command) error {
 	}
 	input, _ := json.Marshal(map[string]string{"command": patch})
 	event := agenthook.Event{Host: agenthook.Codex, Name: agenthook.PreToolUse, ToolName: "apply_patch", CWD: cwd, ToolInput: input}
-	files, scope, err := prepareHookFiles(cfg, event, root)
+	prepared, err := prepareHookFiles(cfg, event, root)
 	if err != nil {
 		return fmt.Errorf("preview patch for queued note: %w", err)
 	}
-	preview := review.Review{Summary: review.Summary{Kind: "edit"}, Files: make([]review.File, 0, len(files))}
-	for _, file := range files {
+	preview := review.Review{Summary: review.Summary{Kind: "edit"}, Files: make([]review.File, 0, len(prepared.files))}
+	for _, file := range prepared.files {
 		preview.Files = append(preview.Files, review.File(file))
 	}
 	if note.Path != "" && !review.ValidComment(preview, note) {
-		targetRoot, err := reviewScopeRoot(root, scope)
+		targetRoot, err := reviewScopeRoot(root, prepared.scope)
 		if err != nil {
 			return err
 		}
@@ -84,7 +84,7 @@ func queueAgentNote(ctx context.Context, cmd *urfavecli.Command) error {
 	if err != nil {
 		return err
 	}
-	queued := review.QueuedNote{PatchKey: event.PatchNoteKey(scope, files), Comment: note}
+	queued := review.QueuedNote{PatchKey: event.PatchNoteKey(prepared.scope, prepared.files), Comment: note}
 	if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, "notes", queued, nil); err != nil {
 		return err
 	}

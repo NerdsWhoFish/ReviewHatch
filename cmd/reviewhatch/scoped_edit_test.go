@@ -47,12 +47,12 @@ func TestCrossDirectoryEditStaysWithNativeSession(t *testing.T) {
 	}
 	event := agenthook.Event{Host: agenthook.Codex, Name: agenthook.PreToolUse,
 		SessionID: "native-fixture", CWD: workspace, ToolName: "apply_patch", ToolInput: input}
-	prepared, scope, err := prepareHookFiles(cfg, event, workspace)
-	if err != nil || scope != homeScope || len(prepared) != 2 {
-		t.Fatalf("cross-directory patch: %d files, scope %q, error %v", len(prepared), scope, err)
+	prepared, err := prepareHookFiles(cfg, event, workspace)
+	if err != nil || prepared.scope != homeScope || len(prepared.files) != 2 || prepared.partial {
+		t.Fatalf("cross-directory patch: %+v, error %v", prepared, err)
 	}
-	proposal := review.Proposal{Title: "Edit config and Brewfile", RequestID: "edit-1", Kind: "edit", Scope: scope}
-	for _, file := range prepared {
+	proposal := review.Proposal{Title: "Edit config and Brewfile", RequestID: "edit-1", Kind: "edit", Scope: prepared.scope}
+	for _, file := range prepared.files {
 		proposal.Files = append(proposal.Files, review.File(file))
 	}
 	ops, closeNavigation := reviewOperations(cfg)
