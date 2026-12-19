@@ -46,7 +46,8 @@ func TestNativeLanguageServers(t *testing.T) {
 	const goBefore = "package review\nfunc value() int { return 1 }\nvar Use = value()\nvar selected Target\nvar _ Interface = Target{}\n"
 	writeFixture(t, root, "main.go", goBefore)
 	writeFixture(t, root, "types.go", "package review\ntype Interface interface{ Run() }\ntype Target struct{}\nfunc (Target) Run() {}\n")
-	writeFixture(t, root, "main.tf", "locals { n = 1 }\noutput \"n\" { value = local.n }\n")
+	const tofuBefore = "locals { n = 1 }\noutput \"n\" { value = local.n }\n"
+	writeFixture(t, root, "main.tf", tofuBefore)
 	snapshot, err := Capture(Revision{Root: root, Files: []File{{Path: "main.go", Before: new(goBefore), After: new(strings.Replace(goBefore, "return 1", "return 2", 1))}}})
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +81,35 @@ func TestNativeLanguageServers(t *testing.T) {
 			}
 		})
 	}
+	t.Run("diagnostics", func(t *testing.T) {
+		const brokenGo = "package review\nvar _ int = \"wrong type\"\n"
+		const brokenTofu = "locals { n = }\n"
+		broken, err := Capture(Revision{Root: root, Files: []File{
+			{Path: "main.go", Before: new(goBefore), After: new(brokenGo)},
+			{Path: "main.tf", Before: new(tofuBefore), After: new(brokenTofu)},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = broken.Close() })
+		findings, err := navigator.CheckProject(t.Context(), broken, []string{"main.go"}, root, "", profiles)
+		if err != nil || len(findings) == 0 || !findings[0].Blocking {
+			t.Fatalf("gopls type error = %+v, %v", findings, err)
+		}
+		findings, err = navigator.CheckProject(t.Context(), broken, []string{"main.tf"}, root, "", profiles)
+		if err != nil || len(findings) == 0 || !findings[0].Blocking {
+			t.Fatalf("tofu-ls syntax error = %+v, %v", findings, err)
+		}
+		findings, err = navigator.CheckProject(t.Context(), snapshot, []string{"main.go", "main.tf"}, root, "", profiles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, finding := range findings {
+			if finding.Blocking {
+				t.Errorf("valid project diagnostic = %+v", finding)
+			}
+		}
+	})
 }
 
 func TestNavigationOnFrozenRevision(t *testing.T) {
@@ -295,7 +325,22 @@ func TestLSPFixtureProcess(t *testing.T) {
 	}
 	input := bufio.NewReader(os.Stdin)
 	instance := rand.Text()
-	var document struct{ URI, Text string }
+	type fixtureDocument struct {
+		URI, Text string
+		Version   int
+	}
+	var document fixtureDocument
+	diagnostics := func() []map[string]any {
+		items := []map[string]any{}
+		if document.Text == "proposed failure\n" {
+			position := map[string]int{"line": 0, "character": 2}
+			items = append(items, map[string]any{
+				"range": map[string]any{"start": position, "end": position},
+				"code":  17, "severity": 1, "message": "frozen proposal has an error",
+			})
+		}
+		return items
+	}
 	write := func(payload map[string]any) {
 		payload["jsonrpc"] = "2.0"
 		data, err := json.Marshal(payload)
@@ -321,16 +366,37 @@ func TestLSPFixtureProcess(t *testing.T) {
 					"codeActionProvider": map[string]bool{"resolveProvider": true}, "renameProvider": true,
 				}
 			}
+			if variant == "lsp-fixture-diagnostic-pull" || variant == "lsp-fixture-diagnostic-invalid-pull" {
+				capabilities["diagnosticProvider"] = map[string]bool{"interFileDependencies": false, "workspaceDiagnostics": false}
+			}
 			result = map[string]any{"capabilities": capabilities}
 		case "textDocument/didOpen":
 			var params struct {
-				TextDocument struct{ URI, Text string }
+				TextDocument fixtureDocument
 			}
 			if err := json.Unmarshal(message.Params, &params); err != nil {
 				os.Exit(3)
 			}
 			document = params.TextDocument
+			if variant == "lsp-fixture-diagnostic-push" {
+				for _, publication := range []map[string]any{
+					{"uri": document.URI + ".other", "version": document.Version, "diagnostics": diagnostics()},
+					{"uri": document.URI, "version": document.Version - 1, "diagnostics": diagnostics()},
+					{"uri": document.URI, "version": document.Version, "diagnostics": diagnostics()},
+				} {
+					write(map[string]any{"method": "textDocument/publishDiagnostics", "params": publication})
+				}
+			}
 			continue
+		case "textDocument/diagnostic":
+			switch variant {
+			case "lsp-fixture-diagnostic-pull":
+				result = map[string]any{"kind": "full", "items": diagnostics()}
+			case "lsp-fixture-diagnostic-invalid-pull":
+				result = map[string]any{"kind": "unchanged"}
+			default:
+				os.Exit(6)
+			}
 		case "textDocument/definition":
 			if document.Text != "😀before\n" || !bytes.Contains(message.Params, []byte(`"character":2`)) {
 				os.Exit(4)

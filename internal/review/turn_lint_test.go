@@ -6,9 +6,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	bolt "go.etcd.io/bbolt"
 )
 
-func TestTurnLintChecksThreadWorkspacesAfterApplyAndRestart(t *testing.T) {
+func TestLegacyTurnLintChecksThreadWorkspacesAfterApplyAndRestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	firstRoot, secondRoot := t.TempDir(), t.TempDir()
 	checked := make(map[string]map[string][]string)
@@ -53,7 +55,16 @@ func TestTurnLintChecksThreadWorkspacesAfterApplyAndRestart(t *testing.T) {
 		t.Helper()
 		proposal := p
 		proposal.RequestID = id
-		verdict, err := s.Submit(t.Context(), agent, proposal)
+		item, _, err := s.begin(t.Context(), agent, proposal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item.Status, item.LintDeferred = Released, true
+		item.CheckStage = ""
+		if err := s.db.Update(func(tx *bolt.Tx) error { return saveReview(tx, item) }); err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := s.handoff(t.Context(), agent, item.Review, false)
 		if err != nil || !verdict.Released {
 			t.Fatalf("deferred edit did not release: %+v, %v", verdict, err)
 		}

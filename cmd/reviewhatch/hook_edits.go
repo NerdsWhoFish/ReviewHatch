@@ -35,10 +35,10 @@ func previewEdit(cfg config.Config, event agenthook.Event, root string) ([]agent
 func prepareEdit(ctx context.Context, cfg config.Config, event agenthook.Event, root string, response hookResponse, prepared []agenthook.File, scope string) (hookResponse, error) {
 	payload := sha256.Sum256(event.ToolInput)
 	edit := review.Proposal{RequestID: event.EditKey(), Kind: "edit", Title: editTitle(prepared), PayloadDigest: hex.EncodeToString(payload[:]), Scope: scope, ReserveFeedback: true,
-		DeferLint: true,
-		NoteKey:   event.PatchNoteKey(scope, prepared),
-		Subagent:  subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
-		Files:     make([]review.File, 0, len(prepared))}
+		NativeTurnID: event.TurnID,
+		NoteKey:      event.PatchNoteKey(scope, prepared),
+		Subagent:     subagentLabel(ctx, cfg.Agent.CodexSocket, root, event),
+		Files:        make([]review.File, 0, len(prepared))}
 	for _, file := range prepared {
 		edit.Files = append(edit.Files, review.File(file))
 	}
@@ -114,7 +114,7 @@ func finishEdit(ctx context.Context, cfg config.Config, event agenthook.Event, r
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return err
 	}
-	report := applicationReport{Revision: receipt.Verdict.Revision}
+	report := applicationReport{Revision: receipt.Verdict.Revision, ApplyMember: receipt.Verdict.ApplyMember}
 	if targetRoot, err := reviewScopeRoot(root, receipt.Scope); err == nil {
 		report.Files = releaseMatches(targetRoot, receipt.Targets)
 	}
@@ -143,6 +143,7 @@ type applicationReport struct {
 	Applied      bool          `json:"applied"`
 	Files        []appliedFile `json:"files,omitempty"`
 	InputChanged bool          `json:"inputChanged,omitempty"`
+	ApplyMember  string        `json:"applyMember,omitempty"`
 }
 
 func releaseMatches(directory string, targets map[string]string) []appliedFile {
@@ -165,7 +166,7 @@ func reportFileApplication(ctx context.Context, client agentClient, verdict revi
 		return errors.New("invalid released review ID")
 	}
 	err := client.send(ctx, "reviews/"+verdict.ID+"/applied", report, nil)
-	if errors.Is(err, agentStatus(http.StatusBadRequest)) && (len(report.Files) != 0 || report.InputChanged) {
+	if report.ApplyMember == "" && errors.Is(err, agentStatus(http.StatusBadRequest)) && (len(report.Files) != 0 || report.InputChanged) {
 		return reportApplication(ctx, client, verdict, report.Applied)
 	}
 	return err
@@ -198,7 +199,8 @@ func reportApplication(ctx context.Context, client agentClient, verdict review.V
 		return errors.New("invalid released review ID")
 	}
 	return client.send(ctx, "reviews/"+verdict.ID+"/applied", struct {
-		Revision string `json:"revision"`
-		Applied  bool   `json:"applied"`
-	}{verdict.Revision, applied}, nil)
+		Revision    string `json:"revision"`
+		Applied     bool   `json:"applied"`
+		ApplyMember string `json:"applyMember,omitempty"`
+	}{verdict.Revision, applied, verdict.ApplyMember}, nil)
 }

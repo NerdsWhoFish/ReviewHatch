@@ -180,6 +180,7 @@ func reviewOperations(cfg config.Config) (review.Operations, func()) {
 		},
 		ReviewPathsAllowed:  runtime.reviewPathsAllowed,
 		Check:               runtime.check,
+		CheckLSP:            runtime.checkEditLSP,
 		CaptureDeferredEdit: runtime.captureDeferredEdit,
 		CheckTurn:           runtime.checkTurn,
 		Baseline:            runtime.baseline,
@@ -473,6 +474,8 @@ func renderFeedback(dir string, session review.Session, item review.Review, deli
 	case delivery.Event == review.EditQuestionEvent:
 		vars.Message = "The reviewer asked a question about this edit. Answer in this session. Wait for a separate review decision before trying to apply the edit."
 		event, requireMessage = prompts.ReviewFeedback, true
+	case delivery.Event == review.LSPCheckEvent:
+		event, requireMessage = prompts.LintIssue, true
 	case delivery.Event == review.LocalChangeQuestionEvent:
 		vars.Message = "The reviewer asked a question about the full local change. Answer in this session and wait for a separate decision before publishing."
 		event, requireMessage = prompts.ReviewFeedback, true

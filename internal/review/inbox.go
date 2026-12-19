@@ -105,6 +105,7 @@ func (s *Service) Inbox() (Inbox, error) {
 	var withActivity map[string]bool
 	var membership map[string]inboxMembership
 	tasks := s.tasks.forInbox()
+	queued := s.queuedNativeSummaries()
 	pullRequests := make(map[string][]prInboxItem)
 	project := func(item Summary) Summary {
 		if member, ok := membership[item.SessionID]; ok {
@@ -142,9 +143,16 @@ func (s *Service) Inbox() (Inbox, error) {
 				view.SessionAliases[id] = member.primary
 			}
 		}
+		for _, item := range queued {
+			if tx.Bucket(reviewSummaries).Get([]byte(item.ID)) == nil && membership[item.SessionID].primary != "" {
+				summary := project(item)
+				withActivity[summary.SessionID] = true
+				view.Reviews = append(view.Reviews, summary)
+			}
+		}
 		return each(tx, reviewSummaries, func(item reviewIndex) error {
 			pr := item.PullRequest
-			if item.Status == Linting || !s.prReviewAllowed(Review{PullRequest: pr}) {
+			if (item.Status == Linting && item.CheckStage == "") || !s.prReviewAllowed(Review{PullRequest: pr}) {
 				return nil
 			}
 			thread := membership[item.SessionID].thread
@@ -160,7 +168,7 @@ func (s *Service) Inbox() (Inbox, error) {
 				}
 				return nil
 			}
-			if activeInInbox(summary.Status) || slices.ContainsFunc(summary.AgentReviews, ReviewerResult.pending) ||
+			if summary.CheckStage != "" || activeInInbox(summary.Status) || slices.ContainsFunc(summary.AgentReviews, ReviewerResult.pending) ||
 				(!hidden[summary.SessionID] && s.recentLimit > 0) {
 				view.Reviews = append(view.Reviews, summary)
 			}
@@ -187,7 +195,7 @@ func (s *Service) Inbox() (Inbox, error) {
 	})
 	recent := make(map[string]int, len(view.Sessions))
 	view.Reviews = slices.DeleteFunc(view.Reviews, func(item Summary) bool {
-		if activeInInbox(item.Status) || slices.ContainsFunc(item.AgentReviews, ReviewerResult.pending) {
+		if item.CheckStage != "" || activeInInbox(item.Status) || slices.ContainsFunc(item.AgentReviews, ReviewerResult.pending) {
 			return false
 		}
 		recent[item.SessionID]++

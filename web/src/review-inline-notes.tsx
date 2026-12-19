@@ -145,11 +145,12 @@ export function InlineNotes({ notes, annotations, before, after }: {
   )
 }
 
-export function CommentEditor({ editor, field, alternate, notice, onChange, onAlternate, onSubmit, onCancel }: {
+export function CommentEditor({ editor, field, alternate, notice, saving, onChange, onAlternate, onSubmit, onCancel }: {
   editor: Editor
   field: RefObject<HTMLTextAreaElement | null>
   alternate?: Location
   notice: string
+  saving?: boolean
   onChange: (patch: Partial<Editor>) => void
   onAlternate: (target: Location) => void
   onSubmit: (event: React.SubmitEvent<HTMLFormElement>) => void
@@ -168,21 +169,22 @@ export function CommentEditor({ editor, field, alternate, notice, onChange, onAl
         </span>}
       </div>
       {notice && <p className="notice" role="alert">{notice}</p>}
-      <textarea id="review-note" ref={field} rows={3} required value={editor.body}
+      <textarea id="review-note" ref={field} rows={3} required readOnly={saving} value={editor.body}
         aria-describedby={target ? 'comment-composer-anchor' : undefined}
         onChange={event => onChange({ body: event.target.value })} />
       {editor.pickingEnd && <small className="comment-composer-status" role="status">Choose another line number on this side.</small>}
       <div className="comment-composer-footer">
         {target && <div className="comment-composer-tools">
           <button type="button" className="quiet-button" aria-pressed={Boolean(editor.pickingEnd)}
+            disabled={saving}
             onClick={() => onChange({ pickingEnd: !editor.pickingEnd })}>{hasRange ? 'Change end line' : 'Select end line'}</button>
-          {alternate && !hasRange && <button type="button" className="text-button" onClick={() => onAlternate(alternate)}>
+          {alternate && !hasRange && <button type="button" className="text-button" disabled={saving} onClick={() => onAlternate(alternate)}>
             Use {alternate.side === 'old' ? 'before' : 'after'} line {alternate.line}
           </button>}
         </div>}
         <div className="comment-composer-actions">
-          <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
-          <button type="submit" className="button">{editor.id ? 'Save comment' : 'Add comment'}</button>
+          <button type="button" className="text-button" disabled={saving} onClick={onCancel}>Cancel</button>
+          <button type="submit" className="button" disabled={saving}>{saving ? 'Saving…' : editor.id ? 'Save comment' : 'Add comment'}</button>
         </div>
       </div>
     </form>

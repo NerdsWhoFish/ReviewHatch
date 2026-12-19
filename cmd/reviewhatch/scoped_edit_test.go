@@ -88,15 +88,20 @@ func TestCrossDirectoryEditStaysWithNativeSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	type submission struct {
 		verdict review.Verdict
 		err     error
 	}
 	result := make(chan submission, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		verdict, err := service.Submit(ctx, session, proposal)
 		result <- submission{verdict, err}
+	}()
+	defer func() {
+		cancel()
+		<-finished
 	}()
 	var pending review.Summary
 	for pending.ID == "" {
@@ -106,11 +111,14 @@ func TestCrossDirectoryEditStaysWithNativeSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(inbox.Reviews) == 1 {
-			pending = inbox.Reviews[0]
-			if len(inbox.Sessions) != 1 || pending.SessionID != session.ID || pending.Status != review.Pending {
+			item := inbox.Reviews[0]
+			if len(inbox.Sessions) != 1 || item.SessionID != session.ID || (item.Status != review.Linting && item.Status != review.Pending) {
 				t.Fatalf("cross-directory edit did not enter native session review: %+v", inbox)
 			}
-			break
+			if item.Status == review.Pending {
+				pending = item
+				break
+			}
 		}
 		select {
 		case <-changed:

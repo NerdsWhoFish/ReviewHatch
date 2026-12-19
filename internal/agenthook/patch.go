@@ -5,8 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewpath"
 )
 
 const (
@@ -132,16 +131,11 @@ func (w previewWorkspace) previewPatch(patch string) ([]File, error) {
 	return slices.DeleteFunc(files, func(file File) bool { return w.ignored(file.Path) && !movedIn[file.Path] }), nil
 }
 
-// APFS ignores case and Unicode normalization when naming files.
-func patchPathKey(path string) string {
-	return cases.Fold().String(norm.NFC.String(path))
-}
-
 func (w previewWorkspace) validatePatchFiles(files []File) error {
 	paths := make([]string, 0, len(files))
 	existing := make([]os.FileInfo, 0, len(files))
 	for _, file := range files {
-		paths = append(paths, patchPathKey(file.Path))
+		paths = append(paths, reviewpath.PortableKey(file.Path))
 		info, err := w.root.Lstat(file.Path)
 		if err != nil {
 			continue

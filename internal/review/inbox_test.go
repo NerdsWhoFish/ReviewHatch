@@ -227,7 +227,7 @@ func TestInboxAutomaticCheckResults(t *testing.T) {
 	}
 }
 
-func TestInboxHidesUnfinishedLint(t *testing.T) {
+func TestInboxShowsLintWhileReviewIsHeld(t *testing.T) {
 	started := make(chan struct{})
 	finish := make(chan struct{})
 	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
@@ -256,15 +256,17 @@ func TestInboxHidesUnfinishedLint(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	inbox, err := s.Inbox()
-	if err != nil || len(inbox.Sessions) != 0 || len(inbox.Reviews) != 0 {
-		t.Fatalf("lint in progress was visible: %+v, %v", inbox, err)
+	if err != nil || len(inbox.Sessions) != 1 || len(inbox.Reviews) != 1 ||
+		inbox.Reviews[0].CheckStage != editStageLint || inbox.Reviews[0].Status != Linting {
+		t.Fatalf("lint in progress was missing: %+v, %v", inbox, err)
 	}
 	close(finish)
 	if submitted := <-result; submitted.err != nil || submitted.verdict.Status != CheckFailed {
 		t.Fatalf("unexpected verdict: %+v", submitted)
 	}
 	inbox, err = s.Inbox()
-	if err != nil || len(inbox.Sessions) != 1 || len(inbox.Reviews) != 1 || inbox.Reviews[0].Check != "failed" {
+	if err != nil || len(inbox.Sessions) != 1 || len(inbox.Reviews) != 1 ||
+		inbox.Reviews[0].Check != "failed" || inbox.Reviews[0].CheckStage != "" {
 		t.Fatalf("failed check was missing from history: %+v, %v", inbox, err)
 	}
 }

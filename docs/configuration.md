@@ -11,7 +11,7 @@ agent:
   default_mode: non-blocking
 ```
 
-`blocking` is the default and waits for human approval after required checks pass. `non-blocking` releases native Codex and Claude Code edits for [turn-end lint](agents.md#lint-non-blocking-turns). Custom adapters still wait for required per-edit checks.
+`blocking` is the default and waits for your decision after required checks and enabled reviewers finish. `non-blocking` releases an edit after [pre-write checks](agents.md#pre-write-checks-and-review) pass and the enabled reviewers finish without denying it.
 
 Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewhatch agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
 
@@ -77,9 +77,9 @@ That project's `.reviewhatch.yaml` can supply an `agent_reviews` list to replace
 
 1. Open the chat in the Inbox, expand **Agent reviewers**, and select the profiles you want. Toggle changes apply to upcoming batches.
 2. Open a review to see each reviewer's progress and verdict. Choose **Skip** to stop waiting for a particular reviewer assignment. Approvals can include a reason. A reviewer requesting changes must provide one.
-3. For a blocking edit, decide after the reviewers finish. Reviewer verdicts are advisory. The broker waits for required checks before dispatching the frozen edit and keeps the human approval control disabled until every assignment settles.
+3. Read the frozen diff and save notes while reviewers work. For a blocking edit, make the final decision after all assignments settle. For a non-blocking edit, a denial rejects the proposed write and returns the reviewer feedback and any saved notes to the coding agent immediately.
 
-In non-blocking mode, reviewers work asynchronously after application and required lint. Native hooks dispatch after their normal turn-end lint. Other adapters dispatch after a successful apply report. A denial stays on the reviewed batch and goes back to the originating chat as feedback.
+In both modes reviewers get the unified diff and check findings only after required lint and language-server checks pass. Language servers that support pull diagnostics must return a full report. Push-only servers have a brief window to publish diagnostics for the edited files, and silence is recorded as diagnostics unavailable. An error diagnostic for an edited file stops the pipeline.
 
 Each enabled profile starts a separate reviewer session for that chat on its first batch. Later batches from the same working directory reuse the session while the broker is running. Moving to a different working directory starts a fresh reviewer session with the correct project scope. Reviewers work in parallel across profiles, and a single reviewer handles its batches in order. ReviewHatch prompts again if a turn ends without a verdict. The assignment becomes **Skipped** after its turn limit, deadline, or a harness failure. Skipping lets the review continue through its usual workflow.
 

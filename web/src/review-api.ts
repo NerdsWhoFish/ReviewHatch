@@ -5,6 +5,19 @@ export type Side = 'old' | 'new'
 export type Mode = 'blocking' | 'non-blocking'
 export type Decision = 'approve' | 'request_changes' | 'feedback' | 'ask_agent'
 
+const checkStages = {
+  queued: 'Queued',
+  lint: 'Linting',
+  lsp: 'Checking language servers',
+  reviewers: 'AI review',
+} as const
+
+export type CheckStage = keyof typeof checkStages
+
+export function checkStageTitle(stage?: CheckStage) {
+  return stage ? checkStages[stage] : undefined
+}
+
 export interface SessionTask {
   step: string
   status: 'pending' | 'inProgress' | 'completed'
@@ -63,6 +76,8 @@ export interface Item {
   subagent?: string
   kind: 'edit' | 'markdown' | 'question' | 'github-pr' | 'local-change'
   status: Status
+  mode?: Mode
+  checkStage?: CheckStage
   detached?: boolean
   check?: 'rejected' | 'failed'
   reason?: string
@@ -129,6 +144,7 @@ export interface Review extends Item {
   application?: {
     files?: { path: string; applied: boolean }[]
     inputChanged?: boolean
+    failed?: boolean
   }
   localChange?: {
     base: string
@@ -157,6 +173,7 @@ export interface Review extends Item {
   answerStatus?: 'awaiting_confirmation'
   questionReplies?: QuestionReply[]
   annotations: Annotation[]
+  humanDrafts?: (Comment & { id: string })[]
   findings: Finding[]
 }
 

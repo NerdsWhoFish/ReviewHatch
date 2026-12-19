@@ -74,7 +74,18 @@ func TestNativeReviewerBroker(t *testing.T) {
 	}
 
 	var original *reviewerProcess
-	for _, id := range []string{"first-batch", "second-batch"} {
+	for _, id := range []string{"first-batch", "second-batch", "non-blocking-batch"} {
+		expected := review.Pending
+		if id == "non-blocking-batch" {
+			expected = review.Released
+			if err := broker.SetMode(ctx, session.ID, review.NonBlocking); err != nil {
+				t.Fatal(err)
+			}
+			agent, err = broker.Agent(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		after := "example is approved\n"
 		verdicts, failures := make(chan review.Verdict, 1), make(chan error, 1)
 		go func() {
@@ -92,7 +103,7 @@ func TestNativeReviewerBroker(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, item := range inbox.Reviews {
-				if item.Title == id && !item.AgentReviewPending && len(item.AgentReviews) == 1 {
+				if item.Title == id && item.CheckStage == "" && !item.AgentReviewPending && len(item.AgentReviews) == 1 {
 					result = item
 					break
 				}
@@ -106,8 +117,8 @@ func TestNativeReviewerBroker(t *testing.T) {
 				t.Fatal("native reviewer did not finish before the integration test deadline")
 			}
 		}
-		if result.Status != review.Pending || result.AgentReviews[0].Status != review.Approved {
-			t.Fatalf("native verdict did not reach the broker: %+v", result.AgentReviews)
+		if result.Status != expected || result.AgentReviews[0].Status != review.Approved {
+			t.Fatalf("native verdict did not pass through the expected gate: %+v", result)
 		}
 		runtime.mu.Lock()
 		var process *reviewerProcess
@@ -122,11 +133,13 @@ func TestNativeReviewerBroker(t *testing.T) {
 			t.Fatal("native reviewer process was not reused for the second batch")
 		}
 		original = process
-		if _, err := broker.Decide(ctx, result.ID, review.Decision{Action: "approve", Revision: result.Revision}); err != nil {
-			t.Fatal(err)
+		if expected == review.Pending {
+			if _, err := broker.Decide(ctx, result.ID, review.Decision{Action: "approve", Revision: result.Revision}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if verdict, err := <-verdicts, <-failures; err != nil || !verdict.Released {
-			t.Fatalf("human decision did not release the edit: %+v, %v", verdict, err)
+			t.Fatalf("review decisions did not release the edit: %+v, %v", verdict, err)
 		}
 	}
 }

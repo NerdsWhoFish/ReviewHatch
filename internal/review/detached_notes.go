@@ -87,6 +87,7 @@ func carryDetachedNotes(tx *bolt.Tx, item *Review) (int, error) {
 		seen[noteKey{note.Author, note.Comment}] = true
 	}
 	before := len(item.Annotations)
+	draftsBefore := len(item.HumanDrafts)
 	for _, note := range source.Annotations {
 		if len(item.Annotations) >= maxReviewAnnotations {
 			break
@@ -99,5 +100,15 @@ func carryDetachedNotes(tx *bolt.Tx, item *Review) (int, error) {
 		note.ID = rand.Text()
 		item.Annotations = append(item.Annotations, note)
 	}
-	return len(item.Annotations) - before, nil
+	for _, note := range source.HumanDrafts {
+		if len(item.Annotations)+len(item.HumanDrafts) >= maxReviewAnnotations {
+			break
+		}
+		key := noteKey{"human", note.Comment}
+		if !seen[key] {
+			seen[key] = true
+			item.HumanDrafts = append(item.HumanDrafts, note)
+		}
+	}
+	return len(item.Annotations) - before + len(item.HumanDrafts) - draftsBefore, nil
 }

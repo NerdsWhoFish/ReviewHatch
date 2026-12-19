@@ -54,6 +54,7 @@ type Operations struct {
 	WatchQuestion        func(context.Context, Session, NativeQuestionCall, PublishQuestion) (QuestionResolution, error)
 	AuthenticateNative   func(Session) bool
 	Check                func(context.Context, Session, Review) ([]Finding, error)
+	CheckLSP             func(context.Context, Session, Review) ([]Finding, error)
 	CaptureDeferredEdit  func(context.Context, Session, Review) error
 	CheckTurn            func(context.Context, Session, map[string][]string) ([]Finding, error)
 	Baseline             func(Session, Review) error
@@ -81,10 +82,11 @@ type Navigation struct {
 
 type storedReview struct {
 	Review
-	HandedOff     bool           `json:"handedOff,omitempty"`
-	HandedOffAt   time.Time      `json:"handedOffAt,omitzero"`
-	LintDeferred  bool           `json:"lintDeferred,omitempty"`
-	ReviewerBatch *reviewerBatch `json:"reviewerBatch,omitempty"`
+	HandedOff     bool                `json:"handedOff,omitempty"`
+	HandedOffAt   time.Time           `json:"handedOffAt,omitzero"`
+	LintDeferred  bool                `json:"lintDeferred,omitempty"`
+	ReviewerBatch *reviewerBatch      `json:"reviewerBatch,omitempty"`
+	ApplyMembers  []nativeApplyMember `json:"applyMembers,omitempty"`
 }
 
 type Service struct {
@@ -109,6 +111,10 @@ type Service struct {
 	prAnalyzing     map[string]bool
 	changeAnalyzing map[string]bool
 	reviewerWork    *reviewerWork
+
+	nativeBatchMu     sync.Mutex
+	nativeEditBatches map[nativeEditBatchKey]*nativeEditBatch
+	nativeQueuedEdits map[string]Review
 }
 
 func OpenService(directory string, ops Operations) (*Service, error) {
@@ -442,10 +448,22 @@ func (s *Service) Review(id string) (Review, error) {
 	if item, ok := s.question(id); ok {
 		return item, nil
 	}
+	queued := s.queuedNativeEdit(id)
 	var item storedReview
 	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error
 		item, err = s.visibleReview(tx, id)
+		if errors.Is(err, errMissing) && queued.ID != "" {
+			session, err := get[Session](tx, sessions, queued.SessionID)
+			if err != nil {
+				return err
+			}
+			if !s.pathsAllowed(session, queued.Scope, queued.Files) {
+				return ErrForbidden
+			}
+			item.Review = queued
+			return nil
+		}
 		if err == nil && item.PullRequest != nil {
 			return s.showPRDetails(tx, &item.Review)
 		}
@@ -508,6 +526,7 @@ func validatePath(path string) bool {
 func proposalDigest(value Proposal) string {
 	value.Subagent = ""
 	value.NoteKey = ""
+	value.NativeTurnID = ""
 	value.ReserveFeedback = false
 	data, _ := json.Marshal(value)
 	return tokenDigest(string(data))

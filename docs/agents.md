@@ -111,11 +111,13 @@ ReviewHatch names a Claude session after its title. Claude Code sends `session_t
 
 The separate `AskUserQuestion` hook holds supported Claude Code questions in the Inbox for up to 30 minutes. You can choose an option, write your own answer, or select **Answer in terminal** to use Claude's native prompt. Multi-select questions and options with previews use the native prompt. An unreachable broker also leaves the native prompt available. Reload the hook configuration after adding this entry and use a broker and hook binary that both support Claude questions. [Claude Code question hook protocol](https://code.claude.com/docs/en/hooks#tools-that-require-user-interaction)
 
-## Lint non-blocking turns
+## Pre-write checks and review
 
-Required lint for native edits in non-blocking sessions runs at the end of the turn, so a refactor can pass through states that do not compile yet. The hook entries above enable it. Give the synchronous `Stop` hook a 660-second timeout, because a shorter host timeout ends the check before it reports. Keep the edit `PostToolUse` and `PostToolUseFailure` hooks installed. In Claude Code, the `PostToolBatch` hook reports findings after each batch of parallel calls as guidance.
+In both modes, open the batch in the Inbox as soon as it shows **Queued**. The Inbox advances through **Linting**, **Checking language servers**, and **AI review** as those stages run. Required lint and language-server errors return directly to the coding agent. Enabled reviewers get the frozen unified diff and check findings only after required checks pass.
 
-Blocking reviews still check each proposal before approval, and custom adapters keep per-proposal checks. Non-blocking edits accumulate paths until a clean Stop check. If a required check fails, the agent gets the findings and continues the turn. A Stop hook that cannot reach the broker or runs outside a trusted directory lets the turn end, and the pending paths wait for the next Stop. A user interrupt also leaves them for a later turn. Claude Code caps consecutive Stop continuations. The `--turn-lint` flag from v1.12.0 is gone. Remove it from hook commands before upgrading, because the hook rejects unknown flags and Claude Code then blocks every edit. [Turn lint design](../adr/0010-lint-non-blocking-edits-at-turn-boundaries.md) · [Claude Code Stop hooks](https://code.claude.com/docs/en/hooks#stop)
+Codex groups disjoint native edits already arriving for the same turn and scope in a short collection window. Claude Code checks one held edit call at a time. A single multi-file operation can include all the files a coordinated change needs. Custom adapters check each submitted proposal. The checks start as soon as the batch is ready, including when the coding agent keeps working.
+
+You can read the diff and save notes while AI review runs. In non-blocking mode, an agent reviewer denial returns to the coding agent immediately, including notes you already saved. In blocking mode, you decide after the reviewers finish and can request changes using their feedback. Keep the edit `PostToolUse` and `PostToolUseFailure` hooks installed for application reporting. Existing `Stop` hooks can still finish checks for edits released by older brokers. [Pre-write review design](../adr/0013-run-checks-before-native-writes.md)
 
 ## Leave time for a blocking review
 

@@ -100,7 +100,7 @@ func TestAgentReviewersHoldBlockingDecisionAndScopeVerdicts(t *testing.T) {
 	}
 	data, err := os.ReadFile(first.EvidencePath)
 	if err != nil || !strings.Contains(string(data), "advisory fixture finding") ||
-		!strings.Contains(string(data), `"beforeLines": [`) || !strings.Contains(string(data), `"before\n"`) {
+		!strings.Contains(string(data), `-before\n+after\n`) {
 		t.Fatalf("frozen review evidence did not include lint and proposed files: %v, %s", err, data)
 	}
 	decision := Decision{Action: "approve", Revision: item.Revision}
@@ -134,13 +134,12 @@ func TestAgentReviewersHoldBlockingDecisionAndScopeVerdicts(t *testing.T) {
 	}
 }
 
-func TestNonBlockingAgentReviewerWaitsForApplyAndTurnLint(t *testing.T) {
+func TestNonBlockingAgentReviewerDenialRetainsNotesAndPreventsWrite(t *testing.T) {
 	turns := make(chan ReviewerTurn, 2)
+	deny := make(chan struct{})
 	var s *Service
 	s = newReviewerTestService(t, Operations{
 		DefaultMode: NonBlocking, AuthenticateNative: func(Session) bool { return true },
-		CaptureDeferredEdit: func(context.Context, Session, Review) error { return nil },
-		CheckTurn:           func(context.Context, Session, map[string][]string) ([]Finding, error) { return nil, nil },
 		ReviewerProfiles: func(string) []ReviewerProfile {
 			return []ReviewerProfile{{Name: "adversarial", Harness: "codex", MaxTurns: 2}}
 		},
@@ -149,10 +148,19 @@ func TestNonBlockingAgentReviewerWaitsForApplyAndTurnLint(t *testing.T) {
 			if !strings.Contains(turn.Prompt, "Your last turn ended") {
 				return nil
 			}
+			select {
+			case <-deny:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			return s.submitReviewerVerdict(ctx, turn.Token, ReviewerVerdictInput{AssignmentID: turn.AssignmentID, Decision: Denied, Reason: "Missing coverage."})
 		},
 		Render: func(_ Session, _ Review, delivery Delivery) (string, error) {
-			return delivery.Comments[0].Body, nil
+			var text strings.Builder
+			for _, c := range delivery.Comments {
+				text.WriteString(c.Body + "\n")
+			}
+			return text.String(), nil
 		},
 	})
 	token := strings.Repeat("c", 32)
@@ -167,35 +175,34 @@ func TestNonBlockingAgentReviewerWaitsForApplyAndTurnLint(t *testing.T) {
 	if err := s.setReviewerSelection(t.Context(), agent.ID, reviewerSelection{Name: "adversarial", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	proposal := testProposal()
-	proposal.DeferLint = true
-	verdict, err := s.Submit(t.Context(), agent, proposal)
-	if err != nil || !verdict.Released {
-		t.Fatalf("non-blocking edit did not release: %+v, %v", verdict, err)
-	}
-	if err := s.ReportApply(agent, verdict.ID, verdict.Revision, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.dispatchReadyReviewers(); err != nil {
-		t.Fatal(err)
-	}
-	if item, err := s.Review(verdict.ID); err != nil || item.AgentReviews[0].Status != reviewerQueued || item.AgentReviewPending {
-		t.Fatalf("reviewer started before normal turn lint: %+v, %v", item, err)
-	}
-	if lint, err := s.checkTurnLint(t.Context(), agent, true); err != nil || lint.Blocked {
-		t.Fatalf("normal turn lint did not finish: %+v, %v", lint, err)
-	}
+	submitted := submitAsync(t.Context(), s, agent, testProposal())
+	pending := awaitReview(t, s, agent.ID, Pending)
 	first, retry := receiveReviewerTurn(t, turns), receiveReviewerTurn(t, turns)
 	if first.SessionID != retry.SessionID || first.AssignmentID != retry.AssignmentID || first.Token == retry.Token {
 		t.Fatal("reviewer retry did not retain its assignment and rotate the turn credential")
 	}
-	item := waitForReviewerResults(t, s, verdict.ID)
-	if item.Status != Applied || item.AgentReviews[0].Status != Denied || item.AgentReviews[0].Turns != 2 {
-		t.Fatalf("non-blocking edit was not applied with an asynchronous reviewer denial: %+v", item)
+	select {
+	case result := <-submitted:
+		t.Fatalf("the write released before the reviewer decided: %+v", result)
+	default:
 	}
-	feedback, err := s.ClaimFeedback(t.Context(), agent, "")
-	if err != nil || !strings.Contains(feedback.Text, "Missing coverage.") {
-		t.Fatalf("reviewer feedback was not delivered to the originating chat: %+v, %v", feedback, err)
+	note := Comment{Body: "Also check the empty input case."}
+	if err := s.saveHumanDraft(t.Context(), pending.ID, pending.Revision, "note", &note); err != nil {
+		t.Fatal(err)
+	}
+	close(deny)
+	result := <-submitted
+	if result.err != nil || result.verdict.Released || result.verdict.Status != Denied || result.verdict.FeedbackID == "" {
+		t.Fatalf("reviewer denial did not stop the write: %+v", result)
+	}
+	item := waitForReviewerResults(t, s, pending.ID)
+	if item.Status != Denied || len(item.HumanDrafts) != 1 || item.HumanDrafts[0].Comment != note ||
+		item.AgentReviews[0].Status != Denied || item.AgentReviews[0].Turns != 2 {
+		t.Fatalf("reviewer denial lost the notes or verdict: %+v", item)
+	}
+	feedback, err := s.ClaimFeedback(t.Context(), agent, result.verdict.FeedbackID)
+	if err != nil || !strings.Contains(feedback.Text, "Missing coverage.") || !strings.Contains(feedback.Text, note.Body) {
+		t.Fatalf("reviewer and human feedback were not delivered together: %+v, %v", feedback, err)
 	}
 }
 

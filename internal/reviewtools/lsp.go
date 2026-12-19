@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -109,13 +110,7 @@ func (n *Navigator) NavigateProject(parent context.Context, snapshot *Snapshot, 
 		return empty, err
 	}
 
-	workspace := languageWorkspace{
-		tree: tree, root: projectRoot(tree, request.Path, profile.RootMarkers), profile: profile.Name, project: project,
-	}
-	if request.ToolCache != "" && project != "" && navigationCacheAllowed(snapshot, request.Side, *profile) {
-		// A cache that cannot be prepared only costs speed.
-		workspace.cache, _ = projectCache(request.ToolCache, lspCacheKind, project, profile.Name, profile.Command, profile.RuntimePaths, time.Now())
-	}
+	workspace := snapshotLanguageWorkspace(snapshot, tree, project, request.Path, request.Side, request.ToolCache, *profile)
 	action := request.Action
 	if !slices.ContainsFunc(lspActions, func(known lspAction) bool { return known.name == action }) {
 		action = "capabilities"
@@ -123,6 +118,15 @@ func (n *Navigator) NavigateProject(parent context.Context, snapshot *Snapshot, 
 	return n.dispatch(parent, workspace, *profile, action, func(ctx context.Context, session *languageSession) (NavigationResult, error) {
 		return session.navigate(ctx, snapshot, tree, string(source), request, params, atSymbol)
 	})
+}
+
+func snapshotLanguageWorkspace(snapshot *Snapshot, tree, project, path, side, cache string, profile LSPProfile) languageWorkspace {
+	workspace := languageWorkspace{tree: tree, root: projectRoot(tree, path, profile.RootMarkers), profile: profile.Name, project: project}
+	if cache != "" && project != "" && navigationCacheAllowed(snapshot, side, profile) {
+		// A cache that cannot be prepared only costs speed.
+		workspace.cache, _ = projectCache(cache, lspCacheKind, project, profile.Name, profile.Command, profile.RuntimePaths, time.Now())
+	}
+	return workspace
 }
 
 func (s *languageSession) navigate(ctx context.Context, snapshot *Snapshot, tree, source string, request NavigationRequest, params map[string]any, atSymbol bool) (NavigationResult, error) {
@@ -187,7 +191,9 @@ func (s *languageSession) openDocument(uri, source string) error {
 			return err
 		}
 	}
-	document := map[string]any{"uri": uri, "languageId": s.client.profile.LanguageID, "version": 1, "text": source}
+	s.documentVersion++
+	s.client.watchDiagnostics(uri, s.documentVersion)
+	document := map[string]any{"uri": uri, "languageId": s.client.profile.LanguageID, "version": s.documentVersion, "text": source}
 	if err := s.client.notify("textDocument/didOpen", map[string]any{"textDocument": document}); err != nil {
 		return err
 	}
@@ -302,6 +308,8 @@ type lspClient struct {
 	root               string
 	profile            LSPProfile
 	resolveCodeActions bool
+	pullDiagnostics    bool
+	diagnostics        diagnosticInbox
 }
 
 func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, root, cache string, profile LSPProfile) (*lspClient, func(), error) {
@@ -348,18 +356,30 @@ func openLanguageServer(ctx context.Context, cancel context.CancelFunc, tree, ro
 }
 
 func (c *lspClient) initialize() (map[string]bool, error) {
+	options := c.profile.InitializationOptions
+	if usesGopls(c.profile) {
+		if _, configured := options["pullDiagnostics"]; !configured {
+			options = maps.Clone(options)
+			if options == nil {
+				options = make(map[string]any)
+			}
+			options["pullDiagnostics"] = true
+		}
+	}
 	params := map[string]any{
 		"processId":             nil,
 		"rootUri":               sourceURI(c.root),
 		"rootPath":              c.root,
 		"workspaceFolders":      c.folders(),
-		"initializationOptions": c.profile.InitializationOptions,
+		"initializationOptions": options,
 		"capabilities": map[string]any{
 			"general":   map[string]any{"positionEncodings": []string{"utf-16"}},
 			"workspace": map[string]bool{"configuration": true, "workspaceFolders": true},
 			"textDocument": map[string]any{
-				"documentSymbol": map[string]bool{"hierarchicalDocumentSymbolSupport": true},
-				"hover":          map[string]any{"contentFormat": []string{"plaintext", "markdown"}},
+				"documentSymbol":     map[string]bool{"hierarchicalDocumentSymbolSupport": true},
+				"hover":              map[string]any{"contentFormat": []string{"plaintext", "markdown"}},
+				"diagnostic":         map[string]bool{"relatedDocumentSupport": false},
+				"publishDiagnostics": map[string]bool{"versionSupport": true},
 				"codeAction": map[string]any{
 					"codeActionLiteralSupport": map[string]any{"codeActionKind": map[string]any{
 						"valueSet": []string{"", "quickfix", "refactor", "source"},
@@ -391,6 +411,9 @@ func (c *lspClient) initialize() (map[string]bool, error) {
 	var codeAction struct{ ResolveProvider bool }
 	if json.Unmarshal(result.Capabilities["codeActionProvider"], &codeAction) == nil {
 		c.resolveCodeActions = codeAction.ResolveProvider
+	}
+	if provider := bytes.TrimSpace(result.Capabilities["diagnosticProvider"]); len(provider) != 0 {
+		c.pullDiagnostics = provider[0] == '{'
 	}
 	if err := c.notify("initialized", struct{}{}); err != nil {
 		return nil, err
@@ -476,7 +499,7 @@ func (c *lspClient) call(ctx context.Context, method string, params any) (json.R
 	}
 }
 
-// Drain diagnostics and answer server requests even between navigation calls.
+// Collect diagnostics and answer server requests even between navigation calls.
 func (c *lspClient) read(output *bufio.Reader) {
 	defer close(c.readDone)
 	defer c.cancel()
@@ -487,6 +510,9 @@ func (c *lspClient) read(output *bufio.Reader) {
 			return
 		}
 		if message.Method != "" {
+			if message.Method == "textDocument/publishDiagnostics" && len(message.ID) == 0 {
+				c.publishDiagnostics(message.Params)
+			}
 			if len(message.ID) != 0 {
 				if err := c.answer(message); err != nil {
 					c.readErr = err

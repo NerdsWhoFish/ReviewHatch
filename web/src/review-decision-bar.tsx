@@ -1,6 +1,6 @@
 import type { Decision } from './review-api'
 
-export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, busy, editing, notes, waitingForReviewers, onSubmit }: {
+export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, busy, editing, notes, waitingForReviewers, savingNote, hasDenialFeedback, onSubmit }: {
   pending: boolean
   pullRequest: boolean
   canAskAgent: boolean
@@ -9,11 +9,13 @@ export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, b
   editing: boolean
   notes: number
   waitingForReviewers?: boolean
+  savingNote?: boolean
+  hasDenialFeedback?: boolean
   onSubmit: (action: Decision) => void
 }) {
-  const blocked = busy !== null || editing || waitingForReviewers === true
+  const blocked = busy !== null || editing || waitingForReviewers === true || savingNote === true
   const needsNote = notes === 0
-  const needsNoteHint = pending && needsNote && !editing && !waitingForReviewers
+  const needsNoteHint = pending && needsNote && !editing && !waitingForReviewers && (!hasDenialFeedback || canAskAgent)
   return (
     <div className="review-actions" role="group" aria-label="Submit review">
       {pending
@@ -22,7 +24,8 @@ export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, b
             {busy === 'approve' ? (pullRequest ? 'Saving…' : 'Approving…') : approveLabel}
           </button>
           <button className="button button-outline" type="button" onClick={() => onSubmit('request_changes')}
-            disabled={blocked || needsNote} aria-describedby={needsNoteHint ? 'request-changes-hint' : undefined}>
+            disabled={blocked || (needsNote && !hasDenialFeedback)}
+            aria-describedby={needsNoteHint && !hasDenialFeedback ? 'request-changes-hint' : undefined}>
             {busy === 'request_changes' ? 'Sending…' : 'Request changes'}
           </button>
           {canAskAgent && <button className="button button-outline" type="button" onClick={() => onSubmit('ask_agent')}
@@ -35,7 +38,9 @@ export function DecisionBar({ pending, pullRequest, canAskAgent, approveLabel, b
         </button>}
       {waitingForReviewers && <small>Review actions are available once the agent reviews finish.</small>}
       {!waitingForReviewers && editing && <small>Save or cancel the open comment first.</small>}
-      {needsNoteHint && <small id="request-changes-hint">Add a comment or general note to request changes or send it to the agent.</small>}
+      {needsNoteHint && <small id="request-changes-hint">{hasDenialFeedback
+        ? 'Add a comment or general note to send a question to the agent.'
+        : 'Add a comment or general note to request changes or send it to the agent.'}</small>}
     </div>
   )
 }

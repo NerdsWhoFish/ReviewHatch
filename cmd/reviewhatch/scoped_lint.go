@@ -13,8 +13,7 @@ import (
 	"github.com/NerdsWhoFish/ReviewHatch/internal/reviewtools"
 )
 
-// The reviewer gets only changed files. Project linters need the full project.
-func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, revision reviewtools.Revision) ([]reviewtools.Finding, error) {
+func scopedProjects(cfg config.Config, workspace string, revision reviewtools.Revision) ([]reviewtools.Revision, error) {
 	projects := cfg
 	// Trusting all directories covers worktrees; bare parents are no project.
 	projects.Agent.ReviewGitWorktrees = cfg.Agent.ReviewGitWorktrees || cfg.Agent.TrustAllDirectories
@@ -30,7 +29,7 @@ func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, re
 				break
 			}
 			if !errors.Is(err, fs.ErrNotExist) {
-				return nil, errors.New("cannot locate scoped lint workspace")
+				return nil, errors.New("cannot locate scoped workspace")
 			}
 			parent = filepath.Dir(parent)
 		}
@@ -51,7 +50,7 @@ func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, re
 		}
 		relative, err := filepath.Rel(root, target)
 		if err != nil || !filepath.IsLocal(relative) {
-			return nil, errors.New("scoped file is outside its lint workspace")
+			return nil, errors.New("scoped file is outside its workspace")
 		}
 		file.Path = filepath.ToSlash(relative)
 		group, exists := groups[root]
@@ -63,18 +62,30 @@ func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, re
 		groups[root] = group
 	}
 	slices.Sort(roots)
-	var findings []reviewtools.Finding
+	result := make([]reviewtools.Revision, 0, len(roots))
 	for _, root := range roots {
+		result = append(result, groups[root])
+	}
+	return result, nil
+}
+
+func lintScopedEdit(ctx context.Context, cfg config.Config, workspace string, revision reviewtools.Revision) ([]reviewtools.Finding, error) {
+	projects, err := scopedProjects(cfg, workspace, revision)
+	if err != nil {
+		return nil, err
+	}
+	var findings []reviewtools.Finding
+	for _, project := range projects {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		results, err := reviewtools.LintScopedProject(ctx, groups[root], cfg.Project(root).Linters)
+		results, err := reviewtools.LintScopedProject(ctx, project, cfg.Project(project.Root).Linters)
 		if err != nil {
 			return nil, err
 		}
 		for _, finding := range results {
 			if finding.Path != "" {
-				path, err := filepath.Rel(revision.Root, filepath.Join(root, finding.Path))
+				path, err := filepath.Rel(revision.Root, filepath.Join(project.Root, finding.Path))
 				if err != nil || !filepath.IsLocal(path) {
 					return nil, errors.New("lint finding is outside the review")
 				}

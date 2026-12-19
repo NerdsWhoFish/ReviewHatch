@@ -170,11 +170,8 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	agentAPI.ServeHTTP(editResponse, editRequest)
 	var edit Verdict
 	err = json.NewDecoder(editResponse.Body).Decode(&edit)
-	if editResponse.Code != http.StatusOK || err != nil || !edit.Released {
-		t.Fatalf("non-blocking edit did not release: %d, %+v, %v", editResponse.Code, edit, err)
-	}
-	if err := s.ReportApply(session, edit.ID, edit.Revision, true); err != nil {
-		t.Fatal(err)
+	if editResponse.Code != http.StatusOK || err != nil || edit.Released || edit.Status != Denied {
+		t.Fatalf("non-blocking edit did not return the AI denial: %d, %+v, %v", editResponse.Code, edit, err)
 	}
 	item := waitForReviewerResults(t, s, edit.ID)
 	if item.AgentReviews[0].Status != Denied {

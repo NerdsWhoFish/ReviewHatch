@@ -123,6 +123,7 @@ type Summary struct {
 	Status             string           `json:"status"`
 	Detached           bool             `json:"detached,omitempty"`
 	Check              string           `json:"check,omitempty"`
+	CheckStage         string           `json:"checkStage,omitempty"`
 	Reason             string           `json:"reason,omitempty"`
 	Mode               string           `json:"mode"`
 	DeliveryStatus     string           `json:"deliveryStatus,omitempty"`
@@ -138,6 +139,7 @@ type Review struct {
 	Files           []File           `json:"files"`
 	Markdown        string           `json:"markdown,omitempty"`
 	Annotations     []Annotation     `json:"annotations"`
+	HumanDrafts     []HumanDraftNote `json:"humanDrafts,omitempty"`
 	Findings        []Finding        `json:"findings"`
 	Questions       []QuestionPrompt `json:"questions,omitempty"`
 	QuestionReplies []QuestionReply  `json:"questionReplies,omitempty"`
@@ -179,8 +181,10 @@ type AdvisoryToolsResult struct {
 }
 
 type Proposal struct {
+	queuedReviewID  string
 	ReserveFeedback bool         `json:"reserveFeedback,omitempty"`
 	DeferLint       bool         `json:"deferLint,omitempty"`
+	NativeTurnID    string       `json:"nativeTurnId,omitempty"`
 	RequestID       string       `json:"requestId"`
 	Title           string       `json:"title"`
 	Subagent        string       `json:"subagent,omitempty"`
@@ -193,6 +197,7 @@ type Proposal struct {
 	Markdown        string       `json:"markdown,omitempty"`
 	Comments        []Comment    `json:"comments,omitempty"`
 	LocalChange     *LocalChange `json:"-"`
+	nativeMembers   []nativeProposalMember
 }
 
 type Decision struct {
@@ -202,11 +207,12 @@ type Decision struct {
 }
 
 type Verdict struct {
-	ID         string `json:"id"`
-	Revision   string `json:"revision"`
-	Status     string `json:"status"`
-	Released   bool   `json:"released"`
-	FeedbackID string `json:"feedbackId,omitempty"`
+	ID          string `json:"id"`
+	Revision    string `json:"revision"`
+	Status      string `json:"status"`
+	Released    bool   `json:"released"`
+	FeedbackID  string `json:"feedbackId,omitempty"`
+	ApplyMember string `json:"applyMember,omitempty"`
 }
 
 type Delivery struct {
