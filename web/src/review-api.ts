@@ -10,6 +10,20 @@ export interface SessionTask {
   status: 'pending' | 'inProgress' | 'completed'
 }
 
+export interface AgentReviewer {
+  name: string
+  harness: string
+  enabled: boolean
+}
+
+export interface AgentReview {
+  id: string
+  name: string
+  status: 'queued' | 'running' | 'approved' | 'denied' | 'skipped'
+  reason?: string
+  turns?: number
+}
+
 export interface Session {
   id: string
   agent: string
@@ -19,6 +33,7 @@ export interface Session {
   hidden?: boolean
   capabilities?: string[]
   tasks?: SessionTask[]
+  agentReviewers?: AgentReviewer[]
 }
 
 const statuses = {
@@ -55,6 +70,8 @@ export interface Item {
   handoff?: 'unconfirmed'
   updatedAt: string
   prGroup?: PRGroup
+  agentReviews?: AgentReview[]
+  agentReviewPending?: boolean
 }
 
 export interface PRGroup {

@@ -152,6 +152,12 @@ func (s *Service) begin(ctx context.Context, session Session, p Proposal) (store
 			item.LocalChange = p.LocalChange
 			item.Status, item.Mode = Pending, Blocking
 		}
+		if err := s.queueAgentReviews(tx, current, &item); err != nil {
+			return err
+		}
+		if item.Kind == LocalChangeKind && s.ops.AnalyzeLocalChange == nil {
+			markAgentReviewReady(&item)
+		}
 		if err := addAnnotations(&item.Review, "agent", p.Comments); err != nil {
 			return err
 		}
@@ -263,8 +269,10 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 			current.Status = Released
 		default:
 			current.Status = Pending
+			markAgentReviewReady(&current)
 		}
 		if event != "" {
+			skipReviewers(&current, "A required check prevented this edit from reaching review.")
 			if err := queueFeedback(tx, &current.Review, event, nil); err != nil {
 				return err
 			}
@@ -283,6 +291,7 @@ func (s *Service) check(ctx context.Context, session Session, item storedReview)
 		return saveReview(tx, current)
 	})
 	if err == nil {
+		s.wakeReviewerWork()
 		if reopened {
 			intake.SetAttributes(attribute.Bool("reviewhatch.session_reopened", true))
 		}
@@ -300,6 +309,10 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 	}
 	if verdict.Action == "approve" {
 		item, err := s.Review(id)
+		if err == nil && item.AgentReviewPending {
+			recordChangeOutcome(span, false, errAgentReviewPending)
+			return Review{}, errAgentReviewPending
+		}
 		if err == nil && item.Kind == LocalChangeKind && item.Status == Pending && item.Revision == verdict.Revision {
 			if _, err := s.verifyLocalChange(ctx, item); err != nil {
 				recordChangeOutcome(span, false, err)
@@ -317,6 +330,9 @@ func (s *Service) Decide(ctx context.Context, id string, verdict Decision) (Revi
 		}
 		if item.Revision != verdict.Revision {
 			return ErrConflict
+		}
+		if item.AgentReviewPending && (verdict.Action == "approve" || verdict.Action == "request_changes") {
+			return errAgentReviewPending
 		}
 		if item.PullRequest != nil && verdict.Action == "ask_agent" {
 			span.SetAttributes(attribute.String("reviewhatch.action", PRQuestionEvent))
@@ -472,6 +488,7 @@ func (s *Service) handoff(ctx context.Context, session Session, current Review, 
 		if item.Status == Released && !item.HandedOff {
 			if stale {
 				item.Status, item.Reason = Stale, "The live workspace changed while this edit was in review."
+				skipReviewers(&item, "The live workspace changed before the edit could apply.")
 				if err := queueFeedback(tx, &item.Review, "operational", nil); err != nil {
 					return err
 				}
@@ -557,6 +574,7 @@ func disconnectReview(tx *bolt.Tx, item storedReview) error {
 		}
 	case item.Status == Linting || (item.Status == Released && !item.HandedOff):
 		item.Status, item.Reason = Cancelled, "The agent stopped waiting for this edit."
+		skipReviewers(&item, "The edit stopped before reaching review.")
 	default:
 		return nil
 	}
@@ -598,6 +616,16 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 			if err := updateTurnLint(tx, item, true); err != nil {
 				return err
 			}
+			if applied {
+				if err := registerTurnAgentReview(tx, &item); err != nil {
+					return err
+				}
+			}
+		}
+		if !applied {
+			skipReviewers(&item, "The edit did not apply.")
+		} else if !item.LintDeferred {
+			markAgentReviewReady(&item)
 		}
 		item.Status, item.Handoff = status, ""
 		return saveReview(tx, item)
@@ -605,6 +633,7 @@ func (s *Service) reportApplication(ctx context.Context, session Session, id, re
 	recordChangeOutcome(span, err == nil, err)
 	if err == nil {
 		s.changed()
+		s.wakeReviewerWork()
 	}
 	return err
 }

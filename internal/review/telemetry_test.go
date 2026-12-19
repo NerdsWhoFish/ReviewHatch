@@ -3,6 +3,7 @@ package review
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -43,11 +44,23 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := OpenService(filepath.Join(t.TempDir(), "data"), Operations{
+	var s *Service
+	s, err = OpenService(filepath.Join(t.TempDir(), "data"), Operations{
 		AuthorizeRoot: filepath.Abs, Tracer: diag.Tracer(), Logger: diag.Logger(),
 		AuthenticateNative: func(Session) bool { return true },
-		Check: func(context.Context, Session, Review) ([]Finding, error) {
+		Check: func(_ context.Context, _ Session, item Review) ([]Finding, error) {
+			if item.Title != "private-fixture" {
+				return nil, nil
+			}
 			return []Finding{{Linter: "fixture", Blocking: true, Message: "private-fixture"}}, nil
+		},
+		ReviewerProfiles: func(string) []ReviewerProfile {
+			return []ReviewerProfile{{Name: "private-fixture", Harness: "codex", Prompt: "private-fixture"}}
+		},
+		RunReviewerTurn: func(ctx context.Context, turn ReviewerTurn) error {
+			return s.submitReviewerVerdict(ctx, turn.Token, ReviewerVerdictInput{
+				AssignmentID: turn.AssignmentID, Decision: Denied, Reason: "private-fixture",
+			})
 		},
 		Render: func(Session, Review, Delivery) (string, error) { return "private-fixture", nil },
 		LookupCodexTitle: func(context.Context, Session) (string, error) {
@@ -143,6 +156,33 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	if deliveredTo != session.ID {
 		t.Fatal("title lookup failure prevented feedback delivery")
 	}
+	if err := s.setReviewerSelection(t.Context(), session.ID, reviewerSelection{Name: "private-fixture", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	editJSON, err := json.Marshal(testProposal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	editRequest := httptest.NewRequest(http.MethodPost, "/agent/v1/reviews", bytes.NewReader(editJSON))
+	editRequest.Header.Set("Authorization", "Bearer "+token)
+	editRequest.Header.Set("traceparent", request.Header.Get("traceparent"))
+	editResponse := httptest.NewRecorder()
+	agentAPI.ServeHTTP(editResponse, editRequest)
+	var edit Verdict
+	err = json.NewDecoder(editResponse.Body).Decode(&edit)
+	if editResponse.Code != http.StatusOK || err != nil || !edit.Released {
+		t.Fatalf("non-blocking edit did not release: %d, %+v, %v", editResponse.Code, edit, err)
+	}
+	if err := s.ReportApply(session, edit.ID, edit.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	item := waitForReviewerResults(t, s, edit.ID)
+	if item.AgentReviews[0].Status != Denied {
+		t.Fatalf("reviewer verdict did not settle: %+v", item.AgentReviews)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := diag.Shutdown(ctx); err != nil {
@@ -154,8 +194,8 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 	found := make(map[string]bool)
 	var reopened, lintRejected, attributed bool
 	for _, body := range batches {
-		if bytes.Contains(body, []byte(session.ID)) {
-			t.Error("session record ID reached OTLP")
+		if bytes.Contains(body, []byte(session.ID)) || bytes.Contains(body, []byte(item.AgentReviews[0].ID)) {
+			t.Error("session or assignment record ID reached OTLP")
 		}
 		result := &tracepb.ExportTraceServiceRequest{}
 		if err := proto.Unmarshal(body, result); err != nil {
@@ -189,6 +229,7 @@ func TestReviewWorkflowExportsSanitizedTrace(t *testing.T) {
 		"POST /agent/v1/session/mode", "review.session.mode",
 		"POST /agent/v1/session/start", "review.session.start",
 		"POST /api/sessions/{id}/close", "POST /agent/v1/session/end", "review.session.close",
+		"review.agent_review.selection", "review.agent_review.assignment", "review.agent_review.turn", "review.agent_review.verdict",
 	} {
 		if !found[name] {
 			t.Errorf("missing span %s", name)

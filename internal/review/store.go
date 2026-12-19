@@ -24,19 +24,21 @@ func (s *Service) write(ctx context.Context, mutate func(*bolt.Tx) error) error 
 }
 
 var (
-	errMissing        = errors.New("record not found")
-	sessions          = []byte("sessions-v1")
-	reviews           = []byte("reviews-v1")
-	requests          = []byte("requests-v1")
-	deliveries        = []byte("deliveries-v1")
-	credentials       = []byte("credentials-v1")
-	sessionKeys       = []byte("session-keys-v1")
-	queuedNotes       = []byte("queued-notes-v1")
-	detachedApprovals = []byte("detached-approvals-v1")
-	prProgress        = []byte("pull-requests-v1")
-	prDiscussions     = []byte("pull-request-discussions-v2")
-	prInboxDismissals = []byte("pull-request-inbox-dismissals-v1")
-	pendingTurnLint   = []byte("pending-turn-lint-v1")
+	errMissing          = errors.New("record not found")
+	sessions            = []byte("sessions-v1")
+	reviews             = []byte("reviews-v1")
+	requests            = []byte("requests-v1")
+	deliveries          = []byte("deliveries-v1")
+	credentials         = []byte("credentials-v1")
+	sessionKeys         = []byte("session-keys-v1")
+	queuedNotes         = []byte("queued-notes-v1")
+	detachedApprovals   = []byte("detached-approvals-v1")
+	prProgress          = []byte("pull-requests-v1")
+	prDiscussions       = []byte("pull-request-discussions-v2")
+	prInboxDismissals   = []byte("pull-request-inbox-dismissals-v1")
+	pendingTurnLint     = []byte("pending-turn-lint-v1")
+	reviewerSelections  = []byte("reviewer-selections-v1")
+	openReviewerBatches = []byte("open-reviewer-batches-v1")
 
 	// Derived indexes. Every write to reviews or deliveries maintains them so
 	// the Inbox and delivery loop never decode file bodies or full history.
@@ -74,6 +76,11 @@ func openStore(directory string) (*bolt.DB, error) {
 		if err := initializeDetachedApprovals(tx); err != nil {
 			return err
 		}
+		for _, name := range [][]byte{reviewerSelections, openReviewerBatches} {
+			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
+				return err
+			}
+		}
 		return initializeIndexes(tx)
 	}); err != nil {
 		_ = db.Close()
@@ -94,6 +101,20 @@ func activeReview(status string) bool {
 }
 
 func indexReview(tx *bolt.Tx, item storedReview) error {
+	index := tx.Bucket(openReviewerBatches)
+	if item.ReviewerBatch != nil {
+		entry := reviewerBatchIndex{
+			QueuedAt: item.ReviewerBatch.QueuedAt, ReadyAt: item.ReviewerBatch.ReadyAt,
+			ReviewID: item.ID, SessionID: item.SessionID, RuntimeID: item.ReviewerBatch.RuntimeID, Results: item.AgentReviews,
+		}
+		if err := put(tx, openReviewerBatches, item.ID, entry); err != nil {
+			return err
+		}
+	} else if index.Get([]byte(item.ID)) != nil {
+		if err := index.Delete([]byte(item.ID)); err != nil {
+			return err
+		}
+	}
 	if err := put(tx, reviewSummaries, item.ID, reviewIndex{Summary: inboxSummary(item.Review), PullRequest: item.PullRequest}); err != nil {
 		return err
 	}

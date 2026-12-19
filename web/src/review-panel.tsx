@@ -28,6 +28,7 @@ import { MarkdownReview } from './markdown-review'
 import { SnapshotSource } from './snapshot-source'
 import { GitHubDiscussion, githubDiscussionNotice, PRReviewActions } from './github-discussion'
 import { DecisionBar } from './review-decision-bar'
+import { AgentReviewResults } from './agent-reviews'
 import './review-commenting.css'
 
 const noAnnotations: Annotation[] = []
@@ -112,6 +113,7 @@ function FileReviewPanel(props: ReviewPanelProps) {
   const showFileNavigator = file && (showFileTree || navigationPaths.has(file.path))
   const pullRequestURL = githubSourceURL(pullRequest?.url)
   const pending = (review.kind === 'edit' || review.kind === 'local-change' || isPullRequest) && review.status === 'pending'
+  const waitingForReviewers = pending && review.agentReviewPending === true
   const approveLabel = isPullRequest ? 'Mark reviewed'
     : review.kind === 'local-change' ? 'Approve change'
     : review.detached ? 'Send approval' : draft.comments.length ? 'Approve with notes' : 'Approve'
@@ -127,6 +129,7 @@ function FileReviewPanel(props: ReviewPanelProps) {
   const displayedStatus = busy === 'approve' ? 'approved' : busy === 'request_changes' ? 'denied' : review.status
   const displayedLabel = busy === 'approve' ? (isPullRequest ? 'Marked reviewed' : 'Approved')
     : busy === 'request_changes' ? 'Changes requested'
+    : waitingForReviewers ? 'Agent review in progress'
     : review.handoff === 'unconfirmed' ? 'Application unconfirmed' : statusTitle(displayedStatus, undefined, review.kind)
   const { preview, handlers: drag } = useCommentDrag(lastLine, finishCommentDrag)
   const releaseFileJump = useCurrentFile({ contents: source, desktop, paused: Boolean(snapshot), jump: fileJump, onCurrent: setPath })
@@ -323,7 +326,7 @@ function FileReviewPanel(props: ReviewPanelProps) {
   }
 
   async function submit(action: Decision) {
-    if (busy || editing) return
+    if (busy || editing || waitingForReviewers) return
     const submitted = draft.comments
     if (action !== 'approve' && submitted.length === 0) return
     setError('')
@@ -400,6 +403,8 @@ function FileReviewPanel(props: ReviewPanelProps) {
           </ul>
         )}
         {isPullRequest && <PRReviewActions {...props} disabled={busy !== null} />}
+        {review.agentReviews?.length ? <AgentReviewResults reviewID={review.id}
+          assignments={review.agentReviews} onRefresh={onRefresh} /> : null}
       </header>
 
       <div className={desktop && showFileNavigator ? 'review-layout has-file-tree' : 'review-layout'} data-source-open={snapshot ? '' : undefined}>
@@ -482,7 +487,7 @@ function FileReviewPanel(props: ReviewPanelProps) {
           {error && <p className="notice" role="alert">{error}</p>}
           {canComment && <DecisionBar pending={pending} pullRequest={isPullRequest} canAskAgent={!isPullRequest || canSendFeedback}
             approveLabel={approveLabel} busy={busy} editing={editing} notes={draft.comments.length}
-            onSubmit={action => void submit(action)} />}
+            waitingForReviewers={waitingForReviewers} onSubmit={action => void submit(action)} />}
           </section>
         </aside>
       </div>

@@ -1,20 +1,28 @@
 import type { Item, Session } from './review-api'
 
+export function hasActiveAgentReviews(item: Item) {
+  return item.agentReviewPending === true
+    || item.agentReviews?.some(review => review.status === 'queued' || review.status === 'running') === true
+}
+
 export function sessionsWithInboxActivity(sessions: Session[], reviews: Item[]) {
   const checking = new Set<string>()
   const visible = new Set<string>()
   for (const item of reviews) (item.status === 'linting' ? checking : visible).add(item.sessionId)
-  return sessions.filter(session => !checking.has(session.id) || visible.has(session.id) || session.tasks?.length)
+  return sessions.filter(session => !checking.has(session.id) || visible.has(session.id)
+    || session.tasks?.length || session.agentReviewers?.length)
 }
 
 export function inboxGroups(reviews: Item[], scope: string | undefined, recentLimit: number) {
   const waiting: Item[] = []
+  const reviewing: Item[] = []
   const recent: Item[] = []
   // Preserve the broker's ordering for sub-millisecond timestamps.
   for (const item of reviews) {
     if (item.status === 'linting' || item.sessionId !== scope) continue
-    if (item.status === 'pending') waiting.push(item)
+    if (item.status === 'pending' && !item.agentReviewPending) waiting.push(item)
+    else if (hasActiveAgentReviews(item)) reviewing.push(item)
     else if (recent.length < recentLimit) recent.push(item)
   }
-  return { waiting, recent }
+  return { waiting, reviewing, recent }
 }

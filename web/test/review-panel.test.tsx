@@ -64,6 +64,51 @@ test('approving sends the revision and the drafted comments, then clears the dra
   view.unmount()
 })
 
+test('blocking decisions wait for agent reviews while the diff and note editor remain usable', async () => {
+  const held = {
+    ...sample,
+    agentReviewPending: true,
+    agentReviews: [
+      { id: 'check-1', name: 'adversarial', status: 'running' as const },
+      { id: 'check-2', name: 'correctness', status: 'denied' as const, reason: 'Handle missing inputs.' },
+    ],
+  }
+  const view = await mount(panel(held))
+  assert.equal(button(view.container, 'Approve').disabled, true)
+  assert.match(view.container.querySelector('[aria-label="Selected review"]')?.textContent ?? '', /Agent review in progress/)
+  assert.match(view.container.querySelector('.agent-review-results')?.textContent ?? '', /Changes requestedHandle missing inputs\./)
+  await addInlineComment(view.container, 2, 'A human can draft a note while this runs.')
+  assert.equal(button(view.container, 'Request changes').disabled, true)
+  assert.equal(fetch.mock.calls.length, 0)
+
+  const skip = button(view.container, 'Skip adversarial')
+  skip.focus()
+  await act(async () => skip.click())
+  const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+  assert.equal(url, '/api/reviews/review-1/agent-reviewers/skip')
+  assert.deepEqual(JSON.parse(String(init.body)), { id: 'check-1' })
+  assert.equal(document.activeElement?.textContent, 'Agent reviews')
+
+  await view.rerender(panel({
+    ...held, agentReviewPending: false,
+    agentReviews: [{ id: 'check-1', name: 'adversarial', status: 'skipped' }, held.agentReviews[1]],
+  }))
+  assert.match(view.container.querySelector('.agent-review-results')?.textContent ?? '', /adversarialSkipped/)
+  assert.equal(button(view.container, 'Approve with notes').disabled, false)
+  assert.equal(button(view.container, 'Request changes').disabled, false)
+  view.unmount()
+})
+
+test('an active reviewer on an already-applied edit does not block human feedback', async () => {
+  const view = await mount(panel({
+    ...sample, status: 'applied',
+    agentReviews: [{ id: 'check-1', name: 'adversarial', status: 'running' }],
+  }))
+  await addInlineComment(view.container, 2, 'Follow up.')
+  assert.equal(button(view.container, 'Send feedback').disabled, false)
+  view.unmount()
+})
+
 test('request changes needs a note and shows a server rejection', async () => {
   const view = await mount(panel(sample))
   const request = button(view.container, 'Request changes')

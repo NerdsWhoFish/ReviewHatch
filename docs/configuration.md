@@ -11,7 +11,7 @@ agent:
   default_mode: non-blocking
 ```
 
-`blocking` is the default and waits for human approval after required checks pass. `non-blocking` releases the edit as soon as required checks pass.
+`blocking` is the default and waits for human approval after required checks pass. `non-blocking` releases native Codex and Claude Code edits for [turn-end lint](agents.md#lint-non-blocking-turns). Custom adapters still wait for required per-edit checks.
 
 Run `reviewhatch config check` and restart ReviewHatch to apply the setting. Existing sessions keep their saved mode, including when the same native thread opens another trusted directory. Change a session's mode from its Inbox menu or with [`reviewhatch agent mode`](agents.md#set-a-sessions-review-mode). Each submitted review keeps its original mode.
 
@@ -43,6 +43,53 @@ ignored_paths: [.local-notes]
 ```
 
 Project files can override `agent.default_mode`, `ignored_paths`, `linters`, `language_servers`, and `inbox.wrap_lines`. Omitted values inherit the global settings. Lists replace the global list when supplied, and `[]` clears the inherited list. Broker settings such as listeners, sockets, and telemetry belong to the global configuration. ReviewHatch reads project files from the authorized local directories. It uses the operator settings for imported pull requests. Run `reviewhatch config check` and restart the broker after changing project settings.
+
+## Agent reviewers
+
+Define profiles in the global `reviewhatch.yaml`. Each profile chooses its harness, optional model and reasoning effort, and review instructions.
+
+```yaml
+agent_reviews:
+  - name: adversarial
+    harness: codex
+    model: gpt-6.3-astra
+    effort: low
+    prompt: |
+      Find correctness problems and actionable regressions in this change.
+      Explain the evidence for any requested changes.
+    max_turns: 3
+    timeout_seconds: 120
+```
+
+Use `codex` or `claude` and a model and effort supported by that harness. Omitting the model or effort leaves the harness default in effect. Names are unique, start with a lowercase letter or digit, and can contain lowercase letters, digits, underscores, and hyphens. ReviewHatch requires a nonempty prompt and appends instructions for submitting a verdict. `max_turns` includes the first turn and defaults to 3, with a range of 1 to 10. `timeout_seconds` defaults to 120, with a range of 1 to 1800.
+
+To let a project define its own profiles, add the same exact authorized root to both global lists.
+
+```yaml
+trusted_projects: [/home/me/projects/example]
+trusted_project_configs: [/home/me/projects/example]
+trusted_agent_review_configs: [/home/me/projects/example]
+```
+
+That project's `.reviewhatch.yaml` can supply an `agent_reviews` list to replace the global profiles. Omit it to inherit them or set `agent_reviews: []` to clear them. A project with only general config trust uses the global reviewer profiles. Run `reviewhatch config check` and restart the broker after changing the profiles or trusted roots.
+
+### Use reviewers in a chat
+
+1. Open the chat in the Inbox, expand **Agent reviewers**, and select the profiles you want. Toggle changes apply to upcoming batches.
+2. Open a review to see each reviewer's progress and verdict. Choose **Skip** to stop waiting for a particular reviewer assignment. Approvals can include a reason. A reviewer requesting changes must provide one.
+3. For a blocking edit, decide after the reviewers finish. Reviewer verdicts are advisory. The broker waits for required checks before dispatching the frozen edit and keeps the human approval control disabled until every assignment settles.
+
+In non-blocking mode, reviewers work asynchronously after application and required lint. Native hooks dispatch after their normal turn-end lint. Other adapters dispatch after a successful apply report. A denial stays on the reviewed batch and goes back to the originating chat as feedback.
+
+Each enabled profile starts a separate reviewer session for that chat on its first batch. Later batches from the same working directory reuse the session while the broker is running. Moving to a different working directory starts a fresh reviewer session with the correct project scope. Reviewers work in parallel across profiles, and a single reviewer handles its batches in order. ReviewHatch prompts again if a turn ends without a verdict. The assignment becomes **Skipped** after its turn limit, deadline, or a harness failure. Skipping lets the review continue through its usual workflow.
+
+Install the configured harness on the broker's `PATH` and sign in as usual. Codex needs app-server support for isolated dynamic tools. Claude Code needs its restricted invocation flags. An unsupported harness is recorded as skipped.
+
+ReviewHatch sets each reviewer's available tools. Codex can inspect frozen evidence and read or list files under the trusted project root using broker tools. Claude Code has its restricted read, search, and web tools. Reviewers have no shell, editing tools, inherited custom MCP tools, or bypass permissions.
+
+Harness administrators can enforce managed policy independently of the reviewer's tool list. ReviewHatch skips Claude assignments when it finds locally managed hooks, enabled plugins, MCP servers, or a policy helper. It also stops the session if Claude reports a running hook or advertises unexpected tools. Server-managed policy can apply inside the harness before an event arrives, so use reviewers only on hosts and accounts whose administrators you trust.
+
+ReviewHatch asks for a verdict scoped to the assignment and revision using the same contract as `reviewhatch reviewer ASSIGNMENT_ID --approve [--reason TEXT]` or `reviewhatch reviewer ASSIGNMENT_ID --deny --reason TEXT`. The broker passes assignment credentials through the integration. An assignment ID by itself cannot submit a verdict.
 
 ## Browser listener
 

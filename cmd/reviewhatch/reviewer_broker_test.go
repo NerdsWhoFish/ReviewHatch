@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/server"
+)
+
+func TestNativeReviewerBroker(t *testing.T) {
+	harness := os.Getenv("REVIEWHATCH_TEST_NATIVE_REVIEWER")
+	if harness != "codex" && harness != "claude" {
+		t.Skip("set REVIEWHATCH_TEST_NATIVE_REVIEWER to a signed-in harness")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	runDir, err := os.MkdirTemp("", "rh-native-broker-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(runDir) }()
+	socket := filepath.Join(runDir, "agent.sock")
+	listener, err := server.ListenUnix(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	runtime := newReviewerRuntime(socket)
+	defer runtime.shutdown()
+	broker, err := review.OpenService(filepath.Join(runDir, "data"), review.Operations{
+		AuthorizeRoot: filepath.Abs,
+		ReviewerProfiles: func(string) []review.ReviewerProfile {
+			return []review.ReviewerProfile{{
+				Name: "synthetic", Harness: harness, MaxTurns: 2, TimeoutSeconds: 55,
+				Prompt: "This is a synthetic integration check. Approve this trivial fixture using the ReviewHatch verdict interface.",
+			}}
+		},
+		RunReviewerTurn: runtime.run,
+		CloseReviewer:   runtime.close,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = broker.Close() }()
+	agentServer := &http.Server{Handler: broker.AgentAPI(), ReadHeaderTimeout: time.Second}
+	go func() { _ = agentServer.Serve(listener) }()
+	defer func() { _ = agentServer.Close() }()
+	token := strings.Repeat("a", 32)
+	session, err := broker.Register(token, review.Registration{
+		Agent: "fixture", Name: "Fixture", Root: t.TempDir(), NativeID: "native-reviewer-broker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://127.0.0.1:41871"
+	request := httptest.NewRequest(http.MethodPost, origin+"/api/sessions/"+session.ID+"/agent-reviewers",
+		strings.NewReader(`{"name":"synthetic","enabled":true}`))
+	request.Header.Set("Origin", origin)
+	response := httptest.NewRecorder()
+	broker.Browser(http.NotFoundHandler(), review.BrowserAccess{}).ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("could not enable native reviewer: %d %s", response.Code, response.Body.String())
+	}
+	agent, err := broker.Agent(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var original *reviewerProcess
+	for _, id := range []string{"first-batch", "second-batch"} {
+		after := "example is approved\n"
+		verdicts, failures := make(chan review.Verdict, 1), make(chan error, 1)
+		go func() {
+			verdict, err := broker.Submit(ctx, agent, review.Proposal{
+				RequestID: id, Title: id, Kind: "edit", Files: []review.File{{Path: "fixture.txt", After: &after}},
+			})
+			verdicts <- verdict
+			failures <- err
+		}()
+		var result review.Summary
+		for result.ID == "" {
+			changed := broker.Changed()
+			inbox, err := broker.Inbox()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range inbox.Reviews {
+				if item.Title == id && !item.AgentReviewPending && len(item.AgentReviews) == 1 {
+					result = item
+					break
+				}
+			}
+			if result.ID != "" {
+				break
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				t.Fatal("native reviewer did not finish before the integration test deadline")
+			}
+		}
+		if result.Status != review.Pending || result.AgentReviews[0].Status != review.Approved {
+			t.Fatalf("native verdict did not reach the broker: %+v", result.AgentReviews)
+		}
+		runtime.mu.Lock()
+		var process *reviewerProcess
+		for key, candidate := range runtime.sessions {
+			if key.name == "synthetic" {
+				process = candidate
+				break
+			}
+		}
+		runtime.mu.Unlock()
+		if process == nil || (original != nil && process != original) {
+			t.Fatal("native reviewer process was not reused for the second batch")
+		}
+		original = process
+		if _, err := broker.Decide(ctx, result.ID, review.Decision{Action: "approve", Revision: result.Revision}); err != nil {
+			t.Fatal(err)
+		}
+		if verdict, err := <-verdicts, <-failures; err != nil || !verdict.Released {
+			t.Fatalf("human decision did not release the edit: %+v, %v", verdict, err)
+		}
+	}
+}

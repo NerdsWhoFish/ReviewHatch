@@ -57,7 +57,7 @@ func TestProjectCannotChooseGoBuildCache(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, ProjectConfigName), data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := loadProject(root, Project{DefaultMode: "blocking"}); err == nil {
+			if _, err := loadProject(root, Project{DefaultMode: "blocking"}, false); err == nil {
 				t.Fatal("project selected an operator build cache")
 			}
 		})

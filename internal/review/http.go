@@ -56,6 +56,20 @@ func (s *Service) Browser(fallback http.Handler, access BrowserAccess) http.Hand
 			reply(w, input, s.SetMode(r.Context(), r.PathValue("id"), input.Mode))
 		}
 	})
+	mux.HandleFunc("POST /api/sessions/{id}/agent-reviewers", func(w http.ResponseWriter, r *http.Request) {
+		var input reviewerSelection
+		if decode(w, r, &input) {
+			reply(w, input, s.setReviewerSelection(r.Context(), r.PathValue("id"), input))
+		}
+	})
+	mux.HandleFunc("POST /api/reviews/{id}/agent-reviewers/skip", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			ID string `json:"id"`
+		}
+		if decode(w, r, &input) {
+			reply(w, nil, s.skipAgentReview(r.Context(), r.PathValue("id"), input.ID))
+		}
+	})
 	mux.HandleFunc("POST /api/reviews/{id}/navigate", func(w http.ResponseWriter, r *http.Request) {
 		var input Navigation
 		if !decode(w, r, &input) {
@@ -221,6 +235,12 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) AgentAPI() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /reviewer/v1/verdict", func(w http.ResponseWriter, r *http.Request) {
+		var input ReviewerVerdictInput
+		if decode(w, r, &input) {
+			reply(w, nil, s.submitReviewerVerdict(r.Context(), bearer(r), input))
+		}
+	})
 	mux.HandleFunc("POST /agent/v1/questions", s.agentOnly(s.questionObserverRequest))
 	mux.HandleFunc("POST /agent/v1/questions/claude", s.agentOnly(s.claudeQuestionRequest))
 	mux.HandleFunc("POST /agent/v1/lint/turn", s.agentOnly(s.turnLintRequest))
@@ -459,6 +479,8 @@ func reply(w http.ResponseWriter, value any, err error) {
 			status, message = http.StatusNotFound, ErrNotFound.Error()
 		case errors.Is(err, ErrConflict):
 			status, message = http.StatusConflict, ErrConflict.Error()
+		case errors.Is(err, errAgentReviewPending):
+			status, message = http.StatusConflict, "Agent reviews are still running. Wait for them or skip the remaining reviewers."
 		case errors.Is(err, ErrLocalChangeMoved):
 			status, message = http.StatusConflict, err.Error()
 		case localInput:

@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -69,7 +70,8 @@ func (s *Service) pruneBatch(ctx context.Context, cutoff time.Time) (int, error)
 		expired := make(map[string]bool)
 		if err := each(tx, reviewSummaries, func(item reviewIndex) error {
 			if len(expired) < pruneBatchSize && item.Kind != GitHubPR && !activeReview(item.Status) &&
-				item.UpdatedAt.Before(cutoff) && !undelivered[item.ID] {
+				item.UpdatedAt.Before(cutoff) && !undelivered[item.ID] &&
+				!slices.ContainsFunc(item.AgentReviews, ReviewerResult.pending) {
 				expired[item.ID] = true
 			}
 			return nil
@@ -77,7 +79,7 @@ func (s *Service) pruneBatch(ctx context.Context, cutoff time.Time) (int, error)
 			return err
 		}
 		for id := range expired {
-			for _, bucket := range [][]byte{reviews, reviewSummaries, activeReviews} {
+			for _, bucket := range [][]byte{reviews, reviewSummaries, activeReviews, openReviewerBatches} {
 				if err := tx.Bucket(bucket).Delete([]byte(id)); err != nil {
 					return err
 				}

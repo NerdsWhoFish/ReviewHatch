@@ -88,6 +88,7 @@ func (s *Service) SubmitLocalChange(ctx context.Context, session Session, input 
 	}
 	span.SetAttributes(attribute.Int("reviewhatch.local_change.files", len(change.Files)))
 	s.startLocalChangeWork(ctx, session, item.Review)
+	s.wakeReviewerWork()
 	s.notifyInbox(ctx)
 	return localStatus(item.Review, true, change.Committed), nil
 }
@@ -140,10 +141,14 @@ func (s *Service) startLocalChangeWork(ctx context.Context, session Session, ite
 				if result.Findings != nil {
 					current.Findings = result.Findings
 				}
+				if complete {
+					markAgentReviewReady(&current)
+				}
 				return storeReview(tx, current)
 			})
 			if err == nil {
 				s.changed()
+				s.wakeReviewerWork()
 			}
 		}
 		var final AdvisoryToolsResult
