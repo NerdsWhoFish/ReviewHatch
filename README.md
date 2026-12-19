@@ -8,7 +8,14 @@ Both modes hold proposed edits for lint, configured language servers, and enable
 
 ## Setup
 
-Install [mise](https://mise.jdx.dev/getting-started.html), then run these commands from the repository root.
+Install the [release archive](https://github.com/NerdsWhoFish/ReviewRabbit/releases) for your platform or use Homebrew.
+
+```sh
+brew install --cask nerdswhofish/tap/reviewrabbit
+reviewrabbit setup
+```
+
+To build from source, install [mise](https://mise.jdx.dev/getting-started.html) and run these commands from the repository root.
 
 ```sh
 mise install
@@ -20,7 +27,7 @@ mise run build
 Project dependencies are pinned in `mise.toml` and the package manifests. The CLI setup creates `~/.config/reviewrabbit/reviewrabbit.yaml` and editable Markdown templates in `~/.config/reviewrabbit/prompts/`. Repeating setup preserves existing files.
 
 1. Add the absolute path of each checkout or worktree to `trusted_projects` in the YAML. The starter configuration has empty lint and language-server lists. Add profiles for the tools installed on your host. Linux tool isolation requires Bubblewrap. [Configuration and sample profiles](docs/configuration.md)
-2. Run `./bin/reviewrabbit config check`, start `./bin/reviewrabbit`, and open <http://127.0.0.1:41871>. To use a different YAML file, pass `--config /absolute/path/to/reviewrabbit.yaml` to both the server and its agent commands.
+2. Run `reviewrabbit config check`, start `reviewrabbit`, and open <http://127.0.0.1:41871>. Use `./bin/reviewrabbit` for a source build. To use a different YAML file, pass `--config /absolute/path/to/reviewrabbit.yaml` to both the server and its agent commands.
 3. Install the hooks for your agent with the absolute path to the built executable. Start a session in a trusted checkout and ask it to make a small edit using its native file tool. Its first review appears in the Inbox. [Hook installation](docs/agents.md)
 
 If you review changes to ReviewRabbit itself, point the hooks at a stable installed executable. ReviewRabbit honors Git ignore rules when discovering unchanged context. Unrelated oversized files stay out of snapshots, while required snapshot inputs still have an 8 MiB per-file limit.
