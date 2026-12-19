@@ -13,14 +13,16 @@ import (
 
 	"github.com/NerdsWhoFish/ReviewHatch/internal/agenthook"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/cli"
+	"github.com/NerdsWhoFish/ReviewHatch/internal/config"
 	"github.com/NerdsWhoFish/ReviewHatch/internal/review"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
 func agentNoteCommand() *urfavecli.Command {
 	return &urfavecli.Command{
-		Name: "note", Usage: "Queue an agent note for an exact Codex patch", ArgsUsage: "[FILE] NOTE",
+		Name: "note", Usage: "Attach author context to a Codex patch or held edit queue", ArgsUsage: "[FILE] NOTE",
 		Flags: append(agentIdentityFlags(),
+			&urfavecli.BoolFlag{Name: "queue", Usage: "Attach a general note to the open edit queue"},
 			&urfavecli.StringFlag{Name: "patch-file", Value: "-", Usage: "Path to the native apply_patch input, or - to read it from stdin"},
 			&urfavecli.StringFlag{Name: "line", Usage: "File line or inclusive range (for example, 42-44)"},
 			&urfavecli.StringFlag{Name: "side", Usage: "Diff side, new (default) or old"},
@@ -30,6 +32,18 @@ func agentNoteCommand() *urfavecli.Command {
 }
 
 func queueAgentNote(ctx context.Context, cmd *urfavecli.Command) error {
+	if cmd.Bool("queue") {
+		if cmd.Args().Len() != 1 || cmd.IsSet("line") || cmd.IsSet("side") || cmd.IsSet("patch-file") {
+			return errors.New("--queue requires one general note")
+		}
+		cfg, err := cli.LoadConfig(cmd)
+		if err != nil {
+			return err
+		}
+		return sendAgentNote(ctx, cfg, cmd, review.QueuedNote{
+			Queue: true, Comment: review.Comment{Body: cmd.Args().First()},
+		}, "Queued note for the open edit queue.")
+	}
 	if host := cmd.String("host"); host != "" && host != string(agenthook.Codex) {
 		return errors.New("queued patch notes require a Codex session")
 	}
@@ -80,15 +94,26 @@ func queueAgentNote(ctx context.Context, cmd *urfavecli.Command) error {
 	if !review.ValidComment(preview, note) {
 		return errors.New("note needs text and a valid line range on the selected side of a file in this patch")
 	}
+	queued := review.QueuedNote{PatchKey: event.PatchNoteKey(prepared.scope, prepared.files), Comment: note}
+	return sendAgentNote(ctx, cfg, cmd, queued, "Queued note for the matching patch.")
+}
+
+func sendAgentNote(ctx context.Context, cfg config.Config, cmd *urfavecli.Command, note review.QueuedNote, confirmation string) error {
 	token, err := requestToken(ctx, cfg, cmd)
 	if err != nil {
 		return err
 	}
-	queued := review.QueuedNote{PatchKey: event.PatchNoteKey(prepared.scope, prepared.files), Comment: note}
-	if err := newAgentClient(cfg.Agent.Socket, token).send(ctx, "notes", queued, nil); err != nil {
+	client := newAgentClient(cfg.Agent.Socket, token)
+	if note.Queue {
+		client = client.withDetails()
+	}
+	if err := client.send(ctx, "notes", note, nil); err != nil {
+		if note.Queue {
+			return editQueueError(err)
+		}
 		return err
 	}
-	_, err = fmt.Fprintln(cmd.Root().Writer, "Queued note for the matching patch.")
+	_, err = fmt.Fprintln(cmd.Root().Writer, confirmation)
 	return err
 }
 

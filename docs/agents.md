@@ -130,6 +130,8 @@ Open an explicit queue when changes in several files need to pass review togethe
 
 Codex uses `CODEX_THREAD_ID`. In Claude Code, pass the native session ID, for example `reviewhatch queue hold --host claude --session <native-session-id>`. Use the same host and session arguments for `status`, `resume`, and `cancel`.
 
+Before resuming, add general context with `reviewhatch agent note --queue "The implementation and its regression test belong in this batch."` Use the same identity flags in Claude Code. ReviewHatch attaches the note to the frozen batch and shows it to both the Inbox and enabled agent reviewers.
+
 ## Leave time for a blocking review
 
 The examples give the edit `PreToolUse` hook a 24-hour timeout. For an existing installation, set `"timeout": 86400` on that hook in the agent host settings and reload the hook configuration. In Codex, review any updated trust entry with `/hooks`. Keep `"onFailure": "block"` and leave the other hook timeouts short. The timeout belongs to the agent host. A closed client or restarted broker can still end a waiting hook.

@@ -22,7 +22,8 @@ const (
 var errNoteQueueFull = errors.New("queued note limit reached")
 
 type QueuedNote struct {
-	PatchKey string  `json:"patchKey"`
+	PatchKey string  `json:"patchKey,omitempty"`
+	Queue    bool    `json:"queue,omitempty"`
 	Comment  Comment `json:"comment"`
 }
 
@@ -36,7 +37,7 @@ func (s *Service) canQueueNotes(session Session) bool {
 }
 
 func (s *Service) queueNoteRequest(w http.ResponseWriter, r *http.Request, session Session) {
-	if !s.canQueueNotes(session) {
+	if session.Agent != "codex" && session.Agent != "claude" {
 		reply(w, nil, ErrForbidden)
 		return
 	}
@@ -51,20 +52,40 @@ func (s *Service) queueNote(ctx context.Context, session Session, note QueuedNot
 	ctx, span := s.ops.Tracer.Start(ctx, "review.notes.queue")
 	defer span.End()
 	note.Comment.Body = strings.TrimSpace(note.Comment.Body)
-	if !validNotePatchKey(note.PatchKey) || !validQueuedComment(note.Comment) {
+	if !validQueuedComment(note.Comment) ||
+		(note.Queue && (note.PatchKey != "" || note.Comment.Path != "")) ||
+		(!note.Queue && !validNotePatchKey(note.PatchKey)) {
 		recordChangeOutcome(span, false, ErrInvalid)
 		return ErrInvalid
 	}
 	changed := false
 	err := s.write(ctx, func(tx *bolt.Tx) error {
-		current, err := get[Session](tx, sessions, session.ID)
+		current, err := authorizedSessionRecord(tx, session)
 		if err != nil {
 			return err
 		}
-		if current.Credential != session.Credential {
+		now := time.Now()
+		if note.Queue {
+			owner, err := s.editQueueOwner(tx, current)
+			if err != nil {
+				return err
+			}
+			queue, err := get[storedEditQueue](tx, editQueues, s.sessionThreadKey(owner))
+			if err != nil {
+				return err
+			}
+			switch {
+			case queue.OwnerID != owner.ID:
+				return errEditQueueProject
+			case !queue.visible(now):
+				return errEditQueueExpired
+			case queue.Status != queueHolding:
+				return errEditQueueBusy
+			}
+			note.PatchKey = editQueueNoteKey(queue.ID)
+		} else if !s.canQueueNotes(current) {
 			return ErrForbidden
 		}
-		now := time.Now()
 		count, err := pruneQueuedNotes(tx, now)
 		if err != nil {
 			return err

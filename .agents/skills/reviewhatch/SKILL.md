@@ -36,6 +36,8 @@ Use a queue when related edits in different files should pass checks and review 
 
 Codex uses `CODEX_THREAD_ID`. In Claude Code, use `reviewhatch queue hold --host claude --session <native-session-id>` and pass the same arguments to the other queue commands.
 
+Before resuming, use `reviewhatch agent note --queue "The second edit adds a regression test for the first."` to share context for the whole batch. Pass the same native identity flags if needed. ReviewHatch includes the note in the Inbox and the frozen evidence sent to reviewers.
+
 ## Explain a change before review
 
 Queue notes for the exact planned Codex patch from the same working directory and agent session. Put the patch in a temporary file outside the checkout or supply it on stdin. Pin notes to the resulting file line numbers.
@@ -45,7 +47,7 @@ reviewhatch agent note --patch-file /path/to/change.patch --line 42-44 src/file.
   "Keep the original value until the replacement is available."
 ```
 
-Use `--side old` to anchor to removed lines. Omit the file and line for a note about the whole review. Queue additional notes with the same patch input, then submit that patch through native `apply_patch`. ReviewHatch matches it against the session and file baseline and attaches the notes when the review opens. A shifted baseline requires preparing and queuing notes for the updated patch.
+Use `--side old` to anchor to removed lines. Omit the file and line for a note about the whole review. Queue additional notes with the same patch input, then submit that patch through native `apply_patch`. ReviewHatch matches it against the session and file baseline and shares the notes with the Inbox and agent reviewers. A shifted baseline requires preparing and queuing notes for the updated patch.
 
 For an existing review, use `reviewhatch agent annotate REVIEW_ID` with the current revision and structured comments. Use `reviewhatch agent submit` for a Markdown attachment or an integration proposal. In a connected Codex session the CLI uses `CODEX_THREAD_ID`. Other native adapters use their own session identity.
 

@@ -147,6 +147,11 @@ func markAgentReviewReady(item *storedReview) bool {
 		return false
 	}
 	item.ReviewerBatch.ReadyAt = time.Now().UTC()
+	for _, annotation := range item.Annotations {
+		if annotation.Author == "agent" {
+			item.ReviewerBatch.AuthorNotes = append(item.ReviewerBatch.AuthorNotes, annotation.Comment)
+		}
+	}
 	return true
 }
 

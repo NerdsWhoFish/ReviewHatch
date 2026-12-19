@@ -332,7 +332,8 @@ func (s *Service) resumeEditQueue(ctx context.Context, session Session) (Verdict
 	span.SetAttributes(attribute.Int("reviewhatch.edit.batch_size", len(entries)))
 
 	proposal := Proposal{queuedReviewID: queue.ID, fromEditQueue: true, RequestID: rand.Text(), Kind: "edit",
-		Title: fmt.Sprintf("Apply %d queued edits", queue.Edits), ReserveFeedback: true}
+		NoteKey: editQueueNoteKey(queue.ID),
+		Title:   fmt.Sprintf("Apply %d queued edits", queue.Edits), ReserveFeedback: true}
 	for _, entry := range entries {
 		if !s.pathsAllowed(session, "", entry.Files) {
 			return Verdict{}, ErrForbidden
@@ -465,10 +466,21 @@ func cancelQueuedReview(tx *bolt.Tx, queue storedEditQueue) error {
 }
 
 func discardEditQueue(tx *bolt.Tx, thread string, queue storedEditQueue) error {
-	if err := tx.Bucket(editQueuePayloads).Delete([]byte(queue.ID)); err != nil {
+	if err := discardEditQueuePayload(tx, queue); err != nil {
 		return err
 	}
 	return tx.Bucket(editQueues).Delete([]byte(thread))
+}
+
+func editQueueNoteKey(id string) string {
+	return tokenDigest("edit-queue:" + id)
+}
+
+func discardEditQueuePayload(tx *bolt.Tx, queue storedEditQueue) error {
+	if err := tx.Bucket(editQueuePayloads).Delete([]byte(queue.ID)); err != nil {
+		return err
+	}
+	return tx.Bucket(queuedNotes).Delete([]byte(queuedNoteKey(queue.OwnerID, editQueueNoteKey(queue.ID))))
 }
 
 func pruneEditQueues(tx *bolt.Tx, now time.Time, restarting bool) (bool, error) {
@@ -504,7 +516,7 @@ func pruneEditQueues(tx *bolt.Tx, now time.Time, restarting bool) (bool, error) 
 			return false, err
 		}
 		queue.Status, queue.Paths = queueExpired, nil
-		if err := tx.Bucket(editQueuePayloads).Delete([]byte(queue.ID)); err != nil {
+		if err := discardEditQueuePayload(tx, queue); err != nil {
 			return false, err
 		}
 		if err := put(tx, editQueues, key, queue); err != nil {

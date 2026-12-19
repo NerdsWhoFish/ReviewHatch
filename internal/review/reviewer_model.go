@@ -59,6 +59,7 @@ type reviewerBatch struct {
 	ReadyAt      time.Time `json:"readyAt,omitzero"`
 	RuntimeID    string    `json:"runtimeId"`
 	TurnFindings []Finding `json:"turnFindings,omitempty"`
+	AuthorNotes  []Comment `json:"authorNotes,omitempty"`
 }
 
 type reviewerBatchIndex struct {

@@ -148,10 +148,17 @@ func TestNonBlockingEditReleasesWhenReviewerExhaustsItsTurns(t *testing.T) {
 func TestReviewerEvidenceKeepsTurnFindingsAndUsesDiffs(t *testing.T) {
 	before := "unchanged line outside the patch\nsecond\nthird\nfourth\nbefore\nlast\n"
 	after := "unchanged line outside the patch\nsecond\nthird\nfourth\nafter\nlast\n"
+	note := Comment{Path: "one.go", Side: "new", Line: 5, Body: "This change preserves the existing retry contract."}
 	item := storedReview{
-		Review:        Review{Files: []File{{Path: "one.go", Before: &before, After: &after}}},
+		Review: Review{
+			Files:       []File{{Path: "one.go", Before: &before, After: &after}},
+			Annotations: []Annotation{{Author: "agent", Comment: note}, {Author: "human", Comment: Comment{Body: "Human note."}}},
+		},
 		ReviewerBatch: &reviewerBatch{TurnFindings: []Finding{{Linter: "fixture", Message: "legacy diagnostic", Blocking: true}}},
 	}
+	markAgentReviewReady(&item)
+	item.Annotations[0].Body = "Edited after reviewers started."
+	item.Annotations = append(item.Annotations, Annotation{Author: "agent", Comment: Comment{Body: "Added after reviewers started."}})
 	path, _, err := writeReviewerEvidence(t.Context(), item)
 	if err != nil {
 		t.Fatal(err)
@@ -165,12 +172,16 @@ func TestReviewerEvidenceKeepsTurnFindingsAndUsesDiffs(t *testing.T) {
 		Files        []reviewerFileDiff `json:"files"`
 		Findings     []Finding          `json:"findings"`
 		TurnFindings []Finding          `json:"liveTurnLintFindings"`
+		AuthorNotes  []Comment          `json:"authorNotes"`
 	}
 	if err := json.Unmarshal(raw, &evidence); err != nil {
 		t.Fatal(err)
 	}
 	if len(evidence.Findings) != 0 || len(evidence.TurnFindings) != 1 || evidence.TurnFindings[0].Message != "legacy diagnostic" {
 		t.Fatalf("the evidence lost existing turn diagnostics: %+v", evidence)
+	}
+	if len(evidence.AuthorNotes) != 1 || evidence.AuthorNotes[0] != note {
+		t.Fatalf("the reviewer did not receive the frozen author notes: %+v", evidence.AuthorNotes)
 	}
 	if len(evidence.Files) != 1 || !strings.Contains(evidence.Files[0].Diff, "-before\n+after") ||
 		strings.Contains(evidence.Files[0].Diff, "unchanged line outside the patch") {

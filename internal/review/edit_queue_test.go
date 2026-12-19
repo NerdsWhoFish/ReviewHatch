@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -227,12 +228,17 @@ func TestEditQueueReviewerDenialPreventsApplication(t *testing.T) {
 			return Application{}, nil
 		},
 	})
-	agent := newQueueAgent(t, s, "codex")
+	agent := newQueueAgent(t, s, "claude")
 	if err := s.setReviewerSelection(t.Context(), agent.ID, reviewerSelection{Name: "gate", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.holdEditQueue(t.Context(), agent); err != nil {
+	queue, err := s.holdEditQueue(t.Context(), agent)
+	if err != nil {
 		t.Fatal(err)
+	}
+	note := Comment{Body: "The companion edit covers the retry regression."}
+	if status := postNote(s, queueTestToken, QueuedNote{Queue: true, Comment: note}); status != http.StatusOK {
+		t.Fatalf("queue note returned %d", status)
 	}
 	if _, err := s.Submit(t.Context(), agent, testProposal()); err != nil {
 		t.Fatal(err)
@@ -243,6 +249,23 @@ func TestEditQueueReviewerDenialPreventsApplication(t *testing.T) {
 		result <- submission{verdict: verdict, err: err}
 	}()
 	turn := receiveReviewerTurn(t, turns)
+	data, err := os.ReadFile(turn.EvidencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evidence struct {
+		AuthorNotes []Comment `json:"authorNotes"`
+	}
+	if err := json.Unmarshal(data, &evidence); err != nil || len(evidence.AuthorNotes) != 1 || evidence.AuthorNotes[0] != note {
+		t.Fatalf("reviewer evidence omitted the queue note: %+v, %v", evidence, err)
+	}
+	item, err := s.Review(queue.ID)
+	if err != nil || len(item.Annotations) != 1 || item.Annotations[0].Author != "agent" || item.Annotations[0].Comment != note {
+		t.Fatalf("Inbox review omitted the queue note: %+v, %v", item.Annotations, err)
+	}
+	if status := postNote(s, queueTestToken, QueuedNote{Queue: true, Comment: Comment{Body: "This note is too late."}}); status != http.StatusConflict {
+		t.Fatalf("late queue note returned %d, want 409", status)
+	}
 	if applied.Load() {
 		t.Fatal("the batch applied before the reviewer verdict")
 	}
